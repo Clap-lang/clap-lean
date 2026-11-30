@@ -11,8 +11,7 @@ namespace Clap.Serialize
 /-! ## Little-endian encoding -/
 
 def pushU32 (out : ByteArray) (x : UInt32) : ByteArray :=
-  out.push x.toUInt8 |>.push (x >>> 8).toUInt8 |>.push (x >>> 16).toUInt8
-    |>.push (x >>> 24).toUInt8
+  out.push x.toUInt8 |>.push (x >>> 8).toUInt8 |>.push (x >>> 16).toUInt8 |>.push (x >>> 24).toUInt8
 
 def pushU64 (out : ByteArray) (x : UInt64) : ByteArray :=
   out.push x.toUInt8 |>.push (x >>> 8).toUInt8 |>.push (x >>> 16).toUInt8
@@ -38,7 +37,7 @@ def prologue (magic : String) (version nSections : UInt32) : ByteArray :=
 def sectionHeader (type : UInt32) (size : ℕ) : ByteArray :=
   pushU64 (pushU32 (.emptyWithCapacity 12) type) size.toUInt64
 
-/-- The field element size, in bytes, for `prime`: the least multiple of 8 that holds every
+/-- The field element size, in bytes, for `prime`, the least multiple of 8 that holds every
 residue. snarkjs computes it as `(⌊(bitLength - 1) / 64⌋ + 1) * 8`. -/
 def fieldSizeFor (prime : ℕ) : ℕ := (Nat.log2 prime / 64 + 1) * 8
 
@@ -101,14 +100,12 @@ structure Constraint where
   termsC : Array (UInt32 × ℕ)
   deriving Repr, BEq, Inhabited
 
-def Constraint.byteSize (fs : ℕ) (c : Constraint) : ℕ :=
-  3 * 4 + (c.termsA.size + c.termsB.size + c.termsC.size) * (4 + fs)
+def Constraint.byteSize (fs : ℕ) (c : Constraint) : ℕ := 3 * 4 + (c.termsA.size + c.termsB.size + c.termsC.size) * (4 + fs)
 
 /-- Each linear combination as its number of terms, then the terms. -/
 def Constraint.pushBytes (fs : ℕ) (out : ByteArray) (c : Constraint) : ByteArray :=
   let lc (out : ByteArray) (terms : Array (UInt32 × ℕ)) : ByteArray :=
-    terms.foldl (fun out (id, v) ↦ pushField (pushU32 out id) v (fs / 8))
-      (pushU32 out terms.size.toUInt32)
+    terms.foldl (fun out (id, v) ↦ pushField (pushU32 out id) v (fs / 8)) (pushU32 out terms.size.toUInt32)
   lc (lc (lc out c.termsA) c.termsB) c.termsC
 
 abbrev Constraints := Array Constraint
@@ -130,8 +127,7 @@ def constraintsByteSize (r : R1CSv1) : ℕ :=
   let fs := r.header.fieldElemSize.toNat
   r.constraints.foldl (fun size c ↦ size + c.byteSize fs) 0
 
-/-- Check a linear combination. strictly increasing wire ids below `nWires`, coefficients in
-`(0, prime)`. -/
+/-- Check a linear combination. strictly increasing wire ids below `nWires`, coefficients in `(0, prime)`. -/
 def validateLC (nWires prime : ℕ) (row : ℕ) (name : String) (terms : Array (UInt32 × ℕ)) :
     Except String Unit := do
   let mut last : Option ℕ := none
@@ -139,13 +135,12 @@ def validateLC (nWires prime : ℕ) (row : ℕ) (name : String) (terms : Array (
     let where_ := s!"constraint {row}, {name}, wire {id}"
     unless id.toNat < nWires do throw s!"{where_}: no such wire (nWires = {nWires})"
     if let some l := last then
-      unless l < id.toNat do
-        throw s!"{where_}: wire ids must be strictly increasing (after wire {l})"
+      unless l < id.toNat do throw s!"{where_}: wire ids must be strictly increasing (after wire {l})"
     unless 0 < v do throw s!"{where_}: zero coefficient"
     unless v < prime do throw s!"{where_}: coefficient {v} is not below the prime"
     last := some id.toNat
 
--- TODO
+-- TODO (enforce by construction?)
 /-- Everything the format and snarkjs need and the writer does not enforce by construction. -/
 def validate (r : R1CSv1) : Except String Unit := do
   let h := r.header
@@ -207,12 +202,14 @@ def serializeR1CS (path : System.FilePath) (r1cs : R1CSv1) : IO Unit := do
   if let .error e := r1cs.validate then throw <| IO.userError s!"{path}: {e}"
   writeAtomically path fun h ↦ r1cs.encode h.write
 
-/-- circom's `.sym` file, which `snarkjs r1cs print`. A `label,wire,component,name` line
-for each of the `count` wires after ONE, `name i` naming wire `i + 1` (labels are the wire ids). -/
-def serializeSym (path : System.FilePath) (count : ℕ) (name : ℕ → String) : IO Unit :=
+/-- circom's `.sym` file, which `snarkjs r1cs print`. `label,wire,component,name` line for each of the labels after ONE, `name i` naming label `i + 1`, with wire `-1` for a label with no wire -/
+def serializeSym (path : System.FilePath) (r1cs : R1CSv1) (name : ℕ → String) : IO Unit :=
+  let nLabels := r1cs.header.nLabels.toNat
+  let wires := r1cs.wireToLabelMap.zipIdx.foldl (init := Array.replicate nLabels (-1 : Int))
+    fun wires (label, wire) ↦ wires.setIfInBounds label.toNat wire
   writeAtomically path fun h ↦ do
-    for i in [0:count] do
-      h.putStrLn s!"{i + 1},{i + 1},0,{name i}"
+    for i in [1:nLabels] do
+      h.putStrLn s!"{i},{wires[i]!},0,{name (i - 1)}"
 
 /-! ### Fixtures made by circom: byte for byte -/
 

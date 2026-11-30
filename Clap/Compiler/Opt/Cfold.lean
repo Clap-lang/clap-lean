@@ -27,80 +27,77 @@ inductive Rule (p : ℕ) where
   | keep
   deriving DecidableEq
 
-/-- The rule for `l ⋆ r` from the nodes of its operands. -/
-def rule (op : BinaryOp) (a b : Option (CacheExpr p)) : Rule p :=
+/-- The rule for `l ⋆ r` from the nodes of its operands, where `zero` is 0 and `one` is 1. -/
+def rule (op : BinaryOp) (a b : Option (CacheExpr p)) (zero one : ZMod p) : Rule p :=
   match a, b with
   | some (.c x), some (.c y) => .const (apply op x y)
   | some (.c x), _ =>
     match op with
-    | .add => if x = 0 then .right else .keep
+    | .add => if x = zero then .right else .keep
     | .sub => .keep
-    | .mul => if x = 0 then .const 0 else if x = 1 then .right else .keep
+    | .mul => if x = zero then .const zero else if x = one then .right else .keep
   | _, some (.c y) =>
     match op with
-    | .add | .sub => if y = 0 then .left else .keep
-    | .mul => if y = 0 then .const 0 else if y = 1 then .left else .keep
+    | .add | .sub => if y = zero then .left else .keep
+    | .mul => if y = zero then .const zero else if y = one then .left else .keep
   | _, _ => .keep
 
-/-- `l ⋆ r` in `heap`, where `l` and `r` are folded. -/
-def foldBinary (heap : HashConsSt p) (l r : ExprRef) (op : BinaryOp) : ExprRef × HashConsSt p :=
-  match rule op heap.exprs[l]? heap.exprs[r]? with
+/-- `l ⋆ r` in `heap`, where `l` and `r` are folded and `existing` is its known ref, if any. -/
+def foldBinary (heap : HashConsSt p) (existing : Option ExprRef) (l r : ExprRef) (op : BinaryOp) (zero one : ZMod p) : ExprRef × HashConsSt p :=
+  match rule op heap.exprs[l]? heap.exprs[r]? zero one with
   | .const k => (HashConsM.mkConstant k).run heap
   | .left => (l, heap)
   | .right => (r, heap)
-  | .keep => (HashConsM.saveExpr (.binary_op l r op)).run heap
+  | .keep => match existing with
+    | some ref => (ref, heap)
+    | none => (HashConsM.saveExpr (.binary_op l r op)).run heap
 
-/-- Folds the nodes `i, i + 1, …` of `σ` into `heap`. `refs` holds the folded ref of each earlier
-node and `origins` the node of `σ` behind each node appended to `heap`. -/
-def foldLoop (σ : HashConsSt p) (i : ℕ) (refs : Array ExprRef) (heap : HashConsSt p)
-    (origins : Array ExprRef) : Array ExprRef × HashConsSt p × Array ExprRef :=
-  if h : i < σ.exprs.size then
-    match σ.exprs[i] with
-    | .binary_op l r op =>
-      let size := heap.size
-      let (ref, heap) := foldBinary heap (refs[l]?.getD l) (refs[r]?.getD r) op
-      foldLoop σ (i + 1) (refs.push ref) heap (if size < heap.size then origins.push i else origins)
-    | _ => foldLoop σ (i + 1) (refs.push i) heap origins
-  else (refs, heap, origins)
-termination_by σ.exprs.size - i
-
-/-- The folded ref of each node of `σ`, the heap with the folded nodes, and the node of `σ`
-behind each appended node. -/
+/-- The folded ref of each node of `σ`, the heap with the folded nodes, and the node of `σ` behind each appended node. -/
 def foldHeap (σ : HashConsSt p) : Array ExprRef × HashConsSt p × Array ExprRef :=
-  foldLoop σ 0 #[] σ #[]
+  let distinct := σ.distinct
+  let zero : ZMod p := 0
+  let one : ZMod p := 1
+  foldIdx σ.exprs (.emptyWithCapacity σ.size, σ, #[]) fun (refs, heap, origins) e i ↦
+    match e with
+    | .binary_op l r op =>
+      let l' := refs.getD l l
+      let r' := refs.getD r r
+      let size := heap.size
+      let existing := if distinct && l' == l && r' == r then some i else none
+      let (ref, heap) := foldBinary heap existing l' r' op zero one
+      (refs.push ref, heap, if size < heap.size then origins.push i else origins)
+    | _ => (refs.push i, heap, origins)
 
 /-- Each assertion on its folded node. A system with an assertion outside its heap is kept. -/
 def run (cs : ConstraintSystem p) : ConstraintSystem p × Origin :=
-  if cs.eq0s.all (· < cs.σ.size) then
+  let size := cs.σ.size
+  if foldIdx cs.eq0s true fun inside r _ ↦ inside && r < size then
     let (refs, heap, origins) := foldHeap cs.σ
-    let size := cs.σ.size
-    (⟨cs.eq0s.map (refs[·]?.getD 0), heap⟩,
-      ⟨fun a ↦ a, fun r ↦ if r < size then r else origins[r - size]?.getD r⟩)
+    (⟨mapLoop cs.eq0s (refs[·]?.getD 0), heap⟩, ⟨fun a ↦ a, fun r ↦ if r < size then r else origins[r - size]?.getD r⟩)
   else (cs, .id)
 
 /-- For each heap node, whether an assertion reaches it. -/
-def _root_.Clap.ConstraintSystem.live (cs : ConstraintSystem p) : Array Bool := Id.run do
+def _root_.Clap.ConstraintSystem.live (cs : ConstraintSystem p) : Array Bool :=
   let n := cs.σ.size
-  let mut live := Array.replicate n false
-  for r in cs.eq0s do
-    if r < n then live := live.set! r true
-  for k in [0:n] do
+  let live := foldIdx cs.eq0s (Array.replicate n false) fun live r _ ↦ live.setIfInBounds r true
+  foldRange 0 n live fun live k ↦
     let i := n - 1 - k
-    if live[i]! then
-      if let some (.binary_op l r _) := cs.σ.exprs[i]? then
-        live := (live.set! l true).set! r true
-  return live
+    match live[i]?.getD false, cs.σ.exprs[i]? with
+    | true, some (.binary_op l r _) => (live.setIfInBounds l true).setIfInBounds r true
+    | _, _ => live
 
 /-- No binary node that an assertion reaches folds further. -/
 def isNormal (cs : ConstraintSystem p) : Bool :=
   let live := cs.live
-  (List.range cs.σ.size).all fun i ↦
-    !live[i]! || match cs.σ.exprs[i]? with
-      | some (.binary_op l r op) => rule op cs.σ.exprs[l]? cs.σ.exprs[r]? == .keep
-      | _ => true
+  let zero : ZMod p := 0
+  let one : ZMod p := 1
+  foldIdx cs.σ.exprs true fun normal e i ↦
+    normal && match live[i]?.getD false, e with
+      | true, .binary_op l r op => rule op cs.σ.exprs[l]? cs.σ.exprs[r]? zero one == .keep
+      | _, _ => true
 
 end Cfold
 
-def cfold : Pass p := ⟨"cfold", Cfold.run⟩
+def cfold : Pass p := { name := "cfold", run := Cfold.run, keepsWires := true }
 
 end Clap.Opt

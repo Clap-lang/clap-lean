@@ -5,8 +5,7 @@ import Clap.Compiler.Serialize
 # R1CS reduction
 
 `quadraticToR1CS` lowers every zero assertion of a `ConstraintSystem` into exactly one R1CS row
-`A * B = C`. It never adds witness variables: the wires are ONE followed by the `numVars`
-original trace slots, so the R1CS witness is `[1] ++ trace`.
+`A * B = C`. the wires are ONE followed by the `numVars` original trace slots, so the R1CS witness is `[1] ++ trace`.
 -/
 
 namespace Clap.ConstraintSystem
@@ -130,8 +129,7 @@ theorem eval_subCoeffs (ρ : Nat → ZMod p) (a b : Coefficients p) :
     evalCoeffs ρ (subCoeffs a b) = evalCoeffs ρ a - evalCoeffs ρ b := by
   simp [subCoeffs, eval_addCoeffs, eval_scaleCoeffs, sub_eq_add_neg]
 
-/-! The iden3 r1cs format requires the terms of a linear combination sorted by wire id ("The factors
-MUST be sorted in ascending order") -/
+/-! The iden3 r1cs format requires the terms of a linear combination sorted by wire id ("The factors MUST be sorted in ascending order") -/
 
 /-- Strictly increasing wire ids. -/
 def SortedCoeffs (a : Coefficients p) : Prop := a.Pairwise (fun x y ↦ x.1 < y.1)
@@ -548,41 +546,77 @@ structure Compilation (p : Nat) where
   -- number of witness slots, the wires are ONE followed by these slots.
   numVars : Nat
 
-/-- Compile all assertions, one R1CS row each. Throws `needsShare` with every share site when
-some reachable node is not rank-1; the compiler never adds witness variables.
+/-- The constraint bytes of rows `i, i+1, …` added to `acc`, or `sizeOverflow` when a row has
+too many terms (tail recursive loop). -/
+def rowBytes (fieldSize : Nat) (rows : Array (NormalQuadratic p)) (i acc : Nat) :
+    Except CompileError Nat :=
+  if h : i < rows.size then
+    let row := rows[i]
+    if row.A.length < UInt32.size && row.B.length < UInt32.size && row.C.length < UInt32.size then
+      rowBytes fieldSize rows (i + 1)
+        (acc + 3 * 4 + (row.A.length + row.B.length + row.C.length) * (4 + fieldSize))
+    else .error .sizeOverflow
+  else .ok acc
+termination_by rows.size - i
+
+/-- Throws `sizeOverflow` unless the counts and the constraint bytes of `rows` fit the header. -/
+def checkSizes (rows : Array (NormalQuadratic p)) (numPublic numPrivate : Nat) :
+    Except CompileError Unit := do
+  let _ ← checked32 numPublic
+  let _ ← checked32 numPrivate
+  let _ ← checked32 rows.size
+  let fieldSize := Serialize.fieldSizeFor p
+  let _ ← checked32 fieldSize
+  let _ ← checked64 (← rowBytes fieldSize rows 0 0)
+
+/-- The rows of all assertions, one each, over ONE and `numVars` trace slots. Throws
+`needsShare` with every share site when some reachable node is not rank-1, and `sizeOverflow` when
+the rows do not fit an R1CS. -/
+def lowerRows (cs : ConstraintSystem p) (numPublic numPrivate numVars : Nat) : Except CompileError (Array (NormalQuadratic p)) := do
+  if numPublic + numPrivate > numVars then throw .invalidInputCount
+  let _ ← checked32 (numVars + 1)
+  let st ← lowerAssertions cs.σ numVars cs.eq0s 0 {}
+  unless st.sites.isEmpty do throw (.needsShare st.sites)
+  checkSizes st.rows numPublic numPrivate
+  return st.rows
+
+/-- The R1CS of `rows` over `numWires` wires, wire `j` being original wire `label j` of `nLabels`. -/
+def rowsToR1CS (rows : Array (NormalQuadratic p)) (numPublic numPrivate numWires : Nat)
+    (label : Nat → Nat) (nLabels : Nat) : Except CompileError R1CSv1 := do
+  let nWires ← checked32 numWires
+  let nPublic ← checked32 numPublic
+  let nPrivate ← checked32 numPrivate
+  let nRows ← checked32 rows.size
+  -- the least multiple of 8 bytes that holds every residue mod p
+  let fieldSize ← checked32 (Serialize.fieldSizeFor p)
+  let constraints ← rowsToConstraints rows 0 (.emptyWithCapacity rows.size)
+  let _ ← checked64 (constraintBytes fieldSize.toNat constraints)
+  let header : Header :=
+    ⟨fieldSize, p, nWires, 0, nPublic, nPrivate, UInt64.ofNat nLabels, nRows⟩
+  return ⟨header, constraints, Serialize.arrayOfFn numWires (UInt64.ofNat ∘ label), (), ()⟩
+
+/-- Compile all assertions, one R1CS row each.
 
 The first `numPublic` trace slots are the public inputs and the next `numPrivate` the private
 ones, so the wires are `[ONE, public…, private…, internal…]`: the order the r1cs format and
 snarkjs expect, with no public outputs. -/
-def quadraticToR1CS (cs : ConstraintSystem p) (numPublic numPrivate numVars : Nat) :
-    Except CompileError (Compilation p) := do
-  if numPublic + numPrivate > numVars then throw .invalidInputCount
+def quadraticToR1CS (cs : ConstraintSystem p) (numPublic numPrivate numVars : Nat) : Except CompileError (Compilation p) := do
+  let rows ← lowerRows cs numPublic numPrivate numVars
   let wires := numVars + 1
-  let nWires ← checked32 wires
-  let st ← lowerAssertions cs.σ numVars cs.eq0s 0 {}
-  unless st.sites.isEmpty do throw (.needsShare st.sites)
-  let nPublic ← checked32 numPublic
-  let nPrivate ← checked32 numPrivate
-  let nRows ← checked32 st.rows.size
-  -- the least multiple of 8 bytes that holds every residue mod p
-  let fieldSize ← checked32 (Serialize.fieldSizeFor p)
-  let rows ← rowsToConstraints st.rows 0 (.emptyWithCapacity st.rows.size)
-  let _ ← checked64 (constraintBytes fieldSize.toNat rows)
-  let labels := Serialize.arrayOfFn wires UInt64.ofNat
-  let header : Header := ⟨fieldSize, p, nWires, 0, nPublic, nPrivate, UInt64.ofNat wires, nRows⟩
-  let r1cs : R1CSv1 := ⟨header, rows, labels, (), ()⟩
+  let r1cs ← rowsToR1CS rows numPublic numPrivate wires id wires
   return ⟨r1cs, numVars⟩
 
 /-- The R1CS of `cs`, or why it has none. -/
-def toR1CS (cs : ConstraintSystem p) (numPublic numPrivate numVars : Nat) :
-    Except CompileError R1CSv1 :=
+def toR1CS (cs : ConstraintSystem p) (numPublic numPrivate numVars : Nat) : Except CompileError R1CSv1 :=
   (quadraticToR1CS cs numPublic numPrivate numVars).map (·.r1cs)
 
-/-- The R1CS witness is the trace behind the ONE wire. -/
+/-- The R1CS witness is the trace behind the ONE wire, at the wires the label map keeps. -/
 def Compilation.toWtns (compiled : Compilation p) (slots : Array (ZMod p)) : Except CompileError Witness := do
   if slots.size != compiled.numVars then throw .witnessLength
-  let values := Serialize.arrayOfFn (slots.size + 1) fun i ↦
-    if i = 0 then 1 else (slots[i - 1]?.map ZMod.val).getD 0
+  let labels := compiled.r1cs.wireToLabelMap
+  let values := Serialize.arrayOfFn labels.size fun j ↦
+    let label := labels[j]!.toNat
+    if label = 0 then 1 else (slots[label - 1]?.map ZMod.val).getD 0
   return ⟨compiled.r1cs.header.fieldElemSize, p, compiled.r1cs.header.nWires, values⟩
 
 end Clap.ConstraintSystem

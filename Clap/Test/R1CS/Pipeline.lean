@@ -28,7 +28,7 @@ namespace Pipeline
 open Lean Elab Term in
 /-- The line this term is written on. Expected messages count lines from such markers, so
 edits elsewhere in this file do not change them. -/
-local elab "currentLine%" : term => do
+scoped elab "currentLine%" : term => do
   return mkNatLit ((← getFileMap).toPosition ((← getRef).getPos?.getD 0)).line
 
 -- Assert x+y=z.
@@ -194,8 +194,9 @@ def serializedWitness (program : ClapM 7 Unit) (inputs : Vector (ZMod 7) 3) : Op
   return (← (compilation.toWtns (sourceWitnessOf program inputs)).toOption).elements
 
 /-- The `compile` error message for `program` with three inputs, or "ok". -/
-def compiledMessage (program : ClapM 7 Unit) [HasTrace program] : String :=
-  match compile program 3 0 with
+def compiledMessage (program : ClapM 7 Unit) [HasTrace program]
+    (passes : List (Opt.Pass 7) := []) : String :=
+  match compile program 3 0 passes with
   | .error message => message
   | .ok _ => "ok"
 
@@ -208,9 +209,10 @@ def needHeader (n : Nat) : String :=
     Share the listed operands:"
 
 /-- The source frame `compile` prints for a site at `line:col` in `decl`, then its notes. -/
-def framed (line col : Nat) (decl text : String) (notes : List String) : List String :=
+def framed (line col : Nat) (decl text : String) (notes : List String) (path : String := file) :
+    List String :=
   let pad := "".pushn ' ' ((toString line).length + 1)
-  [s!"{pad}┌─ {file}:{line}:{col} in {decl}", s!"{line} │ {text}"] ++ notes.map (pad ++ "= " ++ ·)
+  [s!"{pad}┌─ {path}:{line}:{col} in {decl}", s!"{line} │ {text}"] ++ notes.map (pad ++ "= " ++ ·)
 
 -- Compare the already exported rows with independently written linear expressions.
 def hasRows (numWires : Nat) (actual : Option Constraints) (expected : Array (TestExpr × TestExpr × TestExpr)) : Bool :=
@@ -358,8 +360,8 @@ def witnessOf (program : ClapM 7 Unit) [HasTrace program] (pub prv : Array (ZMod
   (compileWithWitness program pub prv).toOption.map (·.2.elements)
 
 def witnessError {p : Nat} [Fact (Nat.Prime p)] (program : ClapM p Unit) [HasTrace program]
-    (pub prv : Array (ZMod p)) : String :=
-  match compileWithWitness program pub prv with
+    (pub prv : Array (ZMod p)) (passes : List (Opt.Pass p) := []) : String :=
+  match compileWithWitness program pub prv passes with
   | .error message => message
   | .ok _ => "ok"
 

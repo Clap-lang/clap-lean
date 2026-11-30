@@ -10,19 +10,12 @@ open Clap.Serialize
 
 `Clap.compile prog numPublic numPrivate` lowers a ClapM program with `Circuit.toCs` and reduces
 it with `toR1CS` (Clap/Compiler/toR1CS.lean). `Clap.compileWithWitness` also computes the witness
-for given inputs and checks it against every row; `Clap.writeR1CS` writes the `.r1cs`, `.wtns`
-and `.sym` files that snarkjs reads. Each runs the optimization passes it is given before lowering.
+for given inputs and checks it against every row. `Clap.writeR1CS` writes the `.r1cs`, `.wtns`
+and `.sym` files that snarkjs reads.
 On failure each returns a readable message. For a program written with
 `clap def` (Clap/Compiler/Location.lean), each share site shows the source lines that built the
 offending node, the value to share, and the gate; otherwise the message names the assertion and
 the gate.
-
-The pieces of that message are here too: expression rendering, the gate behind each assertion,
-and the number of witness slots of a circuit.
-
-Reading a report: `Circuit.toCs` keeps the expression heap indices and only appends nodes, so a
-reported `e{ref}` below the ClapM heap size is the same `ExprRef` the gadget holds. `v{i}` is
-trace slot `i` after `toCs` offsets (R1CS wire `i + 1`).
 -/
 
 namespace Clap.ConstraintSystem
@@ -62,14 +55,6 @@ at most `depth` levels deep; the rest print as `e{ref}`. -/
 def renderExpr (σ : HashConsSt p) (ref : ExprRef) (depth : Nat := 6) (nodes : Nat := 16) : String :=
   (Id.run ((renderAux σ depth ref).run' nodes)).1
 
-/-- Number of assertions `Circuit.toCs` pushes for `gate` (the gadgets' `num_constraints_eq`). -/
-def gateAssertions : Gate → Nat
-  | .eq0 _ => eq0.num_constraints
-  | .share _ => share.num_constraints
-  | .isZero _ => isZero.num_constraints
-  | .num2bits w _ => num2bits.num_constraints w
-  | .fpmul w k .. => fpMul.num_constraints w k
-
 def gateName : Gate → String
   | .eq0 _ => "eq0"
   | .share _ => "share"
@@ -89,19 +74,17 @@ def _root_.Clap.Circuit.numVars (circuit : Circuit) (numInputs : Nat) : Nat :=
 def ShareSite.render (σ : HashConsSt p) (origin : String) (site : ShareSite) : String :=
   let shown (ref : ExprRef) := s!"e{ref} := {renderExpr σ ref}"
   let (what, alternative) := match site.op with
-    | .mul => (if site.operands.size > 1 then "product of two quadratic factors"
-        else "product with a quadratic factor", "and  ")
+    | .mul => (if site.operands.size > 1 then "product of two quadratic factors" else "product with a quadratic factor", "and  ")
     | .add => ("sum of two quadratics", "or   ")
     | .sub => ("difference of two quadratics", "or   ")
-  let actions := site.operands.mapIdx fun i ref ↦
-    s!"  {if i == 0 then "share" else alternative} {shown ref}"
+  let actions := site.operands.mapIdx fun i ref ↦ s!"  {if i == 0 then "share" else alternative} {shown ref}"
   "\n".intercalate (#[s!"• {origin}: {what}", s!"    {shown site.node}"] ++ actions).toList
 
-/-! ### Sites located in source, from a `clap def` trace -/
+/-! ### Sites located in source from a `clap def` trace -/
 
 def siteLoc (s : Site) : String := s!"{s.file}:{s.line}:{s.col}"
 
-/-- A call stack as a source frame: the innermost site as `┌─ file:line:col in decl` over its
+/-- A call stack as a source frame the innermost site as `┌─ file:line:col in decl` over its
 line, then a `= called from …` note per caller. Also returns the padding that aligns more notes. -/
 def frameLines (frames : List Site) : Option (String × Array String) := do
   let here ← frames.head?
@@ -137,8 +120,7 @@ def ShareSite.renderLocated (σ : HashConsSt p) (trace : Trace) (gate? : Option 
     (located : Located) (count : Nat) (site : ShareSite) : String := Id.run do
   let shown (ref : ExprRef) := s!"e{ref} := {renderExpr σ ref}"
   let what := match site.op with
-    | .mul => if site.operands.size > 1 then "product of two quadratic factors"
-        else "product with a quadratic factor"
+    | .mul => if site.operands.size > 1 then "product of two quadratic factors" else "product with a quadratic factor"
     | .add => "sum of two quadratics"
     | .sub => "difference of two quadratics"
   let times := if count > 1 then s!" ({count} times)" else ""
@@ -150,8 +132,7 @@ def ShareSite.renderLocated (σ : HashConsSt p) (trace : Trace) (gate? : Option 
     else
       match located.gate.bind (trace.frames · |>.head?) with
       | some s =>
-        if located.gate != some located.built then
-          lines := lines.push s!"{pad}= gate {g} ({gateName gate}) emitted at {siteLoc s}: {s.text}"
+        if located.gate != some located.built then lines := lines.push s!"{pad}= gate {g} ({gateName gate}) emitted at {siteLoc s}: {s.text}"
       | none => pure ()
   let alternative := if site.op == .mul then "and  " else "or   "
   for h : i in [0:site.operands.size] do
@@ -162,12 +143,7 @@ def ShareSite.renderLocated (σ : HashConsSt p) (trace : Trace) (gate? : Option 
     lines := lines.push s!"{pad}= {if i == 0 then "share" else alternative} {shown ref}{built}"
   return "\n".intercalate lines.toList
 
-/-- A readable message for `err`. `σ` is the heap the error refers to (`cs.σ`). With the circuit
-that produced the system, each assertion also names its gate. With the trace of a `clap def`
-program, each site shows the source lines that built it, and sites with the same source (a loop)
-are shown once. -/
-def CompileError.render (σ : HashConsSt p) (circuit : Option Circuit := none)
-    (trace : Option Trace := none) : CompileError → String
+def CompileError.render (σ : HashConsSt p) (circuit : Option Circuit := none) (trace : Option Trace := none) : CompileError → String
   | .invalidRoot ref => s!"assertion root e{ref} is not in the expression heap"
   | .invalidVariable i => s!"variable v{i} is not one of the declared witness slots"
   | .invalidInputCount => "more inputs than witness slots"
@@ -175,7 +151,7 @@ def CompileError.render (σ : HashConsSt p) (circuit : Option Circuit := none)
   | .witnessLength => "the trace length differs from the number of witness slots"
   | .needsShare sites => Id.run do
     let owners := (circuit.map Circuit.assertionGates).getD #[]
-    let gateOf (a : Nat) : Option (Nat × Gate) := do
+    let gateOf a : Option (Nat × Gate) := do
       let g ← owners[a]?
       return (g, ← circuit.bind (·[g]?))
     let origin (a : Nat) : String :=
@@ -214,14 +190,12 @@ def CompileError.translate (origin : Opt.Origin) : CompileError → CompileError
   | e => e
 
 /-- `quadraticToR1CS` with a readable error. -/
-def compileExplained (cs : ConstraintSystem p) (numPublic numPrivate numVars : Nat) :
-    Except String (Compilation p) :=
+def compileExplained (cs : ConstraintSystem p) (numPublic numPrivate numVars : Nat) : Except String (Compilation p) :=
   (quadraticToR1CS cs numPublic numPrivate numVars).mapError (·.render cs.σ)
 
 /-! ## Checking a witness against the rows -/
 
-/-- `Σ coefficient · w[wire] mod prime`; a wire outside `w` counts as 0 (`R1CSv1.validate` and
-the witness length check rule that out). -/
+/-- `Σ coefficient · w[wire] mod prime`. A wire outside `w` counts as 0 -/
 def evalTerms (prime : Nat) (w : Array Nat) (terms : Array (UInt32 × Nat)) : Nat :=
   terms.foldl (fun acc (i, c) ↦ (acc + c * w[i.toNat]?.getD 0) % prime) 0
 
@@ -234,11 +208,19 @@ def firstFailingRow (r : R1CSv1) (w : Array Nat) : Option (Nat × Nat × Nat × 
     let cv := evalTerms p w c.termsC
     if a * b % p == cv then none else some (i, a, b, cv)
 
-/-- Why row `row` fails: its values, the assertion and gate behind it, and the source line that
-emitted the gate. An eq0 row fails because the inputs do not satisfy the program. any other
-gate's row means the witness generator gave that gate a wrong value. -/
+/-- The first row with (A·w)(B·w) ≠ C·w, as (row, A·w, B·w, C·w). -/
+def firstFailingQuadratic (rows : Array (NormalQuadratic p)) (w : Nat → ZMod p) : Option (Nat × Nat × Nat × Nat) :=
+  Opt.foldIdx rows none fun found row i ↦
+    if found.isSome then found else
+    let a := evalCoeffs w row.A
+    let b := evalCoeffs w row.B
+    let c := evalCoeffs w row.C
+    if a * b == c then none else some (i, a.val, b.val, c.val)
+
+/-- Why row `row` fails. its values, the assertion and gate behind it, and the source line that
+emitted the gate. `after` is the row's place after rows passes that renumber the rows, `some none` when they drop it. -/
 def renderRowFailure (cs : ConstraintSystem p) (circuit : Circuit) (trace : Trace)
-    (row a b c : Nat) (assertion : Nat := row) : String :=
+    (row a b c : Nat) (assertion : Nat) (after : Option (Option Nat)) : String :=
   let gates := if circuit.assertionGates.size == cs.eq0s.size then circuit.assertionGates else #[]
   let gate? : Option (Nat × Gate) := do
     let g ← gates[assertion]?
@@ -246,7 +228,11 @@ def renderRowFailure (cs : ConstraintSystem p) (circuit : Circuit) (trace : Trac
   let expr := match cs.eq0s[assertion]? with
     | some ref => s!"e{ref} := {renderExpr cs.σ ref}"
     | none => s!"row {row}"
-  let head := s!"the witness does not satisfy row {row}: A·w = {a}, B·w = {b}, \
+  let place := match after with
+    | none => s!"row {row}"
+    | some (some j) => s!"row {row} before the passes, row {j} after them"
+    | some none => s!"row {row} before the passes, which drop it"
+  let head := s!"the witness does not satisfy {place}: A·w = {a}, B·w = {b}, \
     (A·w)(B·w) = {a * b % p}, but C·w = {c} (mod {p})"
   let what := match gate? with
     | some (g, .eq0 _) => s!"• assertion {assertion} (gate {g}: eq0) is false for these inputs: {expr}"
@@ -263,33 +249,38 @@ namespace Clap
 
 open ConstraintSystem
 
-/-- One run of the traced program on `numInputs` input slots: its trace, circuit and heap, and
-the constraint system `toCs` makes of them. -/
+/-- One run of the traced program on `numInputs` input slots. trace, circuit and heap, and the constraint system `toCs` -/
 private def runTraced {p : Nat} [Fact (Nat.Prime p)] (prog : ClapM p Unit) [HasTrace prog]
     (numInputs : Nat) : Trace × Circuit × HashConsSt p × ConstraintSystem p :=
   let ((((_, trace), circuit), _), σ) := (HasTrace.traced prog).run numInputs {}
   (trace, circuit, σ, circuit.toCs σ numInputs)
 
 private def renderError {p : Nat} [Fact (Nat.Prime p)] (cs : ConstraintSystem p)
-    (circuit : Circuit) (trace : Trace) (e : CompileError) : String :=
+    (circuit : Circuit) (trace : Trace) (origin : Opt.Origin) (e : CompileError) : String :=
   let circuit? := if circuit.assertionGates.size == cs.eq0s.size then some circuit else none
-  e.render cs.σ circuit? (trace := some trace)
+  (e.translate origin).render cs.σ circuit? (trace := some trace)
+
+/-- The rows of `opt`, and the R1CS of the rows passes' output with where its rows come from. -/
+private def lowerWithPasses {p : Nat} [Fact (Nat.Prime p)] (passes : List (Opt.Pass p))
+    (source : Opt.Source p) (opt : ConstraintSystem p) (numPublic numPrivate numVars : Nat) :
+    Except CompileError (Array (NormalQuadratic p) × R1CSv1 × Opt.RowsOrigin) := do
+  let base ← lowerRows opt numPublic numPrivate numVars
+  let wires := numVars + 1
+  let (out, origin) := Opt.runRows passes source ⟨wires, numPublic + numPrivate, base⟩
+  return (base, ← rowsToR1CS out.rows numPublic numPrivate out.numWires origin.wire wires, origin)
 
 /-- Compile a ClapM program to R1CS. The program's input slots are `numPublic` public inputs, then
-`numPrivate` private ones, so the wires are `[ONE, public…, private…, internal…]`. On failure the
-message names what to fix: for a `clap def` program, the source lines that built each offending
-node and the value to share. -/
+`numPrivate` private ones, so the wires are `[ONE, public…, private…, internal…]`. -/
 def compile {p : Nat} [Fact (Nat.Prime p)] (prog : ClapM p Unit) [HasTrace prog]
     (numPublic numPrivate : Nat) (passes : List (Opt.Pass p) := []) : Except String R1CSv1 :=
   let numInputs := numPublic + numPrivate
   let (trace, circuit, _, cs) := runTraced prog numInputs
   let (opt, origin) := Opt.runPasses passes cs
-  (toR1CS opt numPublic numPrivate (circuit.numVars numInputs)).mapError (renderError cs circuit trace ∘ (·.translate origin))
+  let source : Opt.Source p := { circuit, cs }
+  ((·.2.1) <$> lowerWithPasses passes source opt numPublic numPrivate
+    (circuit.numVars numInputs)).mapError (renderError cs circuit trace origin)
 
-/-- Compile `prog` and compute its witness for these inputs, from one run of the program. The
-witness is `[1] ++ trace`, the trace is checked to fill `Circuit.numVars` slots, both files are
-validated (`R1CSv1.validate`, `Witness.validate`), and every row (A·w)(B·w) = C·w is checked. The
-first failing row is reported with its assertion, gate and source line. -/
+/-- Compile `prog` and compute its witness for these inputs, from one run of the program. The witness is `[1] ++ trace` -/
 def compileWithWitness {p : Nat} [Fact (Nat.Prime p)] (prog : ClapM p Unit) [HasTrace prog]
     (publicInputs privateInputs : Array (ZMod p)) (passes : List (Opt.Pass p) := []) :
     Except String (R1CSv1 × Witness) := do
@@ -297,8 +288,10 @@ def compileWithWitness {p : Nat} [Fact (Nat.Prime p)] (prog : ClapM p Unit) [Has
   let (trace, circuit, σ, cs) := runTraced prog inputs.size
   let (opt, origin) := Opt.runPasses passes cs
   let numVars := circuit.numVars inputs.size
-  let compiled ← (quadraticToR1CS opt publicInputs.size privateInputs.size numVars).mapError
-    (renderError cs circuit trace ∘ (·.translate origin))
+  let source : Opt.Source p := { circuit, cs }
+  let (base, r1cs, rowsOrigin) ← (lowerWithPasses passes source opt publicInputs.size
+    privateInputs.size numVars).mapError (renderError cs circuit trace origin)
+  let compiled : Compilation p := ⟨r1cs, numVars⟩
   let values ← (circuit.toWg σ inputs.size).run? inputs.toVector
   let witness ← (compiled.toWtns values).mapError fun _ ↦
     s!"the witness generator made {values.size} trace values, but the circuit has {numVars} \
@@ -307,16 +300,24 @@ def compileWithWitness {p : Nat} [Fact (Nat.Prime p)] (prog : ClapM p Unit) [Has
   compiled.r1cs.validate.mapError (internal "r1cs")
   witness.validate.mapError (internal "witness")
   let h := compiled.r1cs.header
-  unless witness.prime == h.prime && witness.n8 == h.fieldElemSize && witness.nVars == h.nWires
-      && witness.elements[0]? == some 1 do
+  unless witness.prime == h.prime && witness.n8 == h.fieldElemSize && witness.nVars == h.nWires && witness.elements[0]? == some 1 do
     throw "internal error: the witness header does not match the r1cs header"
-  if let some (row, a, b, c) := firstFailingRow compiled.r1cs witness.elements then
-    throw (renderRowFailure cs circuit trace row a b c (origin.assertion row))
+  let full (i : Nat) : ZMod p := if i = 0 then 1 else values[i - 1]?.getD 0
+  if let some (i, a, b, c) := firstFailingQuadratic base full then
+    let n := compiled.r1cs.constraints.size
+    let renumbered := n != base.size || Opt.foldRange 0 n false fun moved j ↦ moved || rowsOrigin.row j != j
+    let after := if renumbered then
+        some (Opt.foldRange 0 n none fun found j ↦ found <|> if rowsOrigin.row j == i then some j else none)
+      else none
+    throw (renderRowFailure cs circuit trace i a b c (origin.assertion i) after)
+  if let some (row, _) := firstFailingRow compiled.r1cs witness.elements then
+    throw s!"internal error, the passes' row {row} rejects the generated witness, which every \
+      lowered row accepts (assertion {origin.assertion (rowsOrigin.row row)})"
   return (compiled.r1cs, witness)
 
 /-- `compileWithWitness`, then write `base.r1cs`, `base.wtns` and `base.sym` (the symbol file
 `snarkjs r1cs print` loads; wire `i + 1` is named `main.v{i}`, trace slot `i` as in compile
-errors). Returns 0. If compilation or a check fails, prints why, writes nothing and returns 1. -/
+errors). Returns 0. If compilation or a check fails returns 1. -/
 def writeR1CS {p : Nat} [Fact (Nat.Prime p)] (prog : ClapM p Unit) [HasTrace prog]
     (publicInputs privateInputs : Array (ZMod p)) (base : System.FilePath)
     (passes : List (Opt.Pass p) := []) : IO UInt32 := do
@@ -327,7 +328,7 @@ def writeR1CS {p : Nat} [Fact (Nat.Prime p)] (prog : ClapM p Unit) [HasTrace pro
   | .ok (r1cs, witness) =>
     serializeR1CS (base.addExtension "r1cs") r1cs
     Witness.serializeWitness (base.addExtension "wtns") witness
-    serializeSym (base.addExtension "sym") (r1cs.header.nWires.toNat - 1) (s!"main.v{·}")
+    serializeSym (base.addExtension "sym") r1cs (s!"main.v{·}")
     return 0
 
 end Clap
