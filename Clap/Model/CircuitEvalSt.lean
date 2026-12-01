@@ -409,13 +409,11 @@ lemma constraints_stepIsZero : (st.stepIsZero σ e!).constraints =
                                (st.constraints ∧ ⟨e!, σ⟩ ∈ st) := by
   simp [stepIsZero]
 
-/--
-Besides allocatedness, asserts `e.val < 2 ^ w`: exactly when the lowering's booleanity and
-recomposition constraints are satisfiable, for every prime (when `2 ^ w > p` it always holds).
--/
+/-- Besides allocatedness, asserts `e.val < 2 ^ w` and `2 ^ w ≤ p`, which is exactly when the
+lowering's rows hold. -/
 def stepNum2bits (st : EvalSt p) (σ : HashConsSt p) (w : ℕ) (e : ExprRef) :=
-  ((st.assertAllocated #v[⟨e, σ⟩]).addConstraint (st[Expr.mk e σ]!.val < 2 ^ w)).alloc
-    (num2bitsLsbPureV w (st[Expr.mk e σ]!))
+  (((st.assertAllocated #v[⟨e, σ⟩]).addConstraint (st[Expr.mk e σ]!.val < 2 ^ w)).addConstraint
+    (2 ^ w ≤ p)).alloc (num2bitsLsbPureV w (st[Expr.mk e σ]!))
 
 @[simp, grind =]
 lemma stepNum2bits_mk :
@@ -425,7 +423,8 @@ lemma stepNum2bits_mk :
     varStore := varStore.insertMany
       ((Vector.map (fun x => x + numAlloc) (Vector.range w)).zip
         (num2bitsLsbPureV w ([varStore,σ|e!].getD 0))),
-    constraints := constraints ∧ [varStore,σ|e!].isSome ∧ ([varStore,σ|e!].getD 0).val < 2 ^ w
+    constraints := constraints ∧ [varStore,σ|e!].isSome ∧ ([varStore,σ|e!].getD 0).val < 2 ^ w ∧
+      2 ^ w ≤ p
   } := by simp [stepNum2bits, and_assoc]
 
 @[simp, grind =]
@@ -442,17 +441,22 @@ lemma varStore_stepNum2bits {w} :
 @[simp, grind =]
 lemma constraints_stepNum2bits : (st.stepNum2bits σ w e!).constraints =
                                  (st.constraints ∧ ⟨e!, σ⟩ ∈ st ∧
-                                   (st[Expr.mk e! σ]?.getD 0).val < 2 ^ w) := by
+                                   (st[Expr.mk e! σ]?.getD 0).val < 2 ^ w ∧ 2 ^ w ≤ p) := by
   simp [stepNum2bits, and_assoc]
 
+/-- Besides allocatedness and the limb ranges, asserts a positive modulus, a quotient that fits
+`k` limbs and room below `p` for the carries. -/
 def stepFpmul (st : EvalSt p) (σ : HashConsSt p) (w k : ℕ) (a b p' : Vector ExprRef k) :=
   let (aexprs, bexprs, p'exprs) := (a.map (Expr.mk · σ), b.map (Expr.mk · σ), p'.map (Expr.mk · σ))
   let (avals, bvals, p'vals) := (aexprs.map (st[·]!), bexprs.map (st[·]!), p'exprs.map (st[·]!))
-  (((((st.assertAllocated (aexprs ++ bexprs ++ p'exprs)
+  (((((((st.assertAllocated (aexprs ++ bexprs ++ p'exprs)
   ).addConstraint (∀ a ∈ aexprs, st[a]!.val < 2^w)
   ).addConstraint (∀ b ∈ bexprs, st[b]!.val < 2^w)
   ).addConstraint (∀ p' ∈ p'exprs, st[p']!.val < 2^w)
   ).addConstraint (0 < ∑ i : Fin k, p'vals[i].val * (2^w)^i.val)
+  ).addConstraint ((∑ i : Fin k, avals[i].val * (2^w)^i.val) * (∑ i : Fin k, bvals[i].val * (2^w)^i.val) <
+    (∑ i : Fin k, p'vals[i].val * (2^w)^i.val) * (2^w)^k)
+  ).addConstraint (2 ^ (2 * w + Nat.clog 2 (2 * k - 1) + 4) ≤ p)
   ).alloc (fpMulPureV w k avals bvals p'vals)
 
 @[simp, grind =]
@@ -471,10 +475,14 @@ lemma stepFpmul_mk {a b p'} :
                                ∧ (∀ e ∈ bvalues, e.val < 2 ^ w)
                                ∧ (∀ e ∈ p'values, e.val < 2 ^ w)
                                ∧ (0 < ∑ i : Fin k, p'values[i].val * (2 ^ w) ^ i.val)
+                               ∧ (∑ i : Fin k, avalues[i].val * (2 ^ w) ^ i.val) *
+                                   (∑ i : Fin k, bvalues[i].val * (2 ^ w) ^ i.val) <
+                                   (∑ i : Fin k, p'values[i].val * (2 ^ w) ^ i.val) * (2 ^ w) ^ k
+                               ∧ 2 ^ (2 * w + Nat.clog 2 (2 * k - 1) + 4) ≤ p
   } := by
   unfold stepFpmul
-  simp
-  aesop (add safe (by grind))
+  simp [and_assoc, Function.comp_def]
+  aesop
 
 @[simp, grind =]
 lemma numAlloc_stepFpmul {a b p'} : (st.stepFpmul σ w k a b p').numAlloc = st.numAlloc + k := rfl
@@ -498,9 +506,14 @@ lemma constraints_stepFpmul {w k} {a b p'} :
                  ∧ (∀ e ∈ a, (lookup! e).val < 2 ^ w)
                  ∧ (∀ e ∈ b, (lookup! e).val < 2 ^ w)
                  ∧ (∀ e ∈ p', (lookup! e).val < 2 ^ w)
-                 ∧ (0 < ∑ i : Fin k, (lookup! p'[i]).val * (2 ^ w) ^ i.val) := by
+                 ∧ (0 < ∑ i : Fin k, (lookup! p'[i]).val * (2 ^ w) ^ i.val)
+                 ∧ (∑ i : Fin k, (lookup! a[i]).val * (2 ^ w) ^ i.val) *
+                     (∑ i : Fin k, (lookup! b[i]).val * (2 ^ w) ^ i.val) <
+                     (∑ i : Fin k, (lookup! p'[i]).val * (2 ^ w) ^ i.val) * (2 ^ w) ^ k
+                 ∧ 2 ^ (2 * w + Nat.clog 2 (2 * k - 1) + 4) ≤ p := by
   unfold stepFpmul
-  aesop (add safe (by grind))
+  simp [and_assoc]
+  aesop
 
 def step (st : EvalSt p) (next : Gate) (σ : HashConsSt p) : EvalSt p :=
   match next with

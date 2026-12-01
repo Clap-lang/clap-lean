@@ -145,8 +145,15 @@ clap def loopRangeProgram : ClapM 7 Unit := do
     let sq ← s * x
     eq0 (← sq * x)
 
--- Decompose x into three Boolean digits t,u,v, least-significant bit first.
+-- Decompose x into two Boolean digits t,u, least-significant bit first.
 def bitsProgram : ClapM 7 Unit := do
+  let x ← liftM (mkVar (p := 7) 0)
+  let _ ← num2bits 2 x
+  pure ()
+
+-- Three digits do not fit below 7, since 0 also has the digits of 7.
+def wideBitsLine : Nat := currentLine%
+clap def wideBitsProgram : ClapM 7 Unit := do
   let x ← liftM (mkVar (p := 7) 0)
   let _ ← num2bits 3 x
   pure ()
@@ -309,16 +316,20 @@ example : compiledMessage loopRangeProgram == lines ([needHeader 2,
       s!"share e3 := v0 * 2 * v0, built at {file}:{loopRangeLine + 6}:4: let sq ← s * x"]) := by
   native_decide
 
--- 5=1+2*0+4*1. The gate supplies t,u,v=[1,0,1] all four rows are already R1CS.
-example : (circuitOf bitsProgram).map gateName == #["num2bits 3"] := by native_decide
-example : (constraintsOf bitsProgram).eq0s.size == 4 := by native_decide
-example : sourceWitnessOf bitsProgram #v[5,0,0] == #[5,0,0,1,0,1] := by native_decide
-example : (normalizationOf bitsProgram 6).map (fun s => (s.rows.size, s.sites.size)) == some (4,0) := by native_decide
-example : hasRows 7 (exportedRows bitsProgram #v[5,0,0]) #[(t,1-t,0), (u,1-u,0), (v,1-v,0), (t+2*u+4*v-x,1,0)] := by native_decide
-example : serializedWitness bitsProgram #v[5,0,0] == some #[1,5,0,0,1,0,1] := by native_decide
+-- 3=1+2*1. The gate supplies t,u=[1,1] all three rows are already R1CS.
+example : (circuitOf bitsProgram).map gateName == #["num2bits 2"] := by native_decide
+example : (constraintsOf bitsProgram).eq0s.size == 3 := by native_decide
+example : sourceWitnessOf bitsProgram #v[3,0,0] == #[3,0,0,1,1] := by native_decide
+example : (normalizationOf bitsProgram 5).map (fun s => (s.rows.size, s.sites.size)) == some (3,0) := by native_decide
+example : hasRows 6 (exportedRows bitsProgram #v[3,0,0]) #[(t,1-t,0), (u,1-u,0), (t+2*u-x,1,0)] := by native_decide
+example : serializedWitness bitsProgram #v[3,0,0] == some #[1,3,0,0,1,1] := by native_decide
 -- Non-palindromic bit patterns distinguish least-significant-first from reversed order.
-example : sourceWitnessOf bitsProgram #v[3,0,0] == #[3,0,0,1,1,0] := by native_decide
-example : serializedWitness bitsProgram #v[6,0,0] == some #[1,6,0,0,0,1,1] := by native_decide
+example : sourceWitnessOf bitsProgram #v[1,0,0] == #[1,0,0,1,0] := by native_decide
+example : serializedWitness bitsProgram #v[2,0,0] == some #[1,2,0,0,0,1] := by native_decide
+-- Past `7` the gate's last row is the false row `1`, so the R1CS compiles and accepts no witness.
+example : hasRows 7 (exportedRows wideBitsProgram #v[0,0,0])
+    #[(t,1-t,0), (u,1-u,0), (v,1-v,0), (1,1,0)] := by native_decide
+example : compiledMessage wideBitsProgram == "ok" := by native_decide
 
 -- For x=y=2, isZero supplies t=0 and u=1. The third source slot is unused.
 example : (circuitOf isZeroProgram).map gateName == #["isZero","eq0"] := by native_decide
@@ -345,7 +356,7 @@ example : hasRows 7 (((constraintsOf isZeroSharedProgram).quadraticToR1CS 3 0 6)
     #[(x,y,t), (-u,t,v-1), (v,t,0), (v-1,1,0)] := by native_decide
 
 -- `compile` counts the witness slots from the gates; they match the witness generator's trace.
-example : (circuitOf bitsProgram).numVars 3 == (sourceWitnessOf bitsProgram #v[5,0,0]).size := by native_decide
+example : (circuitOf bitsProgram).numVars 3 == (sourceWitnessOf bitsProgram #v[3,0,0]).size := by native_decide
 example : (circuitOf isZeroProgram).numVars 3 == (sourceWitnessOf isZeroProgram #v[2,2,0]).size := by native_decide
 example : (circuitOf sharedProgram).numVars 3 == (sourceWitnessOf sharedProgram #v[2,3,4]).size := by native_decide
 example : (circuitOf dotSharedProgram).numVars 3 == (sourceWitnessOf dotSharedProgram #v[2,3,4]).size := by native_decide
@@ -369,7 +380,7 @@ def witnessError {p : Nat} [Fact (Nat.Prime p)] (program : ClapM p Unit) [HasTra
 example : witnessOf sharedProgram #[2,3,4] #[] == some #[1,2,3,4,6] := by native_decide
 -- xy+yz=zx holds at x=1, y=3, z=2 (3+6=2 mod 7), with yz=6 and zx=2.
 example : witnessOf dotSharedProgram #[1,3,2] #[] == some #[1,1,3,2,6,2] := by native_decide
-example : witnessOf bitsProgram #[5,0,0] #[] == some #[1,5,0,0,1,0,1] := by native_decide
+example : witnessOf bitsProgram #[3,0,0] #[] == some #[1,3,0,0,1,1] := by native_decide
 example : witnessOf isZeroProgram #[2,2,0] #[] == some #[1,2,2,0,0,1] := by native_decide
 
 -- Gates that read earlier gates' outputs. chainProgram: x²z=1 at x=2, z=2, with t=6, u=12=5 and
@@ -409,6 +420,12 @@ example : witnessError isZeroSharedProgram #[2,3,0] #[] == lines [
 -- A program that needs a share fails as in `compile`.
 example : witnessError cubicProgram #[2,3,4] #[] == compiledMessage cubicProgram := by native_decide
 example : witnessOf cubicProgram #[1,1,3] #[] == none := by native_decide
+-- The false row of a num2bits gate past `7` fails for every input.
+example : witnessError wideBitsProgram #[0,0,0] #[] == lines ([
+    "the witness does not satisfy row 3: A·w = 1, B·w = 1, (A·w)(B·w) = 1, but C·w = 0 (mod 7)",
+    "• assertion 3 (gate 0: num2bits 3) does not hold for the values the witness generator gave \
+      the gate: e4 := 1"] ++
+    framed (wideBitsLine + 3) 2 "wideBitsProgram" "let _ ← num2bits 3 x" []) := by native_decide
 
 /-! ### Variables to trace slots -/
 
@@ -474,6 +491,18 @@ example : [1, 2, 3, 4].all fun k ↦
     let circuit := (Witness.fpmulK k).getCircuit (3 * k) {}
     (circuit.toCs ((Witness.fpmulK k).getHashConsState (3 * k) {}) (3 * k)).eq0s.size ==
       (circuit.map gateAssertions).sum := by native_decide
+
+/-- The rendered rows of one `fpmul w 2` gate on six inputs. -/
+def fpmulRowsOf (w : ℕ) : Array String :=
+  let program : ClapM 65537 Unit := do
+    let v ← Vector.ofFnM fun (i : Fin 6) ↦ liftM (mkVar (p := 65537) i)
+    discard <| fpmul w 2 #v[v[0], v[1]] #v[v[2], v[3]] #v[v[4], v[5]]
+  let cs := (program.getCircuit 6 {}).toCs (program.getHashConsState 6 {}) 6
+  cs.eq0s.map (renderExpr cs.σ)
+
+-- At width 6 the carries need 2·6 + 2 + 4 = 18 bits, past the 16 below 65537, so every row is `1`.
+example : (fpmulRowsOf 6).size == fpMul.num_constraints 6 2 && (fpmulRowsOf 6).all (· == "1") &&
+    !(fpmulRowsOf 4).contains "1" := by native_decide
 
 /-! ### Gate outputs are `BoundRef p`
 

@@ -19,6 +19,9 @@ def binSum {w : ℕ} (a b : FBitVec p w) : ClapM p (FBitVec p (w + 1)) := do
 
 namespace binSum
 
+/-- The `w + 1` bits of a sum of two `w`-bit values fit below `p`. -/
+abbrev SumFits (p w : ℕ) : Prop := 2 ^ (w + 1) ≤ p
+
 /-- `toNum` of `w` bits is the cast of a natural number below `2 ^ w`, so its value is below
 `2 ^ w` too, whatever the modulus. -/
 private lemma toNum_val_lt {w : ℕ} (bits : Vector Bool w) :
@@ -52,6 +55,7 @@ lemma convertsM
   {a_vals b_vals : Vector Bool w}
   (h_a : Converts FArray.conversion state a a_vals)
   (h_b : Converts FArray.conversion state b b_vals)
+  (h_field : SumFits p w)
 :
   ConvertsM FArray.conversion (binSum a b) state
     (num2bitsLsbPureV (w + 1) (FArray.toNum (p := p) a_vals + FArray.toNum (p := p) b_vals)
@@ -62,7 +66,7 @@ lemma convertsM
   step FArray.bits2num.convertsM h_a as av
   step FArray.bits2num.convertsM h_b as bv
   step mkAdd.convertsM h_av h_bv as s
-  apply convertsM_of_convertsM (num2bits.convertsM h_s)
+  apply convertsM_of_convertsM (num2bits.convertsM h_s h_field)
   · rfl
   · refine iff_of_true ?_ (fun _ _ _ ↦ trivial)
     have := toNum_val_lt (p := p) a_vals

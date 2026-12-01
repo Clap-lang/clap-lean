@@ -19,6 +19,7 @@ lemma convertsM
   {a : FVec p numLimbs}
   {a_vals : Vector (ZMod p) numLimbs}
   (h_a : Converts FVec.conversion state a a_vals)
+  (h_field : 2 ^ 64 ≤ p)
 :
   ConvertsM FUnit.conversion (assertIs64BitLimbs a) state () (∀ i : Fin numLimbs, a_vals[i].val < 2 ^ 64)
 := by
@@ -27,7 +28,7 @@ lemma convertsM
     (convertsM_foldlM_constraints (C_acc := FUnit.conversion) (init_val := ())
       (f_spec := fun _ _ ↦ ()) (step_constraints := fun (x : ZMod p) ↦ x.val < 2 ^ 64)
       (fun i ↦ FVec.converts_getElem h_a i.isLt) FUnit.converts
-      (fun _ h_x ↦ assert_range.convertsM h_x))
+      (fun _ h_x ↦ assert_range.convertsM h_x h_field))
   . rfl
   . trivial
 

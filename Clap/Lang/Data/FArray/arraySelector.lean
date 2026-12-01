@@ -94,6 +94,7 @@ lemma convertsM_unchecked
   (h_startIdx : Converts F.conversion state startIdx startIdx_val)
   (h_endIdx : Converts F.conversion state endIdx endIdx_val)
   (h_len : len < p)
+  (h_field : lessThan.OffsetFits p (minBits' len))
 :
   ConvertsM FArray.conversion (arraySelectorCore len startIdx endIdx) state
     (Vector.ofFn (fun i : Fin len =>
@@ -106,7 +107,7 @@ lemma convertsM_unchecked
   unfold arraySelectorCore
   -- Three steps assert. Each comparison is sequenced with `convertsM_bind_and`, reframing by hand
   -- what `step` would have reframed; `step` takes the rest, with the `assert` as its only one.
-  have h_lt1 := lessThan.convertsM_unchecked (w := minBits' len) h_startIdx h_endIdx
+  have h_lt1 := lessThan.convertsM_unchecked (w := minBits' len) h_startIdx h_endIdx h_field
   have h_s1 := converts_skip h_lt1 h_startIdx
   have h_e1 := converts_skip h_lt1 h_endIdx
   have h_lt1r := h_lt1.result
@@ -114,7 +115,7 @@ lemma convertsM_unchecked
   apply convertsM_bind_and h_lt1
   step mkF.convertsM as lenF
   simp only [true_implies]
-  have h_lt2 := lessThan.convertsM_unchecked (w := minBits' len) h_s1 h_lenF
+  have h_lt2 := lessThan.convertsM_unchecked (w := minBits' len) h_s1 h_lenF h_field
   have h_s2 := converts_skip h_lt2 h_s1
   have h_e2 := converts_skip h_lt2 h_e1
   have h_lt1r' := converts_skip h_lt2 h_lt1r
@@ -170,7 +171,7 @@ lemma convertsM
   (h_startIdx : Converts F.conversion state startIdx startIdx_val)
   (h_endIdx : Converts F.conversion state endIdx endIdx_val)
   (h_len : len < p)
-  (hw : 2 ^ (minBits' len + 1) < p)
+  (hw : lessThan.OffsetFits p (minBits' len))
 :
   ConvertsM FArray.conversion (arraySelector len startIdx endIdx) state
     (Vector.ofFn (fun i : Fin len =>
@@ -181,11 +182,12 @@ lemma convertsM
   unfold arraySelector
   -- Group the two range checks, so that one action establishes both bounds.
   rw [← bind_assoc]
-  have hA := assert_range.convertsM (w := minBits' len) h_startIdx
+  have h_w : 2 ^ minBits' len ≤ p := le_trans (Nat.pow_le_pow_right (by norm_num) (Nat.le_succ _)) hw
+  have hA := assert_range.convertsM (w := minBits' len) h_startIdx h_w
   have hAB := convertsM_bind_and (function := fun _ => assert_range (minBits' len) endIdx) hA
-    (assert_range.convertsM (w := minBits' len) (converts_skip hA h_endIdx))
+    (assert_range.convertsM (w := minBits' len) (converts_skip hA h_endIdx) h_w)
   have hCore := arraySelectorCore.convertsM_unchecked
-    (converts_skip hAB h_startIdx) (converts_skip hAB h_endIdx) h_len
+    (converts_skip hAB h_startIdx) (converts_skip hAB h_endIdx) h_len hw
   refine convertsM_of_convertsM (convertsM_bind_guard hAB hCore ?_) rfl and_assoc
   -- Under the range checks, the raw comparisons are the real ones and their offsets fit.
   rintro ⟨ha, hb⟩
@@ -208,7 +210,7 @@ lemma convertsM'
   (h_startIdx : Converts F.conversion state startIdx startIdx_val)
   (h_endIdx : Converts F.conversion state endIdx endIdx_val)
   (h_len : len < p)
-  (hw : 2 ^ (minBits' len + 1) < p)
+  (hw : lessThan.OffsetFits p (minBits' len))
   (h_idx : startIdx_val.val < endIdx_val.val)
 :
   ConvertsM FArray.conversion (arraySelector len startIdx endIdx) state

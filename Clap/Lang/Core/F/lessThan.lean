@@ -47,6 +47,9 @@ def greaterEqThan (w : ℕ) (a b : F p) : ClapM p (FB p) := do
 
 namespace lessThan
 
+/-- The `w + 1` bits of the offset `lessThan w` decomposes fit below `p`. -/
+abbrev OffsetFits (p w : ℕ) : Prop := 2 ^ (w + 1) ≤ p
+
 /-- What `lessThan w a b` computes for any inputs: the negated top bit of the (w+1)-bit
 decomposition of `a - b + 2^w`. -/
 def lessThanRaw (w : ℕ) (a b : ZMod p) : Bool :=
@@ -55,13 +58,14 @@ def lessThanRaw (w : ℕ) (a b : ZMod p) : Bool :=
 /-- The constraint `lessThan` emits: the offset fits in `w + 1` bits. -/
 def lessThanOk (w : ℕ) (a b : ZMod p) : Prop := (a - b + (2 : ZMod p) ^ w).val < 2 ^ (w + 1)
 
-/-- The "offset trick": for `a, b ∈ [0, 2^w)` and `2^(w+1) < p`, `a - b + 2^w` never wraps the
+/-- The "offset trick": for `a, b ∈ [0, 2^w)` and `OffsetFits p w`, `a - b + 2^w` never wraps the
 field, and equals `a.val + 2^w - b.val` computed in `ℕ`. -/
 private lemma diff_val_eq
     [NeZero p] {w : ℕ} {a_val b_val : ZMod p}
-    (ha : a_val.val < 2^w) (hb : b_val.val < 2^w) (hw : 2^(w+1) < p) :
+    (ha : a_val.val < 2^w) (hb : b_val.val < 2^w) (hw : OffsetFits p w) :
     (a_val - b_val + (2:ZMod p)^w).val = a_val.val + 2^w - b_val.val := by
-  have h2w_lt_p : 2^w < p := lt_trans (by omega) hw
+  have hw : 2 ^ (w + 1) ≤ p := hw
+  have h2w_lt_p : 2^w < p := lt_of_lt_of_le (by omega) hw
   have h2w_val : ((2:ZMod p)^w).val = 2^w := by
     have h : ((2:ZMod p)^w) = ((2^w : ℕ) : ZMod p) := by push_cast; ring
     rw [h]; exact ZMod.val_natCast_of_lt h2w_lt_p
@@ -74,7 +78,7 @@ private lemma diff_val_eq
 /-- The MSB (index `w` of the `w+1`-bit decomposition) is `1` iff `a ≥ b`. -/
 private lemma diff_val_div_eq
     [NeZero p] {w : ℕ} {a_val b_val : ZMod p}
-    (ha : a_val.val < 2^w) (hb : b_val.val < 2^w) (hw : 2^(w+1) < p) :
+    (ha : a_val.val < 2^w) (hb : b_val.val < 2^w) (hw : OffsetFits p w) :
     (a_val - b_val + (2:ZMod p)^w).val / 2^w = if a_val.val < b_val.val then 0 else 1 := by
   rw [diff_val_eq ha hb hw]
   have h2 : 2^(w+1) = 2^w + 2^w := by ring
@@ -82,23 +86,23 @@ private lemma diff_val_div_eq
   · next hab => exact Nat.div_eq_of_lt (by omega)
   · next hab => exact Nat.div_eq_of_lt_le (by omega) (by omega)
 
-/-- For operands in `[0, 2^w)` with `2^(w+1) < p`, the raw bit is the comparison. -/
+/-- For operands in `[0, 2^w)` with `OffsetFits p w`, the raw bit is the comparison. -/
 lemma lessThanRaw_eq {w : ℕ} {a b : ZMod p}
-    (ha : a.val < 2^w) (hb : b.val < 2^w) (hw : 2^(w+1) < p) :
+    (ha : a.val < 2^w) (hb : b.val < 2^w) (hw : OffsetFits p w) :
     lessThanRaw w a b = decide (a.val < b.val) := by
   -- `simp` needs `(0 : ZMod p) ≠ 1`, and `hw` makes `p` big enough.
-  have h1p : 1 < p := lt_of_le_of_lt Nat.one_le_two_pow hw
+  have h1p : 1 < p := lt_of_lt_of_le (by have := Nat.one_le_two_pow (n := w); rw [pow_succ]; omega) hw
   haveI : Fact (1 < p) := ⟨h1p⟩
   haveI : NeZero p := ⟨by omega⟩
   unfold lessThanRaw
   rw [num2bitsLsbPureV_getElem_last w _, diff_val_div_eq ha hb hw]
   by_cases hab : a.val < b.val <;> simp [hab]
 
-/-- For operands in `[0, 2^w)` with `2^(w+1) < p`, the offset always passes the range check. -/
+/-- For operands in `[0, 2^w)` with `OffsetFits p w`, the offset always passes the range check. -/
 lemma lessThanOk_of {w : ℕ} {a b : ZMod p}
-    (ha : a.val < 2^w) (hb : b.val < 2^w) (hw : 2^(w+1) < p) :
+    (ha : a.val < 2^w) (hb : b.val < 2^w) (hw : OffsetFits p w) :
     lessThanOk w a b := by
-  have h1p : 1 < p := lt_of_le_of_lt Nat.one_le_two_pow hw
+  have h1p : 1 < p := lt_of_lt_of_le (by have := Nat.one_le_two_pow (n := w); rw [pow_succ]; omega) hw
   haveI : NeZero p := ⟨by omega⟩
   unfold lessThanOk
   rw [diff_val_eq ha hb hw, pow_succ]
@@ -113,6 +117,7 @@ lemma convertsM_unchecked
   {state} {w : ℕ} {a b : F p} {a_val b_val : ZMod p}
   (h_a : Converts F.conversion state a a_val)
   (h_b : Converts F.conversion state b b_val)
+  (h_field : OffsetFits p w)
 :
   ConvertsM FB.conversion (lessThan w a b) state (lessThanRaw w a_val b_val)
     (lessThanOk w a_val b_val)
@@ -123,7 +128,7 @@ lemma convertsM_unchecked
   step mkF.convertsM as pow
   rw [add_def]
   step mkAdd.convertsM h_diff h_pow as d
-  step num2bits.convertsM h_d as bits
+  step num2bits.convertsM h_d h_field as bits
   have h_top := FArray.converts_getElem h_bits (show w < w + 1 by omega)
   simp only [Vector.getElem_map] at h_top
   apply convertsM_of_convertsM (not.convertsM h_top)
@@ -140,10 +145,10 @@ lemma convertsM
   (h_b : Converts F.conversion state b b_val)
   (ha : a_val.val < 2^w)
   (hb : b_val.val < 2^w)
-  (hw : 2^(w+1) < p)
+  (hw : OffsetFits p w)
 :
   ConvertsM FB.conversion (lessThan w a b) state (decide (a_val.val < b_val.val)) True
-:= convertsM_of_convertsM (convertsM_unchecked h_a h_b) (lessThanRaw_eq ha hb hw)
+:= convertsM_of_convertsM (convertsM_unchecked h_a h_b hw) (lessThanRaw_eq ha hb hw)
     (iff_true_intro (lessThanOk_of ha hb hw))
 
 end lessThan
@@ -155,10 +160,11 @@ lemma convertsM_unchecked
   {state} {w : ℕ} {a b : F p} {a_val b_val : ZMod p}
   (h_a : Converts F.conversion state a a_val)
   (h_b : Converts F.conversion state b b_val)
+  (h_field : lessThan.OffsetFits p w)
 :
   ConvertsM FB.conversion (greaterThan w a b) state (lessThan.lessThanRaw w b_val a_val)
     (lessThan.lessThanOk w b_val a_val)
-:= lessThan.convertsM_unchecked h_b h_a
+:= lessThan.convertsM_unchecked h_b h_a h_field
 
 lemma convertsM
   [p.AtLeastTwo]
@@ -167,7 +173,7 @@ lemma convertsM
   (h_b : Converts F.conversion state b b_val)
   (ha : a_val.val < 2^w)
   (hb : b_val.val < 2^w)
-  (hw : 2^(w+1) < p)
+  (hw : lessThan.OffsetFits p w)
 :
   ConvertsM FB.conversion (greaterThan w a b) state (decide (b_val.val < a_val.val)) True
 := lessThan.convertsM h_b h_a hb ha hw
@@ -181,12 +187,13 @@ lemma convertsM_unchecked
   {state} {w : ℕ} {a b : F p} {a_val b_val : ZMod p}
   (h_a : Converts F.conversion state a a_val)
   (h_b : Converts F.conversion state b b_val)
+  (h_field : lessThan.OffsetFits p w)
 :
   ConvertsM FB.conversion (lessEqThan w a b) state (!lessThan.lessThanRaw w b_val a_val)
     (lessThan.lessThanOk w b_val a_val)
 := by
   unfold lessEqThan
-  step lessThan.convertsM_unchecked h_b h_a as gt
+  step lessThan.convertsM_unchecked h_b h_a h_field as gt
   apply convertsM_of_convertsM (not.convertsM h_gt)
   · rfl
   · simp
@@ -198,10 +205,10 @@ lemma convertsM
   (h_b : Converts F.conversion state b b_val)
   (ha : a_val.val < 2^w)
   (hb : b_val.val < 2^w)
-  (hw : 2^(w+1) < p)
+  (hw : lessThan.OffsetFits p w)
 :
   ConvertsM FB.conversion (lessEqThan w a b) state (decide (a_val.val ≤ b_val.val)) True
-:= convertsM_of_convertsM (convertsM_unchecked h_a h_b)
+:= convertsM_of_convertsM (convertsM_unchecked h_a h_b hw)
     (by rw [lessThan.lessThanRaw_eq hb ha hw]; simp only [← decide_not, Nat.not_lt])
     (iff_true_intro (lessThan.lessThanOk_of hb ha hw))
 
@@ -214,12 +221,13 @@ lemma convertsM_unchecked
   {state} {w : ℕ} {a b : F p} {a_val b_val : ZMod p}
   (h_a : Converts F.conversion state a a_val)
   (h_b : Converts F.conversion state b b_val)
+  (h_field : lessThan.OffsetFits p w)
 :
   ConvertsM FB.conversion (greaterEqThan w a b) state (!lessThan.lessThanRaw w a_val b_val)
     (lessThan.lessThanOk w a_val b_val)
 := by
   unfold greaterEqThan
-  step lessThan.convertsM_unchecked h_a h_b as lt
+  step lessThan.convertsM_unchecked h_a h_b h_field as lt
   apply convertsM_of_convertsM (not.convertsM h_lt)
   · rfl
   · simp
@@ -231,10 +239,10 @@ lemma convertsM
   (h_b : Converts F.conversion state b b_val)
   (ha : a_val.val < 2^w)
   (hb : b_val.val < 2^w)
-  (hw : 2^(w+1) < p)
+  (hw : lessThan.OffsetFits p w)
 :
   ConvertsM FB.conversion (greaterEqThan w a b) state (decide (b_val.val ≤ a_val.val)) True
-:= convertsM_of_convertsM (convertsM_unchecked h_a h_b)
+:= convertsM_of_convertsM (convertsM_unchecked h_a h_b hw)
     (by rw [lessThan.lessThanRaw_eq ha hb hw]; simp only [← decide_not, Nat.not_lt])
     (iff_true_intro (lessThan.lessThanOk_of ha hb hw))
 

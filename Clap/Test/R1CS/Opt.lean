@@ -477,17 +477,16 @@ example : let line := rowAfterRepeatLine + 8
       message "row 5 before the passes, row 3 after them"] := by
   native_decide
 
-/-- Bits asserted to be 1, which the generated bits of 0 are not, though the bits of 7 are. -/
+/-- Bits asserted to be 1, which the generated bits of 0 are not. -/
 def bitsAllOne : ClapM 7 Unit := do
   let x ← input 0
-  let b ← num2bits 3 x
+  let b ← num2bits 2 x
   eq0 (← b[0] - (← lit 1))
   eq0 (← b[1] - (← lit 1))
-  eq0 (← b[2] - (← lit 1))
 
 -- The passes replace the bits by 1 and drop the row the witness fails, which is still shown.
 example : let message := witnessError bitsAllOne #[0, 0, 0] #[] (defaultPasses ++ [compact])
-    message.startsWith "the witness does not satisfy row 4 before the passes, which drop it:" &&
+    message.startsWith "the witness does not satisfy row 3 before the passes, which drop it:" &&
       why message == why (witnessError bitsAllOne #[0, 0, 0] #[]) := by
   native_decide
 
@@ -513,8 +512,8 @@ example : [repeatThenSiteProgram, cubicProgram, dotProgram, foldedSiteProgram].a
 example : [compiledWith sharedProgram (presetPasses ++ [compact]) == compiledWith sharedProgram [],
     compiledWith dotSharedProgram (presetPasses ++ [compact]) #[1, 3, 2] ==
       compiledWith dotSharedProgram [] #[1, 3, 2],
-    compiledWith bitsProgram (presetPasses ++ [compact]) #[5, 0, 0] ==
-      compiledWith bitsProgram [] #[5, 0, 0],
+    compiledWith bitsProgram (presetPasses ++ [compact]) #[3, 0, 0] ==
+      compiledWith bitsProgram [] #[3, 0, 0],
     compiledWith linearProgram (presetPasses ++ [compact]) #[1, 2, 3] ==
       compiledWith linearProgram [] #[1, 2, 3],
     compiledWith productProgram (presetPasses ++ [compact]) #[2, 3, 6] ==
@@ -717,7 +716,7 @@ example : rowsAfter keptProgram freeRowsOnly == 5 := by native_decide
 example : [rowsAfter overlapProgram overlapOnly, rowsAfter overlapReversed overlapOnly,
     rowsAfter overlapWide overlapOnly,
     rowsAfter overlapProgram { uf := { overlap := false } }, rowsAfter overlapProgram {}] ==
-    [2, 2, 9, 3, 1] := by native_decide
+    [2, 2, 8, 3, 1] := by native_decide
 example : (statsOf overlapProgram {}).overlaps == #[(1, 0)] := by native_decide
 -- With repeated gates the second width-1 check merges and the width-2 check overlaps the first.
 example : let stats := statsOf overlapRepeat repeatedOverlap.uf
@@ -726,33 +725,33 @@ example : let stats := statsOf overlapRepeat repeatedOverlap.uf
 
 /-! ### Range checks past the field -/
 
-/-- Two range checks of `x` at width 3 with different low bits. Holds at x = 0 with the bits of
-0 and of 7. -/
+/-- Two range checks of `x` at width 3 with different low bits, which the bits of 0 and of 7 would
+satisfy at x = 0. -/
 def twoWideBits : ClapM 7 Unit := do
   let x ← input 0
   let b ← num2bits 3 x
   let c ← num2bits 3 x
   eq0 (← (← b[0] - c[0]) - (← lit 1))
 
-/-- The bits of 0 at width 3 with the low bit 1. Holds with the bits of 7. -/
+/-- The bits of 0 at width 3 with the low bit 1, which the bits of 7 would satisfy. -/
 def wideConstantBits : ClapM 7 Unit := do
   let b ← num2bits 3 (← lit 0)
   eq0 (← b[0] - (← lit 1))
 
-/-- Range checks of `x` at widths 3 and 4 with different low bits. Holds at x = 0 with the bits
-of 7 and of 14. -/
+/-- Range checks of `x` at widths 3 and 4 with different low bits, which the bits of 7 and of 14
+would satisfy at x = 0. -/
 def wideOverlapBits : ClapM 7 Unit := do
   let x ← input 0
   let b ← num2bits 3 x
   let c ← num2bits 4 x
   eq0 (← (← b[0] - c[0]) - (← lit 1))
 
--- Past `7` small values have a second decomposition, so the bits are neither merged nor computed.
+-- Past `7` each gate's last row is the false row `1`, so no witness holds before or after the passes.
 example : [twoWideBits, wideConstantBits, wideOverlapBits].all fun program ↦
     let (source, rows) := loweredOf program
-    accepts rows [0, 0, 0] &&
+    !accepts rows [0, 0, 0] &&
     [defaultPasses ++ [compact], presetPasses ++ [compact]].all fun passes ↦
-      accepts (runRows passes source rows).1 [0, 0, 0] := by
+      !accepts (runRows passes source rows).1 [0, 0, 0] := by
   native_decide
 -- The bits are forced up to width `log₂ p`, and fpmul needs room for its carries.
 example : [UnionFind.forced (p := 7) (.num2bits 2 0), UnionFind.forced (p := 7) (.num2bits 3 0),

@@ -4,9 +4,7 @@ namespace Clap.Lang
 
 variable {p : ℕ}
 
-/-- The `w`-bit decomposition of `e`, least significant bit first. Satisfiable exactly when
-`e_val.val < 2 ^ w`, which is what the lowering enforces, for every prime `p` (when `2 ^ w > p`
-it always holds), so `convertsM` needs no hypothesis relating `w` and `p`. -/
+/-- The `w`-bit decomposition of `e`, least significant bit first, defined when `2 ^ w ≤ p`. -/
 def num2bits (w : ℕ) (e : F p) : ClapM p (FArray p w) :=
   Clap.num2bits w e
 
@@ -193,6 +191,7 @@ lemma converts
 lemma constraints
   {state : ClapMState p} {w : ℕ} {e : F p} {e_val : ZMod p}
   (h_e : Converts F.conversion state e e_val)
+  (h_field : 2 ^ w ≤ p)
 :
   ((num2bits w e).runAndEval state.numAlloc state.varStore state.σ).2.constraints ↔
   e_val.val < 2 ^ w
@@ -203,7 +202,7 @@ lemma constraints
     h_e isPrefixOf_getHashConsState_Vector_ofFnM_alloc
   unfold num2bits
   rw [Clap.eval_edsl_num2bits]
-  simp [h_e_eq]
+  simp [h_e_eq, h_field]
 
 lemma convertsM
   {state}
@@ -211,6 +210,7 @@ lemma convertsM
   {e : F p}
   {e_val : ZMod p}
   (h_e : Converts F.conversion state e e_val)
+  (h_field : 2 ^ w ≤ p)
   :
   ConvertsM FArray.conversion
     (num2bits w e)
@@ -220,7 +220,7 @@ lemma convertsM
 where
   result := converts h_e
   wellFormed := wellFormed h_e
-  constraints := constraints h_e
+  constraints := constraints h_e h_field
 
 end num2bits
 

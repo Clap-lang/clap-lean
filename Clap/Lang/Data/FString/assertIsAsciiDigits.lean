@@ -54,6 +54,7 @@ lemma convertsM_unchecked
   {x : F p}
   {x_val : ZMod p}
   (h_x : Converts F.conversion state x x_val)
+  (h_field : lessThan.OffsetFits p 8)
 :
   ConvertsM FB.conversion (isDigit x) state
     (lessThan.lessThanRaw 8 47 x_val && lessThan.lessThanRaw 8 x_val 58)
@@ -63,7 +64,7 @@ lemma convertsM_unchecked
   step mkF.convertsM as c47
   simp only [true_implies]
   -- Both comparisons assert, so the first is sequenced with `convertsM_bind_and`.
-  have h_gt := lessThan.convertsM_unchecked (w := 8) h_c47 h_x
+  have h_gt := lessThan.convertsM_unchecked (w := 8) h_c47 h_x h_field
   have h_x' := converts_skip h_gt h_x
   have h_gtr := h_gt.result
   clear h_x h_c47
@@ -73,7 +74,7 @@ lemma convertsM_unchecked
   generalize (lessThan 8 c47_result x).getState c47_state = gt_state at *
   step mkF.convertsM as c58
   simp only [true_implies]
-  step lessThan.convertsM_unchecked h_x' h_c58 as lt
+  step lessThan.convertsM_unchecked h_x' h_c58 h_field as lt
   apply convertsM_of_convertsM (FB.and.convertsM h_gtr h_lt)
   · rfl
   · exact iff_of_true trivial (fun h ↦ h)
@@ -86,18 +87,18 @@ lemma convertsM
   {x_val : ZMod p}
   (h_x : Converts F.conversion state x x_val)
   (hx : x_val.val < 2 ^ 8)
-  (hp : 2 ^ 9 < p)
+  (hp : lessThan.OffsetFits p 8)
 :
   ConvertsM FB.conversion (isDigit x) state (decide (48 ≤ x_val.val ∧ x_val.val ≤ 57)) True
 := by
-  have h9 : 2 ^ (8 + 1) < p := by simpa using hp
+  have h9 : 2 ^ (8 + 1) ≤ p := hp
   have h47 : ((47 : ℕ) : ZMod p).val < 2 ^ 8 := by
     rw [ZMod.val_natCast_of_lt (by omega)]; norm_num
   have h58 : ((58 : ℕ) : ZMod p).val < 2 ^ 8 := by
     rw [ZMod.val_natCast_of_lt (by omega)]; norm_num
   have e47 : (47 : ZMod p) = ((47 : ℕ) : ZMod p) := by norm_cast
   have e58 : (58 : ZMod p) = ((58 : ℕ) : ZMod p) := by norm_cast
-  apply convertsM_of_convertsM (convertsM_unchecked h_x)
+  apply convertsM_of_convertsM (convertsM_unchecked h_x h9)
   · rw [e47, e58, lessThan.lessThanRaw_eq h47 hx h9, lessThan.lessThanRaw_eq hx h58 h9,
       ZMod.val_natCast_of_lt (show 47 < p by omega), ZMod.val_natCast_of_lt (show 58 < p by omega)]
     by_cases h1 : 48 ≤ x_val.val <;> by_cases h2 : x_val.val ≤ 57 <;> simp [h1, h2] <;> omega
@@ -115,13 +116,13 @@ lemma convertsM
   {x_val s_val : ZMod p}
   (h_x : Converts F.conversion state x x_val)
   (h_s : Converts F.conversion state s s_val)
-  (hp : 2 ^ 9 < p)
+  (hp : lessThan.OffsetFits p 8)
 :
   ConvertsM FUnit.conversion (slot x s) state ()
     (x_val.val < 2 ^ 8 ∧ (s_val = 0 ∨ (47 < x_val.val ∧ x_val.val < 58)))
 := by
   unfold slot
-  have hA := assert_range.convertsM (w := 8) h_x
+  have hA := assert_range.convertsM (w := 8) h_x (le_trans (by norm_num) hp)
   have h_x1 := converts_skip hA h_x
   have h_s1 := converts_skip hA h_s
   -- The rest asserts twice: the comparisons' offsets, then the `eq0`.
@@ -134,7 +135,7 @@ lemma convertsM
       ((assert_range 8 x).getState state) ()
       ((lessThan.lessThanOk 8 47 x_val ∧ lessThan.lessThanOk 8 x_val 58) ∧
         (lessThan.lessThanRaw 8 47 x_val && lessThan.lessThanRaw 8 x_val 58 ∨ s_val = 0)) := by
-    have hD := isDigit.convertsM_unchecked h_x1
+    have hD := isDigit.convertsM_unchecked h_x1 hp
     have h_s2 := converts_skip hD h_s1
     have h_dr := hD.result
     clear h_x h_s h_x1 h_s1 hA
@@ -152,7 +153,7 @@ lemma convertsM
   refine convertsM_of_convertsM (convertsM_bind_guard hA hRest ?_) rfl Iff.rfl
   -- Under the range check, the comparisons are the real ones and their offsets fit.
   intro hx
-  have h9 : 2 ^ (8 + 1) < p := by simpa using hp
+  have h9 : 2 ^ (8 + 1) ≤ p := hp
   have h47 : ((47 : ℕ) : ZMod p).val < 2 ^ 8 := by
     rw [ZMod.val_natCast_of_lt (by omega)]; norm_num
   have h58 : ((58 : ℕ) : ZMod p).val < 2 ^ 8 := by
@@ -178,7 +179,7 @@ lemma fold_convertsM
   {data_vals sel_vals : Vector (ZMod p) w}
   (h_data : Converts FVec.conversion state data data_vals)
   (h_sel : Converts FVec.conversion state sel sel_vals)
-  (hp : 2 ^ 9 < p)
+  (hp : lessThan.OffsetFits p 8)
 :
   ConvertsM FUnit.conversion ((data.zip sel).foldlM (fun _ xs ↦ slot xs.1 xs.2) ()) state ()
     (∀ i : Fin w, data_vals[i].val < 2 ^ 8 ∧
@@ -207,7 +208,7 @@ lemma bind_fold_convertsM
   {C_sel : Prop}
   (h_action : ConvertsM FArray.conversion action state sel_vals C_sel)
   (h_data : Converts FVec.conversion state data data_vals)
-  (hp : 2 ^ 9 < p)
+  (hp : lessThan.OffsetFits p 8)
 :
   ConvertsM FUnit.conversion
     (action >>= fun sel ↦ (data.zip sel).foldlM (fun _ xs ↦ slot xs.1 xs.2) ()) state ()
@@ -231,8 +232,8 @@ lemma convertsM
   (h_data : Converts FVec.conversion state inp.data data_vals)
   (h_len : Converts F.conversion state inp.len len_val)
   (h_w : w < p)
-  (hw : 2 ^ (minBits' w + 1) < p)
-  (hp : 2 ^ 9 < p)
+  (hw : lessThan.OffsetFits p (minBits' w))
+  (hp : lessThan.OffsetFits p 8)
 :
   ConvertsM FUnit.conversion (assertIsAsciiDigits inp) state ()
     ((∀ i : Fin w, i.val < len_val.val → 48 ≤ data_vals[i].val ∧ data_vals[i].val ≤ 57) ∧
@@ -277,8 +278,8 @@ lemma convertsM_string
   (h_s_len : s.length ≤ w)
   (h_chars : ∀ c ∈ s.toList, c.toNat < 256)
   (h_w : w < p)
-  (hw : 2 ^ (minBits' w + 1) < p)
-  (hp : 2 ^ 9 < p)
+  (hw : lessThan.OffsetFits p (minBits' w))
+  (hp : lessThan.OffsetFits p 8)
 :
   ConvertsM FUnit.conversion (assertIsAsciiDigits inp) state ()
     (0 < s.length ∧ ∀ c ∈ s.toList, 48 ≤ c.toNat ∧ c.toNat ≤ 57)

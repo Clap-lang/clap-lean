@@ -25,11 +25,12 @@ lemma convertsM
   {e : F p}
   {e_val : ZMod p}
   (h_e : Converts F.conversion state e e_val)
+  (h_field : 2 ^ w ≤ p)
 :
   ConvertsM FArray.conversion (num2BigEndianBits w e) state ((num2bitsLsbPureV w e_val).map (· == 1)).reverse (e_val.val < 2 ^ w)
 := by
   unfold num2BigEndianBits
-  step num2bits.convertsM h_e as bits
+  step num2bits.convertsM h_e h_field as bits
   apply convertsM_pure
   · exact FArray.converts_reverse h_bits
   · exact id

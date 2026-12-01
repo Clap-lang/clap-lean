@@ -23,6 +23,7 @@ lemma convertsM_unchecked [p.AtLeastTwo] {state}
   {e : F p}
   {e_val : ZMod p}
   (h_e : Converts F.conversion state e e_val)
+  (h_field : Clap.Lang.lessThan.OffsetFits p 8)
   :
   ConvertsM FB.conversion
     (isWhitespace e)
@@ -38,7 +39,7 @@ lemma convertsM_unchecked [p.AtLeastTwo] {state}
   -- Both comparisons assert, so the first is sequenced with `convertsM_bind_and`, reframing by
   -- hand what `step` would have reframed.
   simp only [true_implies]
-  have h_gt8 := Clap.Lang.lessThan.convertsM_unchecked (w := 8) h_eight h_e
+  have h_gt8 := Clap.Lang.lessThan.convertsM_unchecked (w := 8) h_eight h_e h_field
   have h_e' := converts_skip h_gt8 h_e
   have h_fourteen' := converts_skip h_gt8 h_fourteen
   have h_thirtytwo' := converts_skip h_gt8 h_thirtytwo
@@ -51,7 +52,7 @@ lemma convertsM_unchecked [p.AtLeastTwo] {state}
   generalize (Clap.Lang.lessThan 8 eight_result e).getResult thirtytwo_state.numAlloc
     thirtytwo_state.σ = gt8_result at *
   generalize (Clap.Lang.lessThan 8 eight_result e).getState thirtytwo_state = gt8_state at *
-  step Clap.Lang.lessThan.convertsM_unchecked h_e' h_fourteen' as lt14
+  step Clap.Lang.lessThan.convertsM_unchecked h_e' h_fourteen' h_field as lt14
   step FB.and.convertsM h_gt8r h_lt14 as isLineBreak
   step Clap.Lang.eq.convertsM h_e' h_thirtytwo' as isSpace
   apply convertsM_of_convertsM (FB.or.convertsM h_isLineBreak h_isSpace)
@@ -61,7 +62,7 @@ lemma convertsM_unchecked [p.AtLeastTwo] {state}
 lemma convertsM [p.AtLeastTwo] {state}
   {e : F8 p}
   {e_val : UInt8}
-  (hp : 2^(8+1) < p)
+  (hp : Clap.Lang.lessThan.OffsetFits p 8)
   (h_e : Converts F8.conversion state e e_val)
   :
   ConvertsM FB.conversion
@@ -70,7 +71,7 @@ lemma convertsM [p.AtLeastTwo] {state}
     (e_val > 8 && e_val < 14 || e_val = 32)
     True
   := by
-  have hp' : (512 : ℕ) < p := by norm_num at hp; omega
+  have hp' : (512 : ℕ) ≤ p := hp
   have h_e_f := F.converts_of_F8_converts h_e
   have h_toNat_lt : e_val.toNat < 256 := e_val.toNat_lt_size
   have h_toNat_p : e_val.toNat < p := by omega
@@ -84,7 +85,7 @@ lemma convertsM [p.AtLeastTwo] {state}
   have h8 : (8 : ZMod p).val < 2 ^ 8 := by rw [hv8]; norm_num
   have h14 : (14 : ZMod p).val < 2 ^ 8 := by rw [hv14]; norm_num
   have he : (e_val.toNat : ZMod p).val < 2 ^ 8 := by rw [hve]; omega
-  apply convertsM_of_convertsM (convertsM_unchecked h_e_f)
+  apply convertsM_of_convertsM (convertsM_unchecked h_e_f hp)
   · rw [Clap.Lang.lessThan.lessThanRaw_eq h8 he hp, Clap.Lang.lessThan.lessThanRaw_eq he h14 hp,
       Bool.eq_iff_iff]
     simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, beq_iff_eq]
@@ -132,7 +133,7 @@ lemma isWhitespace_eq_isWhitespace_high (e_val : UInt8) :
 lemma convertsM_high [p.AtLeastTwo] {state}
   {e : F8 p}
   {e_val : UInt8}
-  (hp : 2^(8+1) < p)
+  (hp : Clap.Lang.lessThan.OffsetFits p 8)
   (h_e : Converts F8.conversion state e e_val)
   :
   ConvertsM FB.conversion

@@ -196,7 +196,7 @@ private lemma lessThanGuardedEq0_convertsM
   (h_a : Converts F.conversion state a a_val)
   (h_b : Converts F.conversion state b b_val)
   (h_perform : Converts FB.conversion state perform perform_val)
-  (ha : a_val.val < 2 ^ w) (hb : b_val.val < 2 ^ w) (hw : 2 ^ (w + 1) < bn254)
+  (ha : a_val.val < 2 ^ w) (hb : b_val.val < 2 ^ w) (hw : lessThan.OffsetFits bn254 w)
 :
   ConvertsM FUnit.conversion
     (lessThan w a b >>= fun c0a => not c0a >>= fun c0b => guardedEq0 perform c0b)
@@ -220,7 +220,7 @@ private lemma check2_convertsM
   (h_perform : Converts FB.conversion state perform perform_val)
   (h_field_len_w : field_len_val.val < 2 ^ 20)
   (h_sum_len_w : (name_len_val + value_len_val).val < 2 ^ 20)
-  (hw20 : (2:ℕ) ^ (20 + 1) < bn254)
+  (hw20 : lessThan.OffsetFits bn254 20)
 :
   ConvertsM FUnit.conversion
     ((name_len' + value_len') >>= fun s =>
@@ -423,7 +423,7 @@ private lemma checkIndexOrdering_convertsM
   (h_value_index_w : value_index_val.val < 2 ^ 20)
   (h_field_len_w : field_len_val.val < 2 ^ 20)
   (h_sum_len_w : (name_len_val + value_len_val).val < 2 ^ 20)
-  (hw20 : (2:ℕ) ^ (20 + 1) < bn254)
+  (hw20 : lessThan.OffsetFits bn254 20)
 :
   ConvertsM FUnit.conversion
     (checkIndexOrdering name_len colon_index value_index field_len value_len perform)
@@ -479,7 +479,7 @@ private lemma checkDelimiterThenSubstring_convertsM
   (h_start : Converts F.conversion state start start_val)
   (h_perform : Converts FB.conversion state perform perform_val)
   (h_maxKV : maxKVPairLen < bn254)
-  (h_m : maxSubLen ≤ 1953) (hw : 2 ^ (minBits' maxKVPairLen + 1) < bn254)
+  (h_m : maxSubLen ≤ 1953) (hw : lessThan.OffsetFits bn254 (minBits' maxKVPairLen))
 :
   ConvertsM FUnit.conversion
     (checkDelimiterThenSubstring h_len_lt field_data fieldHash substr idx lit start perform)
@@ -535,7 +535,7 @@ private lemma checkNameDelimiterThenSubstring_convertsM
   (h_name_len : Converts F.conversion state name.len name_len)
   (h_perform : Converts FB.conversion state perform perform_val)
   (h_maxKV : maxKVPairLen < bn254)
-  (h_m : maxNameLen ≤ 1953) (hw : 2 ^ (minBits' maxKVPairLen + 1) < bn254)
+  (h_m : maxNameLen ≤ 1953) (hw : lessThan.OffsetFits bn254 (minBits' maxKVPairLen))
 :
   ConvertsM FUnit.conversion
     (checkNameSubstring h_name_len_lt field_data fieldHash name perform)
@@ -569,7 +569,7 @@ lemma convertsM
   (h_value_len_lt : maxValueLen ≤ maxKVPairLen)
   -- Needed by `hashBytesToField.convertsM` (`numBytes ≤ 1953`) and, via `h_name_len_lt` /
   -- `h_value_len_lt` and `maxKVPairLen ≤ 1953 ≪ bn254`, by `isSubstring.convertsM`'s
-  -- `m ≤ 1953`, `n < bn254` and `2 ^ (minBits' n + 1) < bn254` for both substring checks.
+  -- `m ≤ 1953`, `n < bn254` and `lessThan.OffsetFits bn254 (minBits' n)` for both substring checks.
   (h_len_bound    : maxKVPairLen ≤ 1953)
   {field       : FString bn254 maxKVPairLen}
   {name        : FString bn254 maxNameLen}
@@ -645,7 +645,7 @@ lemma convertsM
         skipChecks_val
     )
 := by
-  have hw20 : (2:ℕ) ^ (20 + 1) < bn254 := by decide
+  have hw20 : lessThan.OffsetFits bn254 20 := by decide
   have h_maxKV_bn254 : maxKVPairLen < bn254 := by
     have h1953 : (1953:ℕ) < bn254 := by decide
     omega
@@ -736,7 +736,7 @@ lemma convertsM
     generalize (HashToField.hashBytesToField field).getState s0 = sHash at *
     generalize (HashToField.hashBytesToField field).getResult s0.numAlloc s0.σ = fieldHash at *
     have hcName := checkNameDelimiterThenSubstring_convertsM h_H h_name_len_lt h_field_val
-      h_fieldHash h_name_val h_name_len h_perform h_maxKV_bn254 h_maxNameLen_1953 hw_minBits
+      h_fieldHash h_name_val h_name_len h_perform h_maxKV_bn254 h_maxNameLen_1953 hw_minBits.le
     replace h_field_val := converts_skip hcName h_field_val
     replace h_field_len := converts_skip hcName h_field_len
     replace h_value_val := converts_skip hcName h_value_val
@@ -765,7 +765,7 @@ lemma convertsM
       at *
     have hcValue := checkDelimiterThenSubstring_convertsM (lit := (':'.toNat : ZMod bn254)) h_H
       h_value_len_lt h_field_val h_fieldHash h_ci h_value_val h_value_len h_vi h_perform
-      h_maxKV_bn254 h_maxValueLen_1953 hw_minBits
+      h_maxKV_bn254 h_maxValueLen_1953 hw_minBits.le
     replace h_field_val := converts_skip hcValue h_field_val
     replace h_field_len := converts_skip hcValue h_field_len
     replace h_perform := converts_skip hcValue h_perform

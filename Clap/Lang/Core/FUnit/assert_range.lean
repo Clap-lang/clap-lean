@@ -18,11 +18,12 @@ lemma convertsM
   {e : F p}
   {e_val : ZMod p}
   (h_e : Converts F.conversion state e e_val)
+  (h_field : 2 ^ w ≤ p)
 :
   ConvertsM FUnit.conversion (assert_range w e) state () (e_val.val < 2 ^ w)
 := by
   unfold assert_range
-  step num2bits.convertsM h_e as bits
+  step num2bits.convertsM h_e h_field as bits
   apply convertsM_pure
   · exact FUnit.converts
   · exact id

@@ -223,6 +223,11 @@ def fpMul {p : ℕ}
     (width := width)
     (k := k)
     a b p'
+  -- Without room below `p` for the carries the rows are not sound, so each becomes the false row `1`.
+  let fpmul_constraints ← if 2 ^ (2 * width + Nat.clog 2 (2 * k - 1) + 4) ≤ p then pure fpmul_constraints
+    else do
+      let one ← mkConstant 1
+      pure (fpmul_constraints.map fun _ ↦ one)
   return (result, constraints ++ fpmul_constraints, numAlloc)
 
 
@@ -580,17 +585,20 @@ lemma num_constraints_eq
   ((fpMul constraints numAlloc width k a b p').getResult σ).2.1.size =
   constraints.size + num_constraints width k
 := by
-  simp [
-    fpMul,
-    fpMul_impl,
-    rangeCheckInputs,
-    num2bits.num_constraints
-  ]
-  obtain _ | k := k
-  . simp [num_constraints]
-  . rewrite [ite_cond_eq_false]
-    . grind [num_constraints]
-    . grind
+  by_cases h : 2 ^ (2 * width + Nat.clog 2 (2 * k - 1) + 4) ≤ p
+  all_goals
+    simp [
+      fpMul,
+      fpMul_impl,
+      rangeCheckInputs,
+      num2bits.num_constraints,
+      h
+    ]
+    obtain _ | k := k
+    . simp [num_constraints]
+    . rewrite [ite_cond_eq_false]
+      . grind [num_constraints]
+      . grind
 
 
 
@@ -606,8 +614,10 @@ lemma numAllocStep_eq
   ((fpMul constraints numAlloc width k a b p').getResult σ).2.2 =
   numAlloc + numAllocStep width k
 := by
-  simp [fpMul, fpMul_impl, numAllocStep, rangeCheckInputs]
-  grind
+  by_cases h : 2 ^ (2 * width + Nat.clog 2 (2 * k - 1) + 4) ≤ p
+  all_goals
+    simp [fpMul, fpMul_impl, numAllocStep, rangeCheckInputs, h]
+    grind
 
 end fpMul
 

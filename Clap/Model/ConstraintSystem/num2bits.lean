@@ -20,7 +20,8 @@ def num2bits_impl {p : ℕ}
 := do
   let bits ← (Array.range width).mapM (λ idx => mkVar (numAlloc + idx))
   let bit_constraints ← bits.mapM (λ bit => do mkMul bit (←mkSub (←mkConstant 1) bit)) -- equivalent to assert_bit_e
-  let value_constraint ← mkSub (←mkBits2num bits) expr
+  -- A value has two decompositions when `2 ^ width > p`, so that gate gets the false row `1` instead.
+  let value_constraint ← if 2 ^ width ≤ p then (do mkSub (←mkBits2num bits) expr) else mkConstant 1
   let constraints := bit_constraints.push value_constraint
   return (bits, constraints, numAlloc + width)
 
@@ -49,7 +50,7 @@ lemma num_constraints_eq
   ((num2bits constraints numAlloc width expr).getResult σ).2.1.size =
   constraints.size + num_constraints width
 := by
-  simp [num2bits, num2bits_impl, num_constraints]
+  by_cases h : 2 ^ width ≤ p <;> simp [num2bits, num2bits_impl, num_constraints, h]
 
 @[simp, grind =]
 lemma numAllocStep_eq
@@ -62,7 +63,7 @@ lemma numAllocStep_eq
   ((num2bits constraints numAlloc width expr).getResult σ).2.2 =
   numAlloc + numAllocStep width
 := by
-  simp [num2bits, num2bits_impl, numAllocStep]
+  by_cases h : 2 ^ width ≤ p <;> simp [num2bits, num2bits_impl, numAllocStep, h]
 
 end num2bits
 

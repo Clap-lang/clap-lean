@@ -22,13 +22,16 @@ def base64UrlDecodedLength (w : ℕ) (m : F p) : ClapM p (F p) := do
 
 namespace base64UrlDecodedLength
 
+/-- The `w + 2` bits of three times a `w`-bit length fit below `p`. -/
+abbrev TripleFits (p w : ℕ) : Prop := 2 ^ (w + 2) ≤ p
+
 lemma convertsM {w}
   {state : ClapMState p}
   {m : F p}
   {m_val : ZMod p}
   (h_m : Converts F.conversion state m m_val)
   (h_range : m_val.val < 2 ^ w)
-  (h_field : 2 ^ (w + 2) ≤ p)
+  (h_field : TripleFits p w)
 :
   ConvertsM F.conversion (base64UrlDecodedLength w m) state
     (OfNat.ofNat <| 3*m_val.val/4)
@@ -44,13 +47,14 @@ lemma convertsM {w}
     rw [ZMod.val_add_of_lt (by rw [h_val2]; omega), h_val2]; ring
   have h_2w_pos : 0 < (2 : ℕ) ^ w := pow_pos (by norm_num) w
   haveI : p.AtLeastTwo := ⟨by omega⟩
+  have h_w : 2 ^ w ≤ p := le_trans (Nat.pow_le_pow_right (by norm_num) (by omega)) h_field
   unfold base64UrlDecodedLength
-  step num2bits.convertsM h_m (w := w) as ignored
+  step num2bits.convertsM h_m h_w (w := w) as ignored
   step mkAdd.convertsM h_m h_m as sum1
   step share.convertsM h_sum1 as twice
   step mkAdd.convertsM h_twice h_m as sum2
   step share.convertsM h_sum2 as threeTimes
-  step num2bits.convertsM h_threeTimes (w := w + 2) as bits
+  step num2bits.convertsM h_threeTimes h_field (w := w + 2) as bits
   · have h_bits_drop := FArray.converts_drop h_bits (n := 2)
     apply convertsM_of_convertsM (FArray.bits2num.convertsM h_bits_drop)
     · rw [FArray.toNum_eq_ofBoolListLE, Vector.toList_drop, Vector.toList_map, ofBoolListLE_drop_toNat,

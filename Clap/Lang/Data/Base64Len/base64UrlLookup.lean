@@ -128,7 +128,7 @@ private lemma val_sub_const [NeZero p] {b : ℕ} (hb : b ≤ 256) (v : ZMod p) :
 
 /-- Whenever both range checks pass, the flag is the exact test `a < v.val < b`, for every field
 element -/
-lemma flagRaw_eq (h_p : 2 ^ 9 < p) {a b : ℕ} (hab : a < b) (hb : b < 2 ^ 8) {v : ZMod p}
+lemma flagRaw_eq (h_p : lessThan.OffsetFits p 8) {a b : ℕ} (hab : a < b) (hb : b < 2 ^ 8) {v : ZMod p}
     (h : flagOk a b v) : flagRaw a b v = decide (a < v.val ∧ v.val < b) := by
   haveI : NeZero p := ⟨by omega⟩
   have hn := ZMod.val_lt v
@@ -146,7 +146,7 @@ lemma flagRaw_eq (h_p : 2 ^ 9 < p) {a b : ℕ} (hab : a < b) (hb : b < 2 ^ 8) {v
   split_ifs at h_le h_ge ⊢ <;> omega
 
 /-- On a byte both range checks pass. -/
-lemma flagOk_of_lt (h_p : 2 ^ 9 < p) {a b : ℕ} (ha : a < 2 ^ 8) (hb : b < 2 ^ 8) {v : ZMod p}
+lemma flagOk_of_lt (h_p : lessThan.OffsetFits p 8) {a b : ℕ} (ha : a < 2 ^ 8) (hb : b < 2 ^ 8) {v : ZMod p}
     (hv : v.val < 2 ^ 8) : flagOk a b v := by
   have hb' : ((b : ℕ) : ZMod p).val < 2 ^ 8 := by rw [ZMod.val_natCast_of_lt (by omega)]; exact hb
   have ha' : ((a : ℕ) : ZMod p).val < 2 ^ 8 := by rw [ZMod.val_natCast_of_lt (by omega)]; exact ha
@@ -166,7 +166,7 @@ private def count (n : ℕ) : ℕ :=
     + (if 47 < n ∧ n < 58 then 1 else 0) + (if n = 45 then 1 else 0) + (if n = 95 then 1 else 0)
     + (if n = 61 then 1 else 0) + (if n = 0 then 1 else 0)
 
-private lemma result_eq (h_p : 2 ^ 9 < p) {v : ZMod p} (h₁ : flagOk 64 91 v)
+private lemma result_eq (h_p : lessThan.OffsetFits p 8) {v : ZMod p} (h₁ : flagOk 64 91 v)
     (h₂ : flagOk 96 123 v) (h₃ : flagOk 47 58 v) : result v = (count v.val : ZMod p) := by
   haveI : NeZero p := ⟨by omega⟩
   unfold result count
@@ -181,7 +181,7 @@ private lemma result_eq (h_p : 2 ^ 9 < p) {v : ZMod p} (h₁ : flagOk 64 91 v)
   push_cast
   rfl
 
-lemma constraints_iff (h_p : 2 ^ 9 < p) (v : ZMod p) :
+lemma constraints_iff (h_p : lessThan.OffsetFits p 8) (v : ZMod p) :
     (flagOk 64 91 v ∧ flagOk 96 123 v ∧ flagOk 47 58 v ∧ result v = 1) ↔ accepts v.val := by
   haveI : Fact (1 < p) := ⟨by omega⟩
   have key : ∀ n, count n = 1 ↔ accepts n := by
@@ -204,7 +204,7 @@ lemma constraints_iff (h_p : 2 ^ 9 < p) (v : ZMod p) :
     rw [result_eq h_p h₁ h₂ h₃, (key _).2 h, Nat.cast_one]
 
 /-- On every byte, the circuit outputs the base64url index. -/
-lemma value_of_lt (h_p : 2 ^ 9 < p) {v : ZMod p} (hv : v.val < 2 ^ 8) :
+lemma value_of_lt (h_p : lessThan.OffsetFits p 8) {v : ZMod p} (hv : v.val < 2 ^ 8) :
     value v = (index v.val : ZMod p) := by
   haveI : NeZero p := ⟨by omega⟩
   unfold value
@@ -226,7 +226,7 @@ lemma value_of_lt (h_p : 2 ^ 9 < p) {v : ZMod p} (hv : v.val < 2 ^ 8) :
     | (push_cast; ring1)
 
 /-- On the accepted values, the circuit outputs the base64url index. -/
-lemma value_of_accepts (h_p : 2 ^ 9 < p) {v : ZMod p} (h : accepts v.val) :
+lemma value_of_accepts (h_p : lessThan.OffsetFits p 8) {v : ZMod p} (h : accepts v.val) :
     value v = (index v.val : ZMod p) :=
   value_of_lt h_p (by unfold accepts at h; omega)
 
@@ -241,6 +241,7 @@ lemma convertsM_unchecked
   {i : F p}
   {v : ZMod p}
   (h_i : Converts F.conversion state i v)
+  (h_field : lessThan.OffsetFits p 8)
 :
   ConvertsM FB.conversion (rangeFlag a b i) state (flagRaw a b v) (flagOk a b v)
 := by
@@ -248,7 +249,7 @@ lemma convertsM_unchecked
   step mkF.convertsM as cb
   simp only [true_implies]
   -- Both comparisons assert, so the first is sequenced with `convertsM_bind_and`.
-  have h_le := lessThan.convertsM_unchecked (w := 8) h_i h_cb
+  have h_le := lessThan.convertsM_unchecked (w := 8) h_i h_cb h_field
   have h_i' := converts_skip h_le h_i
   have h_ler := h_le.result
   clear h_i h_cb
@@ -258,7 +259,7 @@ lemma convertsM_unchecked
   generalize (lessThan 8 i cb_result).getState cb_state = le_state at *
   step mkF.convertsM as ca
   simp only [true_implies]
-  step lessThan.convertsM_unchecked h_ca h_i' as ge
+  step lessThan.convertsM_unchecked h_ca h_i' h_field as ge
   step FB.and.convertsM h_ge h_ler as rng
   apply convertsM_of_convertsM
     (FB.convertsM_of_F_convertsM (share.convertsM (F.converts_of_FB_converts h_rng)) ?_)
@@ -277,13 +278,13 @@ lemma convertsM
   (hv : v.val < 2 ^ 8)
   (ha : a < 2 ^ 8)
   (hb : b < 2 ^ 8)
-  (h_p : 2 ^ 9 < p)
+  (h_p : lessThan.OffsetFits p 8)
 :
   ConvertsM FB.conversion (rangeFlag a b i) state (decide (a < v.val ∧ v.val < b)) True
 := by
   have ha' : ((a : ℕ) : ZMod p).val < 2 ^ 8 := by rw [ZMod.val_natCast_of_lt (by omega)]; exact ha
   have hb' : ((b : ℕ) : ZMod p).val < 2 ^ 8 := by rw [ZMod.val_natCast_of_lt (by omega)]; exact hb
-  apply convertsM_of_convertsM (convertsM_unchecked h_i)
+  apply convertsM_of_convertsM (convertsM_unchecked h_i h_p)
   · rw [flagRaw, lessThan.lessThanRaw_eq ha' hv h_p, lessThan.lessThanRaw_eq hv hb' h_p,
       ZMod.val_natCast_of_lt (show a < p by omega), ZMod.val_natCast_of_lt (show b < p by omega)]
     simp
@@ -297,7 +298,7 @@ lemma convertsM
   {m : F p}
   {m_val : ZMod p}
   (h_m : Converts F.conversion state m m_val)
-  (h_p : 2 ^ 9 < p)
+  (h_p : lessThan.OffsetFits p 8)
 :
   ConvertsM F.conversion (base64UrlLookup m) state (value m_val) (accepts m_val.val)
 := by
@@ -305,7 +306,7 @@ lemma convertsM
     flagOk 47 58 m_val ∧ result m_val = 1) ?_ rfl (constraints_iff h_p m_val)
   unfold base64UrlLookup
   -- `['A', 'Z']`. Each range flag asserts, so it is sequenced with `convertsM_bind_and`.
-  have h_AZ := rangeFlag.convertsM_unchecked (a := 64) (b := 91) h_m
+  have h_AZ := rangeFlag.convertsM_unchecked (a := 64) (b := 91) h_m h_p
   have h_m1 := converts_skip h_AZ h_m
   have h_range_AZ := h_AZ.result
   clear h_m
@@ -320,7 +321,7 @@ lemma convertsM
   clear h_c65 h_d_AZ h_p_AZ
   simp only [true_implies]
   -- `['a', 'z']`
-  have h_az := rangeFlag.convertsM_unchecked (a := 96) (b := 123) h_m1
+  have h_az := rangeFlag.convertsM_unchecked (a := 96) (b := 123) h_m1 h_p
   have h_m2 := converts_skip h_az h_m1
   have h_range_AZ' := converts_skip h_az h_range_AZ
   have h_sum_AZ' := converts_skip h_az h_sum_AZ
@@ -338,7 +339,7 @@ lemma convertsM
   clear h_c71 h_d_az h_p_az h_t_az h_sum_AZ'
   simp only [true_implies]
   -- `['0', '9']`
-  have h_09 := rangeFlag.convertsM_unchecked (a := 47) (b := 58) h_m2
+  have h_09 := rangeFlag.convertsM_unchecked (a := 47) (b := 58) h_m2 h_p
   have h_m3 := converts_skip h_09 h_m2
   have h_range_AZ'' := converts_skip h_09 h_range_AZ'
   have h_range_az' := converts_skip h_09 h_range_az
@@ -460,7 +461,7 @@ lemma convertsM_byte
   {m : F p}
   {m_val : ZMod p}
   (h_m : Converts F.conversion state m m_val)
-  (h_p : 2 ^ 9 < p)
+  (h_p : lessThan.OffsetFits p 8)
   (hv : m_val.val < 2 ^ 8)
 :
   ConvertsM F.conversion (base64UrlLookup m) state (index m_val.val) (accepts m_val.val)
@@ -477,7 +478,7 @@ lemma convertsM_char
   {m_val : ZMod p}
   (h_m : Converts F.conversion state m m_val)
   (h_byte : m_val.val < 2^8)
-  (h_p : 2^(8+1) < p)
+  (h_p : lessThan.OffsetFits p 8)
 :
   ConvertsM F.conversion (base64UrlLookup m) state
     (if (Char.ofNat m_val.val).isUpper then m_val - 65 else

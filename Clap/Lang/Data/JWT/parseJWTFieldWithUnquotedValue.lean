@@ -465,7 +465,7 @@ JWT files). -/
 private lemma lessThanRaw_isWs_eq {c_val : ZMod bn254} (h_c8 : c_val.val < 2 ^ 8) :
     ((lessThan.lessThanRaw 8 8 c_val && lessThan.lessThanRaw 8 c_val 14) || c_val == 32)
       = isWs c_val.val := by
-  have hw9 : (2:ℕ) ^ (8 + 1) < bn254 := by decide
+  have hw9 : lessThan.OffsetFits bn254 8 := by decide
   have h8v : (8 : ZMod bn254).val = 8 := by decide
   have h14v : (14 : ZMod bn254).val = 14 := by decide
   have h8lt : (8 : ZMod bn254).val < 2 ^ 8 := by decide
@@ -500,7 +500,7 @@ private lemma guardedWhitespaceCheck_convertsM
       (perform_val = true → z_val * (if ((lessThan.lessThanRaw 8 8 c_val && lessThan.lessThanRaw 8 c_val 14) ||
         c_val == 32) then (0:ZMod bn254) else 1) = 0) )
 := by
-  have hWs := F8.isWhitespace.convertsM_unchecked h_c
+  have hWs := F8.isWhitespace.convertsM_unchecked h_c (by decide)
   replace h_z := converts_skip hWs h_z
   replace h_perform := converts_skip hWs h_perform
   apply convertsM_bind_and hWs
@@ -682,7 +682,7 @@ private lemma forbiddenCheckFull_convertsM
   (h_vi : Converts F.conversion state valueIndex value_index_val)
   (h_vl : Converts F.conversion state valueLen value_len)
   (h_maxKV : maxKVPairLen < bn254)
-  (hw : 2 ^ (minBits' maxKVPairLen + 1) < bn254)
+  (hw : lessThan.OffsetFits bn254 (minBits' maxKVPairLen))
 :
   ConvertsM FUnit.conversion
     (mkAdd valueIndex valueLen >>= fun viPlusVl =>
@@ -806,7 +806,7 @@ lemma convertsM
   (h_value_len_lt : maxValueLen ≤ maxKVPairLen)
   -- Needed by `hashBytesToField.convertsM` (`numBytes ≤ 1953`) and, via `h_name_len_lt` /
   -- `h_value_len_lt` and `maxKVPairLen ≤ 1953 ≪ bn254`, by `isSubstring.convertsM`'s
-  -- `m ≤ 1953`, `n < bn254` and `2 ^ (minBits' n + 1) < bn254` for both substring checks.
+  -- `m ≤ 1953`, `n < bn254` and `lessThan.OffsetFits bn254 (minBits' n)` for both substring checks.
   (h_len_bound    : maxKVPairLen ≤ 1953)
   {unquoted :     UnquotedFieldInput maxKVPairLen maxNameLen maxValueLen}
   {skipChecks  : FB bn254}
@@ -974,7 +974,7 @@ lemma convertsM
     replace h_value_len := converts_skip hCheckWS h_value_len
     replace h_perform := converts_skip hCheckWS h_perform
     exact convertsM_bind_and hCheckWS
-      (forbiddenCheckFull_convertsM h_field_val h_perform h_vi h_value_len h_maxKV hw)
+      (forbiddenCheckFull_convertsM h_field_val h_perform h_vi h_value_len h_maxKV hw.le)
   case hiff =>
     have hskf_of_neg : ¬skipChecks_val → skipChecks_val = false := by
       intro hneg

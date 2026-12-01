@@ -30,12 +30,15 @@ def base64UrlDecode₀ {w} (h:3 ∣ w) (input : FVec p (w*4/3)) : ClapM p (FVec 
     toChunks 8 (h ▸ tmp)
   tmp.mapM (fun b ↦ FArray.bits2num b.reverse)
 
+/-- The bit width of the longest encoded length of `w` bytes. -/
+abbrev encodedLengthBits (w : ℕ) : ℕ := Nat.log2 (w * 4 / 3) + 1
+
 def base64UrlDecode {w} [p.AtLeastTwo] (h:3 ∣ w) (input : FString p (w*4/3)) :
   ClapM p (FString p w)
 := do
   let lookedup ← input.data.mapM base64UrlLookup
   let payload ← base64UrlDecode₀ h lookedup
-  let len ← base64UrlDecodedLength (Nat.log2 (w * 4 / 3) + 1) input.len
+  let len ← base64UrlDecodedLength (encodedLengthBits w) input.len
   return ⟨payload, len⟩
 
 namespace base64UrlDecode
@@ -526,6 +529,7 @@ theorem convertsM
   {w : ℕ} (h : 3 ∣ w) {p : ℕ} [p.AtLeastTwo]
   {state : ClapMState p} {lookedup : FVec p (w*4/3)} {idxVals : Vector (ZMod p) (w*4/3)}
   (h_lookedup : Converts FVec.conversion state lookedup idxVals)
+  (h_p : 2 ^ 6 ≤ p)
 :
   ConvertsM FVec.conversion (base64UrlDecode₀ h lookedup) state
     (circuitBytes idxVals h)
@@ -540,7 +544,7 @@ theorem convertsM
     (f_spec := fun v => (num2bitsLsbPureV 6 v).map (· == 1))
     (step_constraints := fun v => v.val < 2 ^ 6)
     h_v
-    (fun h_elem => num2bits.convertsM h_elem)
+    (fun h_elem => num2bits.convertsM h_elem h_p)
   set bits6raw := idxVals.map (fun v => (num2bitsLsbPureV 6 v).map (· == 1)) with hbits6raw_def
   have h_rev := converts_flatten_reverse6 h_mapM1.result
   have h_cast := FArray.converts_vector_cast h_rev (w43_mul6_eq_w8 h)
@@ -584,7 +588,7 @@ lemma convertsM
   (h_len : 3 ∣ w)
   (h_a_len : a_val.length = w * 4 / 3)
   (h_p : 2 ^ (8 + 1) < p)
-  (h_field : 2 ^ (Nat.log2 (w * 4 / 3) + 3) ≤ p)
+  (h_field : base64UrlDecodedLength.TripleFits p (encodedLengthBits w))
   (h_bytes : ∀ c ∈ a_val.toList, c.toNat < 256)
 :
   ConvertsM FString.conversion (base64UrlDecode h_len a) state
@@ -620,7 +624,7 @@ lemma convertsM
     (f := base64UrlLookup) (f_spec := base64UrlLookup.value)
     (step_constraints := fun v => base64UrlLookup.accepts v.val)
     h_v
-    (fun hx => base64UrlLookup.convertsM hx h_p)
+    (fun hx => base64UrlLookup.convertsM hx h_p.le)
   set idxVals := (FString.encodeV (p := p) (w * 4 / 3) a_val).map base64UrlLookup.value
     with hidxVals_def
   -- Stage 2: decode the indices into bytes. Stage 1's `< 2^6` precondition is exactly
@@ -631,7 +635,7 @@ lemma convertsM
     converts_cast h_stage1.result
       (by simp only [← List.flatMap_def, List.flatMap_singleton'])
       (by simp only [← List.flatMap_def, List.flatMap_singleton'])
-  have h_stage2 := base64UrlDecode₀.convertsM h_len h_stage1_fvec
+  have h_stage2 := base64UrlDecode₀.convertsM h_len h_stage1_fvec (by norm_num; omega)
   have h_guard : (∀ i : Fin (w * 4 / 3), base64UrlLookup.accepts
       ((FString.encodeV (p := p) (w * 4 / 3) a_val)[i]).val) →
       ((∀ i : Fin (w * 4 / 3), idxVals[i].val < 2 ^ 6) ↔ True) := by
@@ -643,7 +647,7 @@ lemma convertsM
       have := h_acc i
       split_ifs <;> omega
     simp only [hidxVals_def, Vector.getElem_map, Fin.getElem_fin] at h_acc ⊢
-    rw [base64UrlLookup.value_of_accepts h_p (h_acc i)]
+    rw [base64UrlLookup.value_of_accepts h_p.le (h_acc i)]
     rw [ZMod.val_natCast_of_lt (by omega)]
     omega
   have h_combined := convertsM_bind_guard h_stage1 h_stage2 h_guard
@@ -670,30 +674,28 @@ lemma convertsM
       ZMod.val_natCast_of_lt (by omega), Char.ofNat_toNat]
     exact h_mem
   -- Stage 3: the decoded length. Its own range check always holds given `h_a_len`.
-  have h_lt_pow : w * 4 / 3 < 2 ^ (Nat.log2 (w * 4 / 3) + 1) := Nat.lt_log2_self
-  have h_field' : 2 ^ (Nat.log2 (w * 4 / 3) + 1 + 2) ≤ p := by
-    rw [show Nat.log2 (w * 4 / 3) + 1 + 2 = Nat.log2 (w * 4 / 3) + 3 by omega]; exact h_field
+  have h_lt_pow : w * 4 / 3 < 2 ^ encodedLengthBits w := Nat.lt_log2_self
   have h_len_val_eq : (a_val.length : ZMod p).val = w * 4 / 3 := by
     rw [h_a_len, ZMod.val_natCast_of_lt]
-    calc w * 4 / 3 < 2 ^ (Nat.log2 (w * 4 / 3) + 1) := h_lt_pow
-      _ ≤ 2 ^ (Nat.log2 (w * 4 / 3) + 1 + 2) := Nat.pow_le_pow_right (by norm_num) (by omega)
-      _ ≤ p := h_field'
-  have h_range : (a_val.length : ZMod p).val < 2 ^ (Nat.log2 (w * 4 / 3) + 1) := by
+    calc w * 4 / 3 < 2 ^ encodedLengthBits w := h_lt_pow
+      _ ≤ 2 ^ (encodedLengthBits w + 2) := Nat.pow_le_pow_right (by norm_num) (by omega)
+      _ ≤ p := h_field
+  have h_range : (a_val.length : ZMod p).val < 2 ^ encodedLengthBits w := by
     rw [h_len_val_eq]; exact h_lt_pow
-  have h_length := base64UrlDecodedLength.convertsM h_len_conv h_range h_field'
+  have h_length := base64UrlDecodedLength.convertsM h_len_conv h_range h_field
   have h_decoded_len_eq : 3 * (w * 4 / 3) / 4 = w := by
     obtain ⟨k, rfl⟩ := h_len
     have h1 : 3 * k * 4 / 3 = 4 * k := by
       rw [show 3 * k * 4 = 4 * k * 3 by ring, Nat.mul_div_cancel _ (by norm_num)]
     rw [h1]; omega
   have h_length_true : ConvertsM F.conversion
-      (base64UrlDecodedLength (Nat.log2 (w * 4 / 3) + 1) a.len) combined12_state (w : ZMod p) True :=
+      (base64UrlDecodedLength (encodedLengthBits w) a.len) combined12_state (w : ZMod p) True :=
     convertsM_of_convertsM h_length
       (by rw [h_len_val_eq, h_decoded_len_eq]; exact Semiring.toGrindSemiring_ofNat (ZMod p) w)
       (by
         refine iff_of_true ⟨h_range, ?_⟩ trivial
-        have h_pow : (2 : ℕ) ^ (Nat.log2 (w * 4 / 3) + 1 + 2) =
-            2 ^ (Nat.log2 (w * 4 / 3) + 1) * 4 := by rw [pow_add]; norm_num
+        have h_pow : (2 : ℕ) ^ (encodedLengthBits w + 2) = 2 ^ encodedLengthBits w * 4 := by
+          rw [pow_add]; norm_num
         rw [h_len_val_eq]; omega)
   step h_length_true as lenStep
   -- The value every character's index carries, read through `base64UrlLookup.index` of its byte.
@@ -710,7 +712,7 @@ lemma convertsM
         (a_val.toList[i.1]'(by rw [hlen_toList]; exact i.isLt)).toNat < 64 := by
       unfold base64UrlLookup.index; split_ifs <;> omega
     simp only [hidxVals_def, Vector.getElem_map, Fin.getElem_fin]
-    rw [base64UrlLookup.value_of_lt h_p (h_enc_lt256 i i.isLt), h_enc_eq i i.isLt, h_cast_eq,
+    rw [base64UrlLookup.value_of_lt h_p.le (h_enc_lt256 i i.isLt), h_enc_eq i i.isLt, h_cast_eq,
       ZMod.val_natCast_of_lt (by omega)]
   have h_circuit_eq := base64UrlDecode₀.circuitBytes_eq_decode h_len h_p a_val h_a_len idxVals h_idx
   have hw : (base64UrlDecode.decode a_val).toList.length = w :=

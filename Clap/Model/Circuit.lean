@@ -463,7 +463,23 @@ lemma constraints_evalInOrder_iff
 := by
   rcases circuit with ⟨circuit⟩
   rewrite [←List.reverse_reverse circuit]
-  induction circuit.reverse <;> grind
+  induction circuit.reverse with
+  | nil => grind
+  | cons head tail ih =>
+    cases head
+    case fpmul w k a b p' =>
+      have h_get : ∀ e : Expr p, (Circuit.evalInOrder ⟨tail.reverse⟩ σ st)[e]? =
+          [st.varStore, σ, st.numAlloc|⟨tail.reverse⟩]ₑ[e]? :=
+        fun _ ↦ EvalSt.getElem?_eq_of_varStore_eq varStore_evalInOrder_eq_varStore_eval
+      have h_step : Circuit.evalInOrder ⟨(Gate.fpmul w k a b p' :: tail).reverse⟩ σ st =
+          (Circuit.evalInOrder ⟨tail.reverse⟩ σ st).stepFpmul σ w k a b p' := by
+        simp [Circuit.evalInOrder]
+      have h_eval : [st.varStore, σ, st.numAlloc|⟨(Gate.fpmul w k a b p' :: tail).reverse⟩]ₑ =
+          [st.varStore, σ, st.numAlloc|⟨tail.reverse⟩]ₑ.stepFpmul σ w k a b p' := by
+        simp [Circuit.eval, Circuit.evalInOrder]
+      rw [h_step, h_eval, EvalSt.constraints_stepFpmul, EvalSt.constraints_stepFpmul, ih]
+      simp only [EvalSt.mem_def, h_get, and_assoc]
+    all_goals grind
 
 lemma foldr_step_varStore_independent_of_constraints
 :
@@ -736,7 +752,7 @@ lemma step_of_refsValid_prefix
       . grind [eval_eq_evalRec]
       . grind [eval_eq_evalRec]
       . grind [eval_eq_evalRec]
-      . grind [EvalSt.getElem?_eq_evalRec_of_wellFormed]
+      all_goals grind [EvalSt.getElem?_eq_evalRec_of_wellFormed]
     . expose_names
       congr 1
       all_goals grind [EvalSt.getElem?_eq_evalRec_of_wellFormed]

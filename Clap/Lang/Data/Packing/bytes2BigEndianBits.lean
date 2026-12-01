@@ -17,6 +17,7 @@ lemma convertsM
   {bytes : FVec p n}
   {vals : Vector (ZMod p) n}
   (h_bytes : Converts FVec.conversion state bytes vals)
+  (h_field : 2 ^ 8 ≤ p)
 :
   ConvertsM FArray.conversion (bytes2BigEndianBits bytes) state
     (vals.map fun b ↦ ((num2bitsLsbPureV 8 b).map (· == 1)).reverse).flatten
@@ -24,7 +25,7 @@ lemma convertsM
 := by
   unfold bytes2BigEndianBits
   have h := convertsM_mapM_constraints (fun i ↦ FVec.converts_getElem h_bytes i.isLt)
-    (fun h_x ↦ num2BigEndianBits.convertsM (w := 8) h_x)
+    (fun h_x ↦ num2BigEndianBits.convertsM (w := 8) h_x h_field)
   exact convertsM_map h (FArray.converts_flatten h.result) Iff.rfl
 
 end bytes2BigEndianBits

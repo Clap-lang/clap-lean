@@ -406,7 +406,7 @@ lemma afterHash_convertsM
   (h_len : Converts F.conversion state substr.len len_val)
   (h_start : Converts F.conversion state startIndex start_val)
   (h_substrHash : Converts F.conversion state substrHash substrHash_val)
-  (h_n : n < bn254) (hw : 2 ^ (minBits' n + 1) < bn254)
+  (h_n : n < bn254) (hw : lessThan.OffsetFits bn254 (minBits' n))
 :
   ConvertsM FB.conversion (afterHash h str strHash substr startIndex substrHash) state
     (checkPure (H #v[strHash_val, substrHash_val, len_val, start_val])
@@ -443,7 +443,7 @@ lemma convertsM
   (h_data : Converts FVec.conversion state substr.data substr_vals)
   (h_len : Converts F.conversion state substr.len len_val)
   (h_start : Converts F.conversion state startIndex start_val)
-  (h_m : m ≤ 1953) (h_n : n < bn254) (hw : 2 ^ (minBits' n + 1) < bn254)
+  (h_m : m ≤ 1953) (h_n : n < bn254) (hw : lessThan.OffsetFits bn254 (minBits' n))
 :
   ConvertsM FB.conversion (isSubstring h str strHash substr startIndex) state
     (accepts H str_vals strHash_val substr_vals len_val start_val)
@@ -670,7 +670,7 @@ lemma convertsM
   (h_data : Converts FVec.conversion state substr.data substr_vals)
   (h_len : Converts F.conversion state substr.len len_val)
   (h_start : Converts F.conversion state startIndex start_val)
-  (h_m : m ≤ 1953) (h_n : n < bn254) (hw : 2 ^ (minBits' n + 1) < bn254)
+  (h_m : m ≤ 1953) (h_n : n < bn254) (hw : lessThan.OffsetFits bn254 (minBits' n))
 :
   ConvertsM FUnit.conversion (assertIsSubstring h str strHash substr startIndex) state ()
     (((∀ i : Fin m, substr_vals[i].val < 2 ^ 8) ∧

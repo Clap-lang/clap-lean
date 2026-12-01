@@ -47,11 +47,12 @@ lemma convertsM
   {x : F p}
   {x_val : ZMod p}
   {state : ClapMState p}
+  (h_field : 2 ^ 8 ≤ p)
 :
   Converts F.conversion state x x_val →
   ConvertsM FArray.conversion (ofF x) state
     (num2bitsLsbPureV 8 x_val |>.map fun y ↦ y == 1) (x_val.val < 2 ^ 8)
-:= num2bits.convertsM
+:= fun h_x ↦ num2bits.convertsM h_x h_field
 
 end ofF
 
@@ -100,11 +101,12 @@ lemma convertsM
   {x : F p}
   {x_val : ZMod p}
   {state : ClapMState p}
+  (h_field : 2 ^ 32 ≤ p)
 :
   Converts F.conversion state x x_val →
   ConvertsM FArray.conversion (ofF x) state
     (num2bitsLsbPureV 32 x_val |>.map fun y ↦ y == 1) (x_val.val < 2 ^ 32)
-:= num2bits.convertsM
+:= fun h_x ↦ num2bits.convertsM h_x h_field
 
 end ofF
 
@@ -141,6 +143,7 @@ lemma convertsM
   {state : ClapMState p}
   (h_a : Converts FArray.conversion state a a_vals)
   (h_b : Converts FArray.conversion state b b_vals)
+  (h_field : FBitVec.binSum.SumFits p 32)
 :
   ConvertsM FArray.conversion (add a b) state
     ((((num2bitsLsbPureV (32 + 1)
@@ -149,7 +152,7 @@ lemma convertsM
     True
 := by
   unfold add
-  step FBitVec.binSum.convertsM h_a h_b as s
+  step FBitVec.binSum.convertsM h_a h_b h_field as s
   apply convertsM_pure
   · exact FArray.converts_vector_cast (FArray.converts_take h_s) (by omega)
   · trivial
@@ -190,11 +193,12 @@ lemma convertsM
   {x : F p}
   {x_val : ZMod p}
   {state : ClapMState p}
+  (h_field : 2 ^ 64 ≤ p)
 :
   Converts F.conversion state x x_val →
   ConvertsM FArray.conversion (ofF x) state
     (num2bitsLsbPureV 64 x_val |>.map fun y ↦ y == 1) (x_val.val < 2 ^ 64)
-:= num2bits.convertsM
+:= fun h_x ↦ num2bits.convertsM h_x h_field
 
 end ofF
 

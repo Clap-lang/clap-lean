@@ -162,8 +162,8 @@ lemma convertsM
   (h_data : Converts FVec.conversion state inp.data data_vals)
   (h_len : Converts F.conversion state inp.len len_val)
   (h_w : w + 1 < p)
-  (hw : 2 ^ (minBits' (w + 1) + 1) < p)
-  (hp : 2 ^ 9 < p)
+  (hw : lessThan.OffsetFits p (minBits' (w + 1)))
+  (hp : lessThan.OffsetFits p 8)
 :
   ConvertsM F.conversion (asciiDigitsToScalar inp) state (value data_vals len_val.val)
     ((∀ i : Fin (w + 1), i.val < len_val.val → 48 ≤ data_vals[i].val ∧ data_vals[i].val ≤ 57) ∧
@@ -309,8 +309,8 @@ lemma convertsM_string
   (h_s_len : s.length ≤ w + 1)
   (h_chars : ∀ c ∈ s.toList, c.toNat < 256)
   (h_w : w + 1 < p)
-  (hw : 2 ^ (minBits' (w + 1) + 1) < p)
-  (hp : 2 ^ 9 < p)
+  (hw : lessThan.OffsetFits p (minBits' (w + 1)))
+  (hp : lessThan.OffsetFits p 8)
 :
   ConvertsM F.conversion (asciiDigitsToScalar inp) state
     (if 0 < s.length ∧ s.length ≤ w ∧ ∀ c ∈ s.toList, 48 ≤ c.toNat ∧ c.toNat ≤ 57

@@ -24,19 +24,23 @@ range-checked in the circuit rather than typed, and rewrite its constraint under
 with `convertsM_bind_guard`. -/
 
 /-- A byte's field value is its `toNat`, when the field is big enough to hold a byte. -/
-lemma val_eq {e_val : UInt8} (hp : 2 ^ (8 + 1) < p) :
+lemma val_eq {e_val : UInt8} (hp : 2 ^ 8 < p) :
     ((e_val.toNat : ZMod p)).val = e_val.toNat := by
   have h_lt : e_val.toNat < 256 := e_val.toNat_lt_size
-  have h_pow : (2 : ℕ) ^ (8 + 1) = 512 := by norm_num
+  have h_pow : (2 : ℕ) ^ 8 = 256 := by norm_num
   exact ZMod.val_natCast_of_lt (by omega)
 
 /-- The `< 2^8` bound the comparison family needs of each operand. -/
-lemma val_lt {e_val : UInt8} (hp : 2 ^ (8 + 1) < p) :
+lemma val_lt {e_val : UInt8} (hp : 2 ^ 8 < p) :
     ((e_val.toNat : ZMod p)).val < 2 ^ 8 := by
   have h_lt : e_val.toNat < 256 := e_val.toNat_lt_size
   rw [val_eq hp]
   norm_num
   omega
+
+/-- A byte fits below `p` when a comparison's offset does. -/
+private lemma byte_lt (hp : Clap.Lang.lessThan.OffsetFits p 8) : 2 ^ 8 < p :=
+  lt_of_lt_of_le (by norm_num) hp
 
 namespace lessThan
 
@@ -47,17 +51,18 @@ lemma convertsM_unchecked
   {a_val b_val : ZMod p}
   (h_a : Converts F.conversion state a a_val)
   (h_b : Converts F.conversion state b b_val)
+  (h_field : Clap.Lang.lessThan.OffsetFits p 8)
 :
   ConvertsM FB.conversion (F8.lessThan a b) state
     (Clap.Lang.lessThan.lessThanRaw 8 a_val b_val) (Clap.Lang.lessThan.lessThanOk 8 a_val b_val)
-:= Clap.Lang.lessThan.convertsM_unchecked (w := 8) h_a h_b
+:= Clap.Lang.lessThan.convertsM_unchecked (w := 8) h_a h_b h_field
 
 lemma convertsM
   [p.AtLeastTwo]
   {state : ClapMState p}
   {a b : F8 p}
   {a_val b_val : UInt8}
-  (hp : 2 ^ (8 + 1) < p)
+  (hp : Clap.Lang.lessThan.OffsetFits p 8)
   (h_a : Converts F8.conversion state a a_val)
   (h_b : Converts F8.conversion state b b_val)
 :
@@ -67,8 +72,8 @@ lemma convertsM
   apply convertsM_of_convertsM
     (Clap.Lang.lessThan.convertsM
       (F.converts_of_F8_converts h_a) (F.converts_of_F8_converts h_b)
-      (val_lt hp) (val_lt hp) hp)
-  · rw [val_eq hp, val_eq hp]; rfl
+      (val_lt (byte_lt hp)) (val_lt (byte_lt hp)) hp)
+  · rw [val_eq (byte_lt hp), val_eq (byte_lt hp)]; rfl
   · trivial
 
 end lessThan
@@ -82,17 +87,18 @@ lemma convertsM_unchecked
   {a_val b_val : ZMod p}
   (h_a : Converts F.conversion state a a_val)
   (h_b : Converts F.conversion state b b_val)
+  (h_field : Clap.Lang.lessThan.OffsetFits p 8)
 :
   ConvertsM FB.conversion (F8.greaterThan a b) state
     (Clap.Lang.lessThan.lessThanRaw 8 b_val a_val) (Clap.Lang.lessThan.lessThanOk 8 b_val a_val)
-:= Clap.Lang.greaterThan.convertsM_unchecked (w := 8) h_a h_b
+:= Clap.Lang.greaterThan.convertsM_unchecked (w := 8) h_a h_b h_field
 
 lemma convertsM
   [p.AtLeastTwo]
   {state : ClapMState p}
   {a b : F8 p}
   {a_val b_val : UInt8}
-  (hp : 2 ^ (8 + 1) < p)
+  (hp : Clap.Lang.lessThan.OffsetFits p 8)
   (h_a : Converts F8.conversion state a a_val)
   (h_b : Converts F8.conversion state b b_val)
 :
@@ -102,8 +108,8 @@ lemma convertsM
   apply convertsM_of_convertsM
     (Clap.Lang.greaterThan.convertsM
       (F.converts_of_F8_converts h_a) (F.converts_of_F8_converts h_b)
-      (val_lt hp) (val_lt hp) hp)
-  · rw [val_eq hp, val_eq hp]; rfl
+      (val_lt (byte_lt hp)) (val_lt (byte_lt hp)) hp)
+  · rw [val_eq (byte_lt hp), val_eq (byte_lt hp)]; rfl
   · trivial
 
 end greaterThan
@@ -117,17 +123,18 @@ lemma convertsM_unchecked
   {a_val b_val : ZMod p}
   (h_a : Converts F.conversion state a a_val)
   (h_b : Converts F.conversion state b b_val)
+  (h_field : Clap.Lang.lessThan.OffsetFits p 8)
 :
   ConvertsM FB.conversion (F8.lessEqThan a b) state
     (!Clap.Lang.lessThan.lessThanRaw 8 b_val a_val) (Clap.Lang.lessThan.lessThanOk 8 b_val a_val)
-:= Clap.Lang.lessEqThan.convertsM_unchecked (w := 8) h_a h_b
+:= Clap.Lang.lessEqThan.convertsM_unchecked (w := 8) h_a h_b h_field
 
 lemma convertsM
   [p.AtLeastTwo]
   {state : ClapMState p}
   {a b : F8 p}
   {a_val b_val : UInt8}
-  (hp : 2 ^ (8 + 1) < p)
+  (hp : Clap.Lang.lessThan.OffsetFits p 8)
   (h_a : Converts F8.conversion state a a_val)
   (h_b : Converts F8.conversion state b b_val)
 :
@@ -137,8 +144,8 @@ lemma convertsM
   apply convertsM_of_convertsM
     (Clap.Lang.lessEqThan.convertsM
       (F.converts_of_F8_converts h_a) (F.converts_of_F8_converts h_b)
-      (val_lt hp) (val_lt hp) hp)
-  · rw [val_eq hp, val_eq hp]; rfl
+      (val_lt (byte_lt hp)) (val_lt (byte_lt hp)) hp)
+  · rw [val_eq (byte_lt hp), val_eq (byte_lt hp)]; rfl
   · trivial
 
 end lessEqThan
@@ -152,17 +159,18 @@ lemma convertsM_unchecked
   {a_val b_val : ZMod p}
   (h_a : Converts F.conversion state a a_val)
   (h_b : Converts F.conversion state b b_val)
+  (h_field : Clap.Lang.lessThan.OffsetFits p 8)
 :
   ConvertsM FB.conversion (F8.greaterEqThan a b) state
     (!Clap.Lang.lessThan.lessThanRaw 8 a_val b_val) (Clap.Lang.lessThan.lessThanOk 8 a_val b_val)
-:= Clap.Lang.greaterEqThan.convertsM_unchecked (w := 8) h_a h_b
+:= Clap.Lang.greaterEqThan.convertsM_unchecked (w := 8) h_a h_b h_field
 
 lemma convertsM
   [p.AtLeastTwo]
   {state : ClapMState p}
   {a b : F8 p}
   {a_val b_val : UInt8}
-  (hp : 2 ^ (8 + 1) < p)
+  (hp : Clap.Lang.lessThan.OffsetFits p 8)
   (h_a : Converts F8.conversion state a a_val)
   (h_b : Converts F8.conversion state b b_val)
 :
@@ -172,8 +180,8 @@ lemma convertsM
   apply convertsM_of_convertsM
     (Clap.Lang.greaterEqThan.convertsM
       (F.converts_of_F8_converts h_a) (F.converts_of_F8_converts h_b)
-      (val_lt hp) (val_lt hp) hp)
-  · rw [val_eq hp, val_eq hp]; rfl
+      (val_lt (byte_lt hp)) (val_lt (byte_lt hp)) hp)
+  · rw [val_eq (byte_lt hp), val_eq (byte_lt hp)]; rfl
   · trivial
 
 end greaterEqThan
@@ -196,7 +204,8 @@ lemma convertsM
     (Clap.Lang.eq.convertsM (F.converts_of_F8_converts h_a) (F.converts_of_F8_converts h_b))
   · rw [Bool.eq_iff_iff]
     simp only [beq_iff_eq, decide_eq_true_eq]
-    rw [← (ZMod.val_injective p).eq_iff, val_eq hp, val_eq hp, ← UInt8.toNat_inj]
+    rw [← (ZMod.val_injective p).eq_iff, val_eq (lt_trans (by norm_num) hp),
+      val_eq (lt_trans (by norm_num) hp), ← UInt8.toNat_inj]
   · trivial
 
 end eq

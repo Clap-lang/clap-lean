@@ -141,7 +141,7 @@ lemma convertsM
   (h_fieldLen : Converts F.conversion state fieldLen fieldLen_val)
   (h_a : Converts FVec.conversion state a a_vals)
   (h_len : len < p)
-  (hw : 2 ^ (minBits' len + 1) < p)
+  (hw : lessThan.OffsetFits p (minBits' len))
 :
   ConvertsM FUnit.conversion
     (enforceNotNested startIdx fieldLen a)

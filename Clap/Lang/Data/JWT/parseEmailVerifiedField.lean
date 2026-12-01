@@ -61,7 +61,7 @@ this version instead. -/
 private lemma lessThanRaw_isWs_eq {c_val : ZMod bn254} (h_c8 : c_val.val < 2 ^ 8) :
     ((lessThan.lessThanRaw 8 8 c_val && lessThan.lessThanRaw 8 c_val 14) || c_val == 32)
       = isWs c_val.val := by
-  have hw9 : (2:ℕ) ^ (8 + 1) < bn254 := by decide
+  have hw9 : lessThan.OffsetFits bn254 8 := by decide
   have h8v : (8 : ZMod bn254).val = 8 := by decide
   have h14v : (14 : ZMod bn254).val = 14 := by decide
   have h8lt : (8 : ZMod bn254).val < 2 ^ 8 := by decide
@@ -240,7 +240,7 @@ private lemma checkCharBeforeValue.notOrDef.convertsM
     ((lessThan.lessThanOk 8 8 c_val ∧ lessThan.lessThanOk 8 c_val 14) ∧ True)
 := by
   unfold checkCharBeforeValue.notOrDef
-  have hWs := F8.isWhitespace.convertsM_unchecked h_c
+  have hWs := F8.isWhitespace.convertsM_unchecked h_c (by decide)
   replace h_isQuote := converts_skip hWs h_isQuote
   replace h_one := converts_skip hWs h_one
   apply convertsM_bind_and hWs
@@ -738,7 +738,7 @@ private lemma whitespaceCheck_convertsM
       z_val * (if ((lessThan.lessThanRaw 8 8 c_val && lessThan.lessThanRaw 8 c_val 14) ||
         c_val == 32) then (0:ZMod bn254) else 1) = 0 )
 := by
-  have hWs := F8.isWhitespace.convertsM_unchecked h_c
+  have hWs := F8.isWhitespace.convertsM_unchecked h_c (by decide)
   replace h_z := converts_skip hWs h_z
   apply convertsM_bind_and hWs
   refine convertsM_bind (not.convertsM hWs.result) ?_ (fun _ => trivial)
@@ -909,7 +909,7 @@ lemma convertsM
   (h_value_len_lt : maxValueLen ≤ maxKVPairLen)
   -- Needed by `hashBytesToField.convertsM` (`numBytes ≤ 1953`) and, via `h_name_len_lt` /
   -- `h_value_len_lt` and `maxKVPairLen ≤ 1953 ≪ bn254`, by `isSubstring.convertsM`'s
-  -- `m ≤ 1953`, `n < bn254` and `2 ^ (minBits' n + 1) < bn254` for both substring checks.
+  -- `m ≤ 1953`, `n < bn254` and `lessThan.OffsetFits bn254 (minBits' n)` for both substring checks.
   (h_len_bound    : maxKVPairLen ≤ 1953)
   {field       : FString bn254 maxKVPairLen}
   {name        : FString bn254 maxNameLen}

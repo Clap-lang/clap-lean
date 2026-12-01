@@ -102,7 +102,7 @@ lemma convertsM
   ConvertsM F.conversion (hashBytesToField input) state (hashBytesToFieldSpec H data_vals len_val) (∀ i : Fin numBytes, data_vals[i].val < 2 ^ 8)
 := by
   unfold hashBytesToField hashBytesToFieldSpec
-  step Packing.assertIsBytes.convertsM h_data as check
+  step Packing.assertIsBytes.convertsM h_data (by decide) as check
   step mkF.convertsM as pad
   dsimp only  -- the definition's `let padded`, which `step` cannot see through
   have h_padded := FVec.converts_vector_cast

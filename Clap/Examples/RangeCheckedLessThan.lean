@@ -46,7 +46,7 @@ lemma convertsM
   {a_val b_val : ZMod p}
   (h_a : Converts F.conversion state a a_val)
   (h_b : Converts F.conversion state b b_val)
-  (hw : 2 ^ (w + 1) < p)
+  (hw : lessThan.OffsetFits p w)
 :
   ConvertsM FUnit.conversion (rangeCheckedLessThan w a b) state ()
     (a_val.val < 2 ^ w ∧ b_val.val < 2 ^ w ∧ a_val.val < b_val.val)
@@ -55,12 +55,14 @@ lemma convertsM
   -- The `do` block nests to the right. Group the two range checks, so that one action
   -- establishes both bounds.
   rw [← bind_assoc]
-  have hA := assert_range.convertsM (w := w) h_a
+  have h_w : 2 ^ w ≤ p := le_trans (Nat.pow_le_pow_right (by norm_num) (Nat.le_succ _)) hw
+  have hA := assert_range.convertsM (w := w) h_a h_w
   have hAB := convertsM_bind_and (function := fun _ => assert_range w b) hA
-    (assert_range.convertsM (w := w) (converts_skip hA h_b))
+    (assert_range.convertsM (w := w) (converts_skip hA h_b) h_w)
   -- The comparison and its `assert` at arbitrary values; slot 5 is
   -- `lessThanOk w a_val b_val ∧ lessThanRaw w a_val b_val = true`.
   have hLt := lessThan.convertsM_unchecked (w := w) (converts_skip hAB h_a) (converts_skip hAB h_b)
+    hw
   have hT := convertsM_bind_and (function := assert) hLt (assert.convertsM hLt.result)
   -- Under the range checks' constraint, the bridge lemmas turn that into `a_val.val < b_val.val`.
   refine convertsM_of_convertsM (convertsM_bind_guard hAB hT ?_) rfl and_assoc
@@ -136,7 +138,7 @@ lemma converts_input {w : ℕ} {input : Vector (ZMod p) 2} (i : ℕ) (h_i : i < 
 
 /-- The program's constraint system holds at `input` exactly when both inputs fit in `w` bits
 and the first is less than the second. There is no hypothesis on `input`. -/
-theorem getConstraints_iff [p.AtLeastTwo] {w : ℕ} (hw : 2 ^ (w + 1) < p)
+theorem getConstraints_iff [p.AtLeastTwo] {w : ℕ} (hw : lessThan.OffsetFits p w)
     {input : Vector (ZMod p) 2} :
     (rangeCheckedLessThanProgram w).getConstraints input ↔
       input[0].val < 2 ^ w ∧ input[1].val < 2 ^ w ∧ input[0].val < input[1].val
