@@ -35,7 +35,7 @@ def base64UrlDecode {w} [p.AtLeastTwo] (h:3 ∣ w) (input : FString p (w*4/3)) :
 := do
   let lookedup ← input.data.mapM base64UrlLookup
   let payload ← base64UrlDecode₀ h lookedup
-  let len ← base64UrlDecodedLength w input.len
+  let len ← base64UrlDecodedLength (Nat.log2 (w * 4 / 3) + 1) input.len
   return ⟨payload, len⟩
 
 namespace base64UrlDecode
@@ -64,23 +64,6 @@ def decode (encoded : String) : String :=
   String.ofList (e₄.map Char.ofNat)
 
 #guard decode "TWFu" == "Man"
-
-private lemma four_mul_lt_eight_pow (k : ℕ) : 4 * k < 8 ^ k := by
-  induction k with
-  | zero => norm_num
-  | succ k ih =>
-    have h8 : 1 ≤ 8 ^ k := Nat.one_le_pow _ _ (by norm_num)
-    have hpow : (8:ℕ) ^ (k + 1) = 8 ^ k * 8 := pow_succ 8 k
-    omega
-
-/-- The decoded-length gadget's `num2bits w` range check always passes on the encoded length
-`w * 4 / 3`, for any `w` a multiple of 3. -/
-private lemma w43_lt_two_pow {w : ℕ} (h : 3 ∣ w) : w * 4 / 3 < 2 ^ w := by
-  obtain ⟨k, rfl⟩ := h
-  have hdiv : 3 * k * 4 / 3 = 4 * k := by
-    rw [show 3 * k * 4 = 4 * k * 3 by ring, Nat.mul_div_cancel _ (by norm_num)]
-  rw [hdiv, show (2:ℕ) ^ (3 * k) = 8 ^ k by rw [show (8:ℕ) = 2 ^ 3 by norm_num, ← pow_mul]]
-  exact four_mul_lt_eight_pow k
 
 end base64UrlDecode
 
@@ -601,7 +584,7 @@ lemma convertsM
   (h_len : 3 ∣ w)
   (h_a_len : a_val.length = w * 4 / 3)
   (h_p : 2 ^ (8 + 1) < p)
-  (h_field : 2 ^ (w + 2) ≤ p)
+  (h_field : 2 ^ (Nat.log2 (w * 4 / 3) + 3) ≤ p)
   (h_bytes : ∀ c ∈ a_val.toList, c.toNat < 256)
 :
   ConvertsM FString.conversion (base64UrlDecode h_len a) state
@@ -687,25 +670,30 @@ lemma convertsM
       ZMod.val_natCast_of_lt (by omega), Char.ofNat_toNat]
     exact h_mem
   -- Stage 3: the decoded length. Its own range check always holds given `h_a_len`.
+  have h_lt_pow : w * 4 / 3 < 2 ^ (Nat.log2 (w * 4 / 3) + 1) := Nat.lt_log2_self
+  have h_field' : 2 ^ (Nat.log2 (w * 4 / 3) + 1 + 2) ≤ p := by
+    rw [show Nat.log2 (w * 4 / 3) + 1 + 2 = Nat.log2 (w * 4 / 3) + 3 by omega]; exact h_field
   have h_len_val_eq : (a_val.length : ZMod p).val = w * 4 / 3 := by
     rw [h_a_len, ZMod.val_natCast_of_lt]
-    calc w * 4 / 3 < 2 ^ w := w43_lt_two_pow h_len
-      _ ≤ 2 ^ (w + 2) := Nat.pow_le_pow_right (by norm_num) (by omega)
-      _ ≤ p := h_field
-  have h_range : (a_val.length : ZMod p).val < 2 ^ w := by rw [h_len_val_eq]; exact w43_lt_two_pow h_len
-  have h_length := base64UrlDecodedLength.convertsM h_len_conv h_range h_field
+    calc w * 4 / 3 < 2 ^ (Nat.log2 (w * 4 / 3) + 1) := h_lt_pow
+      _ ≤ 2 ^ (Nat.log2 (w * 4 / 3) + 1 + 2) := Nat.pow_le_pow_right (by norm_num) (by omega)
+      _ ≤ p := h_field'
+  have h_range : (a_val.length : ZMod p).val < 2 ^ (Nat.log2 (w * 4 / 3) + 1) := by
+    rw [h_len_val_eq]; exact h_lt_pow
+  have h_length := base64UrlDecodedLength.convertsM h_len_conv h_range h_field'
   have h_decoded_len_eq : 3 * (w * 4 / 3) / 4 = w := by
     obtain ⟨k, rfl⟩ := h_len
     have h1 : 3 * k * 4 / 3 = 4 * k := by
       rw [show 3 * k * 4 = 4 * k * 3 by ring, Nat.mul_div_cancel _ (by norm_num)]
     rw [h1]; omega
-  have h_length_true : ConvertsM F.conversion (base64UrlDecodedLength w a.len) combined12_state
-      (w : ZMod p) True :=
+  have h_length_true : ConvertsM F.conversion
+      (base64UrlDecodedLength (Nat.log2 (w * 4 / 3) + 1) a.len) combined12_state (w : ZMod p) True :=
     convertsM_of_convertsM h_length
       (by rw [h_len_val_eq, h_decoded_len_eq]; exact Semiring.toGrindSemiring_ofNat (ZMod p) w)
       (by
         refine iff_of_true ⟨h_range, ?_⟩ trivial
-        have h_pow : (2 : ℕ) ^ (w + 2) = 2 ^ w * 4 := by rw [pow_add]; norm_num
+        have h_pow : (2 : ℕ) ^ (Nat.log2 (w * 4 / 3) + 1 + 2) =
+            2 ^ (Nat.log2 (w * 4 / 3) + 1) * 4 := by rw [pow_add]; norm_num
         rw [h_len_val_eq]; omega)
   step h_length_true as lenStep
   -- The value every character's index carries, read through `base64UrlLookup.index` of its byte.
