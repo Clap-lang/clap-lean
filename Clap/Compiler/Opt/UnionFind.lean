@@ -5,8 +5,9 @@ import Clap.Model.WitnessGenerator.toWg
 # Union-find
 
 `unionFind` replaces wires that hold the same value by one of them. Gates and rows give equalities
-between wires, and a union-find collects them in rounds. ONE and the inputs are never replaced.
-The rows are the ones the lowering gives the circuit.
+between wires, and a union-find collects them in rounds as a substitution of wires by linear
+forms. ONE and the inputs are never replaced. The rows are the ones the lowering gives the
+circuit.
 -/
 
 namespace Clap.Opt.UnionFind
@@ -23,6 +24,99 @@ def cap : ℕ := 16
 
 /-- The most rounds. -/
 def rounds : ℕ := 8
+
+/-! ## Substitution -/
+
+/-- `a` with each wire `i` replaced by `θ i`. -/
+def substCoeffs (θ : ℕ → Coefficients p) (a : Coefficients p) : Coefficients p :=
+  let _ : Mul (ZMod p) := inferInstance
+  canonical (a.flatMap fun (i, c) ↦ (θ i).map fun (j, d) ↦ (j, c * d))
+
+/-- A linear form for some wires, each other wire stands for itself. -/
+structure Subst (p : ℕ) where
+  forms : Array (Option (Coefficients p))
+
+namespace Subst
+
+/-- The form of wire `i` when it is replaced. -/
+@[inline] def form? (θ : Subst p) (i : ℕ) : Option (Coefficients p) := θ.forms[i]?.join
+
+/-- The form of wire `i`. -/
+def apply (θ : Subst p) (i : ℕ) : Coefficients p := (θ.form? i).getD [(i, 1)]
+
+/-- `a` under `θ`, in canonical order. -/
+def coeffs (θ : Subst p) (a : Coefficients p) : Coefficients p :=
+  if a.any fun (i, _) ↦ (θ.form? i).isSome then
+    let one : ZMod p := 1
+    substCoeffs (fun i ↦ (θ.form? i).getD [(i, one)]) a
+  else canonical a
+
+/-- `q` under `θ`. -/
+def row (θ : Subst p) (q : NormalQuadratic p) : NormalQuadratic p :=
+  ⟨θ.coeffs q.A, θ.coeffs q.B, θ.coeffs q.C⟩
+
+/-- `θ` with the form of `i`, and of every wire it reaches, over wires that are not replaced. The
+wires a form reaches are rewritten first. -/
+def find (θ : Subst p) (i : ℕ) : Subst p :=
+  match θ.form? i with
+  | some f =>
+    if f.any fun (j, _) ↦ (θ.form? j).isSome then
+      ⟨go 1 θ.forms [(i, false)] ((θ.forms.size + 1) * (θ.forms.size + 1))⟩
+    else θ
+  | none => θ
+where
+  /-- The stack holds wires to visit, and wires whose form is ready to rewrite. -/
+  go (one : ZMod p) (forms : Array (Option (Coefficients p))) (stack : List (ℕ × Bool)) :
+      ℕ → Array (Option (Coefficients p))
+    | 0 => forms
+    | fuel + 1 =>
+      match stack with
+      | [] => forms
+      | (v, ready) :: rest =>
+        match forms[v]?.join with
+        | none => go one forms rest fuel
+        | some f =>
+          if ready then
+            let flat := substCoeffs (fun j ↦ (forms[j]?.join).getD [(j, one)]) f
+            go one (forms.set! v (some flat)) rest fuel
+          else
+            let pending := f.filterMap fun (j, _) ↦
+              if (forms[j]?.join).isSome then some (j, false) else none
+            if pending.isEmpty then go one forms rest fuel
+            else go one forms (pending ++ (v, true) :: rest) fuel
+
+/-- `a` over wires that are not replaced, and `θ` with the wires on the way resolved. -/
+def resolveCoeffs (θ : Subst p) (a : Coefficients p) : Coefficients p × Subst p :=
+  let θ := a.foldl (fun θ (i, _) ↦ θ.find i) θ
+  (θ.coeffs a, θ)
+
+/-- `θ` with each form over wires that are not replaced. -/
+def flatten (θ : Subst p) : Subst p :=
+  foldRange 0 θ.forms.size θ find
+
+/-- `θ` with `d = 0` solved for a wire past the inputs, the one in the fewest `uses` and the largest
+of those, unless `d` has more than `cap + 1` terms. Also whether it changed. `d` is over wires that
+are not replaced. -/
+def solve (θ : Subst p) (numInputs cap : ℕ) (uses : Array ℕ) (d : Coefficients p) :
+    Subst p × Bool :=
+  if d.length > cap + 1 then (θ, false) else
+  let pivot := d.foldl (init := none) fun best (i, c) ↦
+    if numInputs < i && i < θ.forms.size then
+      match best with
+      | some (j, _) => if uses[i]?.getD 0 ≤ uses[j]?.getD 0 then some (i, c) else best
+      | none => some (i, c)
+    else best
+  match pivot with
+  | none => (θ, false)
+  | some (v, c) => (⟨θ.forms.set! v (some (scaled (-inv c) (d.filter (·.1 != v))))⟩, true)
+
+/-- `solve` on `d` resolved under `θ`. -/
+def union (θ : Subst p) (numInputs cap : ℕ) (uses : Array ℕ) (d : Coefficients p) :
+    Subst p × Bool :=
+  let (d, θ) := θ.resolveCoeffs d
+  θ.solve numInputs cap uses d
+
+end Subst
 
 /-! ## Operand keys -/
 
@@ -65,7 +159,7 @@ def walkNode (σ : HashConsSt p) (one : ZMod p) (acc : Keys p × Subst p) (r : �
     | some (.c k) => let f := if k.val == 0 then [] else [(0, k)]; (some f, none, .form f, θ)
     | some (.v s) =>
       let θ := θ.find (s + 1)
-      let f := (θ.forms[s + 1]?.join).getD [(s + 1, one)]
+      let f := (θ.form? (s + 1)).getD [(s + 1, one)]
       (some f, none, .form f, θ)
     | some (.binary_op l r' op) =>
       let la := forms[l]?.join
@@ -83,14 +177,6 @@ def walkNode (σ : HashConsSt p) (one : ZMod p) (acc : Keys p × Subst p) (r : �
   (⟨forms.push form, polys.push poly, ids.push (first.getD r), index⟩, θ)
 
 /-! ## Gates -/
-
-/-- Whether the rows of `gate` force its slots from its operands, except inverses that only their
-own rows read. -/
-def forced (gate : Gate) : Bool :=
-  match gate with
-  | .num2bits w _ => w ≤ p.log2
-  | .fpmul w k .. => 2 * w + Nat.clog 2 (2 * k - 1) + 4 ≤ p.log2
-  | _ => true
 
 /-- A gate's kind and parameters. -/
 def shape : Gate → ℕ × List ℕ
@@ -169,27 +255,31 @@ def gateSweep (circuit : Circuit) (σ : HashConsSt p) (numInputs : ℕ) (θ : Su
         let hi := min σ.size (args.foldl (fun m r ↦ max m (r + 1)) 0)
         let (keys, θ) := foldRange keys.ids.size hi (keys, θ) (walkNode σ one)
         let n := gateSlots gate
-        if !forced (p := p) gate then (θ, changed, keys, reps, widths, start + n) else
         let ids := args.map fun r ↦ keys.ids[r]?.getD (σ.size + r)
-        let (eqs, reps) := if n == 0 then (#[], reps) else repeated reps gate ids start
-        let acc := addAll numInputs (θ, changed) eqs
-        let acc := if n == 0 then acc else
-          addAll numInputs acc (constants σ gate args (args.map (keys.forms[·]?.join)) start)
-        let (eqs, widths) := match gate with
+        let (eqs₁, reps) := if n == 0 then (#[], reps) else repeated (p := p) reps gate ids start
+        let eqs₂ := if n == 0 then #[] else
+          constants σ gate args (args.map (keys.forms[·]?.join)) start
+        let (eqs₃, widths) := match gate with
           | .num2bits w _ => overlap widths w ids start
           | _ => (#[], widths)
-        let (θ, changed) := addAll numInputs acc eqs
+        let (θ, changed) := addAll numInputs (θ, changed) (eqs₁ ++ eqs₂ ++ eqs₃)
         (θ, changed, keys, reps, widths, start + n)
   (θ, changed)
 
 /-! ## Rows -/
+
+/-- The number of rows each wire is in. -/
+def usesOf (numWires : ℕ) (rows : Array (NormalQuadratic p)) : Array ℕ :=
+  (foldIdx rows (Array.replicate numWires 0, Array.replicate numWires 0) fun (uses, mark) q j ↦
+    let (ws, mark) := wiresOf mark (j + 1) q
+    (ws.foldl (fun uses i ↦ uses.modify i (· + 1)) uses, mark)).1
 
 /-- The wires of `a` past the inputs, then `acc`. -/
 def wiresPast (numInputs : ℕ) (a : Coefficients p) (acc : List ℕ) : List ℕ :=
   a.foldl (fun ws (i, _) ↦ if numInputs < i then i :: ws else ws) acc
 
 /-- Whether no wire of `ws` is replaced. -/
-def unreplaced (θ : Subst p) (ws : List ℕ) : Bool := ws.all fun w ↦ (θ.forms[w]?.join).isNone
+def unreplaced (θ : Subst p) (ws : List ℕ) : Bool := ws.all fun w ↦ (θ.form? w).isNone
 
 /-- Row `q` under `θ` solved for a wire when it is linear and the rest has at most `cap` terms,
 whether a wire was replaced, and the wires whose replacement can change the outcome. -/
@@ -235,8 +325,8 @@ where
       if c₀ || c₁ || c₂ then go uses n θ equalities eliminations else θ.flatten
 
 /-- The rows under the substitution. -/
-def run (circuit : Circuit) (σ : HashConsSt p) (rows : Rows p) : Rows p :=
+def run (circuit : Circuit) (σ : HashConsSt p) (rows : Rows p) : Rows p × RowsOrigin :=
   let θ := build circuit σ rows
-  { rows with rows := mapLoop rows.rows θ.row }
+  ({ rows with rows := mapLoop rows.rows θ.row }, .id)
 
 end Clap.Opt.UnionFind

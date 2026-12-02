@@ -55,7 +55,7 @@ def runRows (passes : Passes) (circuit : Circuit) (σ : HashConsSt p) (rows : Ro
       (rows, before.andThen origin)
     else acc
   (rows, .id)
-    |> step passes.unionFind (fun rows ↦ (UnionFind.run circuit σ rows, .id))
+    |> step passes.unionFind (UnionFind.run circuit σ)
     |> step passes.duplicates Duplicates.run
     |> step passes.freeRows FreeRows.run
     |> step passes.compact Compact.run

@@ -690,9 +690,9 @@ example : gateForms overlapProgram [5, 6] == [[(4, 1)], []] &&
     gateForms overlapReversed [5, 6] == [[], [(4, 1)]] &&
     gateForms overlapRepeat [5, 6, 7] == [[(4, 1)], [(4, 1)], []] := by
   native_decide
--- Past `7` the checks are neither merged nor overlapped, and their two false rows are one.
+-- Past `7` the checks also overlap, and their two false rows are one.
 example : [rowsAfter overlapProgram, rowsAfter overlapReversed, rowsAfter overlapRepeat,
-    rowsAfter overlapWide] == [1, 1, 1, 8] := by
+    rowsAfter overlapWide] == [1, 1, 1, 4] := by
   native_decide
 
 /-! ### Range checks past the field -/
@@ -720,15 +720,10 @@ def wideOverlapBits : ClapM 7 Unit := do
 
 -- Past `7` each gate's last row is the false row `1`, so no witness holds before or after the
 -- passes.
-example : [twoWideBits, wideConstantBits, wideOverlapBits].all fun program ↦
+example : [twoWideBits, wideConstantBits, wideOverlapBits, overlapWide].all fun program ↦
     let (_, _, rows) := loweredOf program
     !accepts rows [0, 0, 0] && !accepts (rowsWith program) [0, 0, 0] := by
   native_decide
--- The bits are forced up to width `log₂ p`, and fpmul needs room for its carries.
-example : [UnionFind.forced (p := 7) (.num2bits 2 0), UnionFind.forced (p := 7) (.num2bits 3 0),
-    UnionFind.forced (p := 65537) (.fpmul 4 2 #v[0, 0] #v[0, 0] #v[0, 0]),
-    UnionFind.forced (p := 65537) (.fpmul 6 2 #v[0, 0] #v[0, 0] #v[0, 0])] ==
-    [true, false, true, false] := by native_decide
 
 /-! ### A zero operand and factors -/
 

@@ -85,8 +85,6 @@ def extend (rows : Rows p) (w : ℕ → ZMod p) : ℕ → ZMod p :=
 
 /-- The rows with a wire in no other row, only in their linear part, go, until none is left. -/
 def run (rows : Rows p) : Rows p × RowsOrigin :=
-  let (alive, dropped) := drops rows
-  if dropped.isEmpty then (rows, .id) else
-  rows.select (foldIdx alive #[] fun kept a j ↦ if a then kept.push j else kept)
+  rows.select (foldIdx (drops rows).1 #[] fun kept a j ↦ if a then kept.push j else kept)
 
 end Clap.Opt.FreeRows
