@@ -73,7 +73,11 @@ def runStep [Fact (Nat.Prime p)] (acc : ValueCache p × ℕ × Array (ZMod p)) (
   let hi := match args.max? with
     | some m => m + 1
     | none => 0
-  let cache := fillCache (← get) trace cache done hi
+  let σ ← get
+  let cache := fillCache σ trace cache done hi
+  let missing := args.any fun e ↦ (cache[e]?).join.isNone
+  -- Refill from node 0 when a node was evaluated before its variable was in the trace.
+  let cache := if missing then fillCache σ trace cache 0 hi else cache
   let done := max done hi
   for e in args do
     if (cache[e]?).join.isNone then

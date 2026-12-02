@@ -200,10 +200,10 @@ def serializedWitness (program : ClapM 7 Unit) (inputs : Vector (ZMod 7) 3) : Op
   let compilation ← (compileProgram program inputs).toOption
   return (← (compilation.toWtns (sourceWitnessOf program inputs)).toOption).elements
 
-/-- The `compile` error message for `program` with three inputs, or "ok". -/
+/-- The `compile` error message for `program` with `numInputs` inputs, or "ok". -/
 def compiledMessage (program : ClapM 7 Unit) [HasTrace program]
-    (passes : Opt.Passes := {}) : String :=
-  match compile program 3 0 passes with
+    (passes : Opt.Passes := {}) (numInputs : Nat := 3) : String :=
+  match compile program numInputs 0 passes with
   | .error message => message
   | .ok _ => "ok"
 
@@ -390,6 +390,16 @@ example : witnessOf chainProgram #[2,3,2] #[] == some #[1,2,3,2,6,5,3] := by nat
 example : sourceWitnessOf isZeroSharedProgram #v[2,3,0] == #[2,3,0,6,6,0] := by native_decide
 example : witnessOf isZeroSharedProgram #[0,3,0] #[] == some #[1,0,3,0,0,0,1] := by native_decide
 
+-- `mkVar 1` builds the first share's output before the share, and the second share reads it.
+def earlyOutputProgram : ClapM 7 Unit := do
+  let x ← liftM (mkVar (p := 7) 0)
+  let s ← liftM (mkVar (p := 7) 1)
+  discard (share (← x * x))
+  discard (share (← s + x))
+
+-- At x = 3 the shares are 9 = 2 and 2 + 3 = 5 modulo 7.
+example : witnessOf earlyOutputProgram #[3] #[] == some #[1, 3, 2, 5] := by native_decide
+
 -- One public input and two private ones the same wires, split in the header.
 example : (compileWithWitness sharedProgram #[2] #[3,4]).toOption.map
     (fun (r, w) => (r.header.nPubIn, r.header.nPrvIn, w.elements)) == some (1, 2, #[1,2,3,4,6]) := by
@@ -426,6 +436,63 @@ example : witnessError wideBitsProgram #[0,0,0] #[] == lines ([
     "• assertion 3 (gate 0: num2bits 3) does not hold for the values the witness generator gave \
       the gate: e4 := 1"] ++
     framed (wideBitsLine + 3) 2 "wideBitsProgram" "let _ ← num2bits 3 x" []) := by native_decide
+
+/-! ### Reads of variables that are not allocated yet
+
+`compile` and `compileWithWitness` reject a gate that reads a variable that is neither an input nor
+an output of an earlier gate, before the passes. These programs have one input. -/
+
+private def inp (i : ℕ) : ClapM 7 (BoundRef 7) := liftM (mkVar (p := 7) i)
+private def lit7 (k : ZMod 7) : ClapM 7 (BoundRef 7) := liftM (mkConstant (p := 7) k)
+
+-- `0 * v9` reads a variable that no gate allocates, and then x = 2 is asserted.
+def zeroTimesLine : Nat := currentLine%
+clap def zeroTimesUndeclared : ClapM 7 Unit := do
+  let x ← inp 0
+  let v ← liftM (mkVar (p := 7) 9)
+  eq0 (← (← lit7 0) * v)
+  eq0 (← x - (← lit7 2))
+
+-- The eq0 reads variable 1 before the share below allocates it.
+def laterSlotLine : Nat := currentLine%
+clap def readsLaterSlot : ClapM 7 Unit := do
+  let x ← inp 0
+  let s' ← liftM (mkVar (p := 7) 1)
+  eq0 (← s' - (← lit7 2))
+  discard (share (← x * x))
+
+-- Gate 0 is an eq0. Gate 1, a share, reads variable 2 before gate 2 allocates it.
+def wgGateLine : Nat := currentLine%
+clap def wgGateNumber : ClapM 7 Unit := do
+  let x ← liftM (mkVar (p := 7) 0)
+  eq0 (← x - (← liftM (mkConstant (p := 7) 1)))
+  let later ← liftM (mkVar (p := 7) 2)
+  let s ← share (← x + later)
+  let t ← share (← x * x)
+  eq0 (← s - t)
+
+/-- The message for gate `g` that reads `operand`, emitted at `line` in `decl`. -/
+def unallocatedMessage (g : Nat) (gate operand : String) (line : Nat) (decl text : String) :
+    String :=
+  lines ([s!"gate {g} ({gate}) reads {operand}, which mentions a variable that is neither an \
+    input nor an output of an earlier gate"] ++ framed line 2 decl text [])
+
+/-- `compile` with and without cfold and `compileWithWitness` at input `x` all give `message`. -/
+def rejectsRead (program : ClapM 7 Unit) [HasTrace program] (x : ZMod 7) (message : String) :
+    Bool :=
+  compiledMessage program (numInputs := 1) == message &&
+    compiledMessage program { cfold := true } 1 == message &&
+    witnessError program #[x] #[] == message
+
+-- cfold would fold `0 * v9` away, but the check runs before the passes.
+example : rejectsRead zeroTimesUndeclared 2 (unallocatedMessage 0 "eq0" "e3 := 0 * v9"
+    (zeroTimesLine + 4) "zeroTimesUndeclared" "eq0 (← (← lit7 0) * v)") := by native_decide
+-- Without the check the R1CS accepted x = 3 and x = 4, and the model no input.
+example : rejectsRead readsLaterSlot 3 (unallocatedMessage 0 "eq0" "e3 := v1 - 2"
+    (laterSlotLine + 4) "readsLaterSlot" "eq0 (← s' - (← lit7 2))") := by native_decide
+-- Gate 1 of the circuit, which the witness generator alone counts as gate 0.
+example : rejectsRead wgGateNumber 1 (unallocatedMessage 1 "share" "e4 := v0 + v2"
+    (wgGateLine + 5) "wgGateNumber" "let s ← share (← x + later)") := by native_decide
 
 /-! ### Variables to trace slots -/
 
