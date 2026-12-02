@@ -355,8 +355,18 @@ def shareLeft (assertion node lr rr : Nat) (op : BinaryOp) : QuadraticM p Bool :
   let s ← get
   if s.assumed.contains rr then return false
   if s.assumed.contains lr then return true
-  reportSite assertion node op (if lr == rr then #[rr] else #[rr, lr])
+  reportSite assertion node op #[rr, lr]
   return false
+
+def mulByConstant (k : ZMod p) (x : Form p) : QuadraticM p (Form p) := do
+  -- 0 * a = 0, and 0 * (a * b - c) = 0
+  if k == 0 then return .inl (.ofCoeffs [])
+  let kinv ← inverseOf k
+  match x with
+  -- k * a
+  | .inl a => return .inl (a.smul k kinv)
+  -- k * (a * b - c) = (k * a) * b - k * c
+  | .inr ⟨a, b, c⟩ => return .inr ⟨a.smul k kinv, b, c.smul k kinv⟩
 
 def addQuadratic (numVars assertion node lr rr : Nat) (x y : Form p) : QuadraticM p (Form p) := do
   match x, y with
@@ -365,6 +375,8 @@ def addQuadratic (numVars assertion node lr rr : Nat) (x y : Form p) : Quadratic
   -- (a * b - c) + l = a * b - (c - l)
   | .inr ⟨a, b, c⟩, .inl l | .inl l, .inr ⟨a, b, c⟩ => return .inr ⟨a, b, c.sub l⟩
   | x@(.inr ⟨a, b, c⟩), y@(.inr ⟨a', b', c'⟩) =>
+    -- x + x = 2 * x
+    if lr == rr then return ← mulByConstant 2 x
     if ← shareLeft assertion node lr rr .add then
       let l ← assumeShared numVars lr x
       -- l + (a' * b' - c') = a' * b' - (c' - l)
@@ -383,6 +395,8 @@ def subQuadratic (numVars assertion node lr rr : Nat) (x y : Form p) : Quadratic
   -- l - (a * b - c) = (-a) * b - (-(c + l))
   | .inl l, .inr ⟨a, b, c⟩ => return .inr ⟨a.neg, b, (c.add l).neg⟩
   | x@(.inr ⟨a, b, c⟩), y@(.inr ⟨a', b', c'⟩) =>
+    -- x - x = 0
+    if lr == rr then return .inl (.ofCoeffs [])
     if ← shareLeft assertion node lr rr .sub then -- as in the `.inl l, .inr _` case, `l` shared
       let l ← assumeShared numVars lr x
       -- l - (a' * b' - c') = (-a') * b' - (-(c' + l))
@@ -391,16 +405,6 @@ def subQuadratic (numVars assertion node lr rr : Nat) (x y : Form p) : Quadratic
       let l ← assumeShared numVars rr y
       -- (a * b - c) - l = a * b - (c + l)
       return .inr ⟨a, b, c.add l⟩
-
-def mulByConstant (k : ZMod p) (x : Form p) : QuadraticM p (Form p) := do
-  -- 0 * a = 0, and 0 * (a * b - c) = 0
-  if k == 0 then return .inl (.ofCoeffs [])
-  let kinv ← inverseOf k
-  match x with
-  -- k * a
-  | .inl a => return .inl (a.smul k kinv)
-  -- k * (a * b - c) = (k * a) * b - k * c
-  | .inr ⟨a, b, c⟩ => return .inr ⟨a.smul k kinv, b, c.smul k kinv⟩
 
 /-- A product is rank-1 only when both factors are linear (or one is constant). Quadratic factors
 that are not already assumed shared make one share site. -/

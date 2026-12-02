@@ -71,8 +71,9 @@ example : needsShare (0*((x*y)*z)) #[("v0 * v1 * v2", #["v0 * v1"])] := by nativ
 example : needsShare (((x*y)*z)*0) #[("v0 * v1 * v2", #["v0 * v1"])] := by native_decide
 example : needsShare (0*((x*y-z)*(y*z-x)))
     #[("(v0 * v1 - v2) * (v1 * v2 - v0)", #["v0 * v1 - v2", "v1 * v2 - v0"])] := by native_decide
--- Hash-consing makes both sides one node, so there is one operand to share.
-example : needsShare ((x*y)-(x*y)) #[("v0 * v1 - v0 * v1", #["v0 * v1"])] := by native_decide
+-- Hash-consing makes both sides one node, so `p - p` is 0 and `p + p` is `2 * p`.
+example : reducesTo ((x*y)-(x*y)) #[(0, 1, 0)] := by native_decide
+example : reducesTo ((x*y)+(x*y) - z) #[(2*x, y, z)] := by native_decide
 
 /-! ## Every share site is reported in one error
 
