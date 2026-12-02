@@ -3,7 +3,7 @@ import Clap.Compiler.Opt.Pass
 /-!
 # Rows
 
-Linear forms in canonical order, wire substitution as a union-find, and the normal form of a row.
+Linear forms in canonical order, and wire substitution as a union-find.
 -/
 
 namespace Clap.Opt
@@ -95,10 +95,6 @@ def resolveCoeffs (θ : Subst p) (a : Coefficients p) : Coefficients p × Subst 
 def flatten (θ : Subst p) : Subst p :=
   foldRange 0 θ.forms.size θ find
 
-/-- The number of replaced wires. -/
-def size (θ : Subst p) : ℕ :=
-  foldIdx θ.forms 0 fun n f _ ↦ if f.isSome then n + 1 else n
-
 end Subst
 
 /-- The constant of a form that has no other wire. -/
@@ -150,30 +146,6 @@ def monic {κ : Type} (a : List (κ × ZMod p)) : List (κ × ZMod p) × ZMod p 
     let _ : Mul (ZMod p) := inferInstance
     (a.map fun (m, d) ↦ (m, k * d), k)
 
-/-- Which wire an equality replaces. -/
-inductive Pivot where
-  /-- the largest wire -/
-  | largest
-  /-- the wire in the fewest rows, the largest of those -/
-  | fewestUses
-  deriving BEq, Repr
-
-/-- How an equality becomes a replacement. -/
-structure Policy where
-  pivot : Pivot := .largest
-  /-- the most terms the replacing form may have -/
-  maxRest : ℕ := 1
-  /-- a wire in a factor of a quadratic row may be replaced -/
-  factors : Bool := true
-  deriving BEq, Repr
-
-/-- What the pivot rules know about the wires. -/
-structure WireInfo where
-  /-- the number of rows each wire is in -/
-  uses : Array ℕ := #[]
-  /-- whether each wire is in a factor of a row that is quadratic under the replacements so far -/
-  inFactor : Array Bool := #[]
-
 /-- The wires of `q`, once each, by stamping them in `mark`. -/
 def wiresOf (mark : Array ℕ) (stamp : ℕ) (q : NormalQuadratic p) : List ℕ × Array ℕ :=
   let add (acc : List ℕ × Array ℕ) (a : Coefficients p) := a.foldl (init := acc)
@@ -189,75 +161,32 @@ def usesOf (numWires : ℕ) (rows : Array (NormalQuadratic p)) : Array ℕ :=
 
 namespace Subst
 
-/-- `θ` with `d = 0` solved for a wire past the inputs that `policy` picks, unless the rest of `d`
-has more than `policy.maxRest` terms, and whether it changed. `d` is over wires that are not
-replaced. -/
-def solve (θ : Subst p) (numInputs : ℕ) (policy : Policy) (info : WireInfo) (d : Coefficients p) :
+/-- `θ` with `d = 0` solved for a wire past the inputs, the one in the fewest `uses` and the largest
+of those, unless `d` has more than `cap + 1` terms. Also whether it changed. `d` is over wires that
+are not replaced. -/
+def solve (θ : Subst p) (numInputs cap : ℕ) (uses : Array ℕ) (d : Coefficients p) :
     Subst p × Bool :=
-  if d.length > policy.maxRest + 1 then (θ, false) else
-  let free := d.filter fun (i, _) ↦ numInputs < i && i < θ.forms.size && (policy.factors || !(info.inFactor[i]?.getD false))
-  let pivot := match policy.pivot with
-    | .largest => free.getLast?
-    | .fewestUses => free.foldl (init := none) fun best (i, c) ↦
+  if d.length > cap + 1 then (θ, false) else
+  let pivot := d.foldl (init := none) fun best (i, c) ↦
+    if numInputs < i && i < θ.forms.size then
       match best with
-      | some (j, e) => if info.uses[i]?.getD 0 ≤ info.uses[j]?.getD 0 then some (i, c) else some (j, e)
+      | some (j, _) => if uses[i]?.getD 0 ≤ uses[j]?.getD 0 then some (i, c) else best
       | none => some (i, c)
+    else best
   match pivot with
   | none => (θ, false)
   | some (v, c) => (⟨θ.forms.set! v (some (scaled (-inv c) (d.filter (·.1 != v))))⟩, true)
 
 /-- `solve` on `d` resolved under `θ`. -/
-def union (θ : Subst p) (numInputs : ℕ) (policy : Policy) (info : WireInfo) (d : Coefficients p) : Subst p × Bool :=
+def union (θ : Subst p) (numInputs cap : ℕ) (uses : Array ℕ) (d : Coefficients p) :
+    Subst p × Bool :=
   let (d, θ) := θ.resolveCoeffs d
-  θ.solve numInputs policy info d
+  θ.solve numInputs cap uses d
 
 end Subst
 
 /-- The coefficients as numbers. -/
 def key (a : Coefficients p) : List (ℕ × ℕ) :=
   a.map fun (i, c) ↦ (i, c.val)
-
-/-- A row in normal form. `lin L` is `L = 0` with `L` monic. `quad A B C` is `A * B = C` with `A`
-and `B` monic and in order. -/
-inductive RowForm where
-  | lin (L : List (ℕ × ℕ))
-  | quad (A B C : List (ℕ × ℕ))
-  deriving BEq, Hashable, Repr
-
-/-- The normal form of `q`. -/
-def _root_.Clap.ConstraintSystem.NormalQuadratic.normal (q : NormalQuadratic p) : RowForm :=
-  let A := canonical q.A
-  let B := canonical q.B
-  let C := canonical q.C
-  match linearForm? A B C with
-  | some L => .lin (key (monic (canonical L)).1)
-  | none =>
-    let (A, u) := monic A
-    let (B, v) := monic B
-    let uv := u * v
-    let C := key (if uv.val == 1 then C else scaled uv C)
-    let (A, B) := (key A, key B)
-    if B.lex A (fun x y ↦ decide (Prod.lexLt x y)) then .quad B A C else .quad A B C
-
-/-- Whether a normal form is `0 = 0`. -/
-def RowForm.trivial (r : RowForm) : Bool :=
-  r == .lin []
-
-/-- The rows at these indices. -/
-def Rows.select (rows : Rows p) (keep : Array ℕ) : Rows p :=
-  { rows with rows := foldIdx keep (.emptyWithCapacity keep.size) fun out j _ ↦
-      match rows.rows[j]? with
-      | some q => out.push q
-      | none => out }
-
-/-- The index of each element whose form is not trivial and differs from every earlier form. -/
-def firstOfEach {α κ : Type} [BEq κ] [Hashable κ] (as : Array α) (form : α → κ)
-    (trivial : κ → Bool) : Array ℕ :=
-  (foldIdx as ((Std.HashSet.emptyWithCapacity as.size : Std.HashSet κ), (#[] : Array ℕ))
-    fun (seen, kept) a i ↦
-      let f := form a
-      if trivial f then (seen, kept) else
-      let (repeated, seen) := seen.containsThenInsert f
-      if repeated then (seen, kept) else (seen, kept.push i)).2
 
 end Clap.Opt

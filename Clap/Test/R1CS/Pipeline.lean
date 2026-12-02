@@ -202,7 +202,7 @@ def serializedWitness (program : ClapM 7 Unit) (inputs : Vector (ZMod 7) 3) : Op
 
 /-- The `compile` error message for `program` with three inputs, or "ok". -/
 def compiledMessage (program : ClapM 7 Unit) [HasTrace program]
-    (passes : List (Opt.Pass 7) := []) : String :=
+    (passes : Opt.Passes := {}) : String :=
   match compile program 3 0 passes with
   | .error message => message
   | .ok _ => "ok"
@@ -371,7 +371,7 @@ def witnessOf (program : ClapM 7 Unit) [HasTrace program] (pub prv : Array (ZMod
   (compileWithWitness program pub prv).toOption.map (·.2.elements)
 
 def witnessError {p : Nat} [Fact (Nat.Prime p)] (program : ClapM p Unit) [HasTrace program]
-    (pub prv : Array (ZMod p)) (passes : List (Opt.Pass p) := []) : String :=
+    (pub prv : Array (ZMod p)) (passes : Opt.Passes := {}) : String :=
   match compileWithWitness program pub prv passes with
   | .error message => message
   | .ok _ => "ok"

@@ -1,15 +1,12 @@
 import Clap.Compiler.toR1CS
 
 /-!
-# Optimization passes
+# Pass basics
 
-A pass rewrites a constraint system before lowering, the rows after the acceptance check, or both.
+Loops, the rows a rows pass rewrites, and where its rows and wires come from.
 -/
 
 namespace Clap
-
-/-- No two nodes of `σ` are equal. -/
-def HashConsSt.distinct {p : ℕ} (σ : HashConsSt p) : Bool := σ.index.size == σ.size
 
 /-- Number of assertions `Circuit.toCs` pushes for `gate` -/
 def ConstraintSystem.gateAssertions : Gate → Nat
@@ -47,34 +44,11 @@ def mapLoop {α : Type u} {β : Type v} (as : Array α) (f : α → β) : Array 
 
 variable {p : ℕ}
 
-/-- Where the pieces of a pass's output come from. -/
-structure Origin where
-  /-- the input assertion behind each output assertion -/
-  assertion : ℕ → ℕ
-  /-- the input node behind each output node -/
-  node : ExprRef → ExprRef
-
-namespace Origin
-
-def id : Origin := ⟨fun a ↦ a, fun r ↦ r⟩
-
-/-- `first`, then `second`, back to the input of `first`. -/
-def andThen (first second : Origin) : Origin := ⟨first.assertion ∘ second.assertion, first.node ∘ second.node⟩
-
-end Origin
-
 /-- Rows over wire 0 (ONE), the inputs at wires `1` to `numInputs`, then the other wires. -/
 structure Rows (p : ℕ) where
   numWires : ℕ
   numInputs : ℕ
   rows : Array (NormalQuadratic p)
-
-/-- The circuit and the system `toCs` made of it, which a rows pass may read. -/
-structure Source (p : ℕ) where
-  circuit : Circuit
-  cs : ConstraintSystem p
-  /-- whether the rows are on the wires the lowering gave the circuit's slots -/
-  lowered : Bool := true
 
 /-- Where the rows and wires of a rows pass's output come from. -/
 structure RowsOrigin where
@@ -90,37 +64,15 @@ def id : RowsOrigin := ⟨fun r ↦ r, fun w ↦ w⟩
 /-- `first`, then `second`, back to the input of `first`. -/
 def andThen (first second : RowsOrigin) : RowsOrigin := ⟨first.row ∘ second.row, first.wire ∘ second.wire⟩
 
-/-- Whether each of the `numWires` wires is the input wire of the same number. -/
-def keepsWires (origin : RowsOrigin) (numWires : ℕ) : Bool :=
-  foldRange 0 numWires true fun same w ↦ same && origin.wire w == w
-
 end RowsOrigin
 
-/-- An optimization pass, on the system before lowering and on the rows after the acceptance
-check. -/
-structure Pass (p : ℕ) where
-  name : String
-  run : ConstraintSystem p → ConstraintSystem p × Origin := fun cs ↦ (cs, .id)
-  rows : Source p → Rows p → Rows p × RowsOrigin := fun _ rows ↦ (rows, .id)
-  /-- the rows stage keeps the number of every wire -/
-  keepsWires : Bool := false
-
-/-- The passes in order. -/
-def runPasses : List (Pass p) → ConstraintSystem p → ConstraintSystem p × Origin
-  | [], cs => (cs, .id)
-  | pass :: rest, cs =>
-    let (cs₁, origin₁) := pass.run cs
-    let (cs₂, origin₂) := runPasses rest cs₁
-    (cs₂, origin₁.andThen origin₂)
-
-/-- The rows stages of the passes in order. -/
-def runRows : List (Pass p) → Source p → Rows p → Rows p × RowsOrigin
-  | [], _, rows => (rows, .id)
-  | pass :: rest, source, rows =>
-    let (rows₁, origin₁) := pass.rows source rows
-    let lowered := source.lowered && rows₁.numWires == rows.numWires && (pass.keepsWires || origin₁.keepsWires rows₁.numWires)
-    let (rows₂, origin₂) := runRows rest { source with lowered } rows₁
-    (rows₂, origin₁.andThen origin₂)
+/-- The rows at the increasing indices `kept`, and the input row behind each. -/
+def Rows.select (rows : Rows p) (kept : Array ℕ) : Rows p × RowsOrigin :=
+  ({ rows with rows := foldIdx kept (.emptyWithCapacity kept.size) fun out j _ ↦
+      match rows.rows[j]? with
+      | some q => out.push q
+      | none => out },
+    ⟨fun j ↦ kept[j]?.getD j, fun w ↦ w⟩)
 
 end Opt
 

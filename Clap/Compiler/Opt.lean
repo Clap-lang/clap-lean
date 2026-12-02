@@ -7,39 +7,57 @@ import Clap.Compiler.Opt.Compact
 /-!
 # Optimization passes
 
-`Opt.all` lists every pass in the order they run.
+`cfold` rewrites the constraint system before lowering. `unionFind`, `duplicates`, `freeRows` and
+`compact` rewrite the rows after the acceptance check, in that order.
 -/
 
 namespace Clap.Opt
 
+open ConstraintSystem
+
 variable {p : ℕ} [Fact (Nat.Prime p)]
 
-/-- Every pass, in the order they run. -/
-def all : List (Pass p) := [cfold, unionFind, duplicates, freeRows, compact]
+/-- Which passes run. They run in the order of the fields. -/
+structure Passes where
+  cfold : Bool := false
+  unionFind : Bool := false
+  duplicates : Bool := false
+  freeRows : Bool := false
+  compact : Bool := false
+  deriving BEq, Repr
 
-/-- The passes that take settings -/
-def configurable : List (String × (List String → Except String (Pass p))) :=
-  [("unionFind", fun s ↦ do return UnionFind.pass (← UnionFind.Config.ofSettings s)),
-   ("duplicates", fun s ↦ do return Duplicates.pass (← Duplicates.Config.ofSettings s))]
+/-- Every pass. -/
+def all : Passes := ⟨true, true, true, true, true⟩
 
-def byNames (names : List String) : Except String (List (Pass p)) := do
-  let passes := all (p := p)
-  let takers := configurable (p := p)
-  let chosen ← names.mapM fun name ↦ do
-    match name.splitOn ":" with
-    | [] | "" :: _ => throw "an empty pass name"
-    | base :: settings =>
-      let some pass := passes.find? (·.name == base)
-        | throw s!"unknown pass {base}, the passes are {", ".intercalate (passes.map (·.name))}"
-      match settings, takers.lookup base with
-      | [], _ => return pass
-      | [s], some make => make (s.splitOn ",")
-      | _, some _ => throw s!"{base} takes one list of settings, not {name}"
-      | _, none => throw s!"only {" and ".intercalate (takers.map (·.1))} take settings, not {base}"
-  passes.filterMapM fun pass ↦
-    match chosen.filter (·.name == pass.name) with
-    | [] => pure none
-    | [one] => pure (some one)
-    | _ => throw s!"pass {pass.name} is named more than once"
+/-- The passes with these names. -/
+def byNames (names : List String) : Except String Passes :=
+  names.foldlM (init := {}) fun passes name ↦
+    match name with
+    | "cfold" => pure { passes with cfold := true }
+    | "unionFind" => pure { passes with unionFind := true }
+    | "duplicates" => pure { passes with duplicates := true }
+    | "freeRows" => pure { passes with freeRows := true }
+    | "compact" => pure { passes with compact := true }
+    | _ => throw s!"unknown pass {name}, the passes are cfold, unionFind, duplicates, freeRows \
+        and compact"
+
+/-- `cfold` on `cs` when it runs, with the input node behind each node. -/
+def runCs (passes : Passes) (cs : ConstraintSystem p) : ConstraintSystem p × (ExprRef → ExprRef) :=
+  if passes.cfold then Cfold.run cs else (cs, fun r ↦ r)
+
+/-- The rows passes in order, on rows lowered from `circuit` and its heap `σ`. -/
+def runRows (passes : Passes) (circuit : Circuit) (σ : HashConsSt p) (rows : Rows p) :
+    Rows p × RowsOrigin :=
+  let step (on : Bool) (pass : Rows p → Rows p × RowsOrigin) (acc : Rows p × RowsOrigin) :=
+    if on then
+      let (rows, before) := acc
+      let (rows, origin) := pass rows
+      (rows, before.andThen origin)
+    else acc
+  (rows, .id)
+    |> step passes.unionFind (fun rows ↦ (UnionFind.run circuit σ rows, .id))
+    |> step passes.duplicates Duplicates.run
+    |> step passes.freeRows FreeRows.run
+    |> step passes.compact Compact.run
 
 end Clap.Opt

@@ -1,88 +1,188 @@
-import Clap.Compiler.Opt.UnionFind.Keys
-import Clap.Compiler.Opt.UnionFind.Repeated
-import Clap.Compiler.Opt.UnionFind.Constants
-import Clap.Compiler.Opt.UnionFind.Overlap
-import Clap.Compiler.Opt.UnionFind.RowEqualities
-import Clap.Compiler.Opt.UnionFind.Elimination
-import Clap.Compiler.Opt.UnionFind.Settings
+import Clap.Compiler.Opt.Poly
 import Clap.Model.WitnessGenerator.toWg
 
 /-!
 # Union-find
 
-`unionFind` replaces wires that hold the same value by one of them. Finders propose equalities
+`unionFind` replaces wires that hold the same value by one of them. Gates and rows give equalities
 between wires, and a union-find collects them in rounds. ONE and the inputs are never replaced.
-Each finder can be switched off.
+The rows are the ones the lowering gives the circuit.
 -/
 
-namespace Clap.Opt
+namespace Clap.Opt.UnionFind
 
 open ConstraintSystem
 
 variable {p : ℕ} [Fact (Nat.Prime p)]
 
-namespace UnionFind
+/-- Linear forms with more terms compare by structure. -/
+def maxTerms : ℕ := 512
 
-/-- The gate finders the config switches on, in the order they run. -/
-def Config.gateFinders (config : Config) : List (GateFinder p) :=
-  (if config.repeated then [UnionFind.repeated] else []) ++
-    (if config.constants then [UnionFind.constants] else []) ++
-    (if config.overlap then [UnionFind.overlap] else [])
+/-- The most terms of the form an eliminated wire becomes. -/
+def cap : ℕ := 16
 
-/-- The row finders the config switches on, in the order they run. -/
-def Config.rowFinders (config : Config) : List RowFinder :=
-  (if config.rowEqualities then [UnionFind.rowEqualities] else []) ++
-    (if config.elimination then [UnionFind.elimination config.policy] else [])
+/-- The most rounds. -/
+def rounds : ℕ := 8
 
-/-- A gate finder and its state. -/
-structure Running (p : ℕ) where
-  finder : GateFinder p
-  state : finder.State
+/-! ## Operand keys -/
 
-/-- `acc` with the equalities added, and the ones that replaced a wire recorded. -/
-def propose (numInputs : ℕ) (acc : Subst p × Stats) (eqs : Array (Equality p)) : Subst p × Stats :=
-  if eqs.isEmpty then acc else
-  foldIdx eqs acc fun (θ, stats) e _ ↦
-    let (θ, changed) := θ.union numInputs {} {} e.terms
-    (θ, if changed then stats.record e.why else stats)
+/-- A heap node under the replacements so far. -/
+inductive NodeKey (p : ℕ) where
+  | form (f : Coefficients p)
+  | poly (f : Poly p)
+  | binary (op : BinaryOp) (l r : ℕ)
+  deriving BEq, Hashable
 
-/-- Each running finder on one gate, in order. -/
-def stepAll (source : Source p) (numInputs : ℕ) (view : GateView p) :
-    List (Running p) → Subst p × Stats → List (Running p) × (Subst p × Stats)
-  | [], acc => ([], acc)
-  | ⟨F, state⟩ :: rest, acc =>
-    let (eqs, state) := F.step source view state
-    let (rest, acc) := stepAll source numInputs view rest (propose numInputs acc eqs)
-    (⟨F, state⟩ :: rest, acc)
+/-- Keys of the heap nodes walked so far. Equal keys mean equal values. -/
+structure Keys (p : ℕ) where
+  /-- the linear form of each node, if it has one -/
+  forms : Array (Option (Coefficients p)) := #[]
+  /-- the polynomial of each node without a linear form, if it has one -/
+  polys : Array (Option (Poly p)) := #[]
+  /-- the first node with the same key as each node -/
+  ids : Array ℕ := #[]
+  index : Std.HashMap (NodeKey p) ℕ := {}
 
-/-- The gate finders on each gate in order, each equality added as soon as it is proposed. -/
-def gatesPhase (config : Config) (source : Source p) (numInputs : ℕ) (finders : List (GateFinder p)) (acc : Subst p × Stats) : Subst p × Stats :=
-  let σ := source.cs.σ
+/-- The linear form of `l ⋆ r` from the forms of its operands. -/
+def combine (op : BinaryOp) (a b : Option (Coefficients p)) : Option (Coefficients p) :=
+  match op, a, b with
+  | .add, some x, some y => some (canonical (x ++ y))
+  | .sub, some x, some y =>
+    let _ : Neg (ZMod p) := inferInstance
+    some (canonical (x ++ y.map fun (i, c) ↦ (i, -c)))
+  | .mul, some x, some y => mulLinear? x y
+  | .mul, some x, none => if isZeroForm x then some [] else none
+  | .mul, none, some y => if isZeroForm y then some [] else none
+  | _, _, _ => none
+
+/-- `keys` with node `r` of `σ` added, and `θ` with the wires it reads resolved. `one` is 1. -/
+def walkNode (σ : HashConsSt p) (one : ZMod p) (acc : Keys p × Subst p) (r : ℕ) :
+    Keys p × Subst p :=
+  let (⟨forms, polys, ids, index⟩, θ) := acc
+  let (form, poly, nodeKey, θ) :
+      Option (Coefficients p) × Option (Poly p) × NodeKey p × Subst p :=
+    match σ.exprs[r]? with
+    | some (.c k) => let f := if k.val == 0 then [] else [(0, k)]; (some f, none, .form f, θ)
+    | some (.v s) =>
+      let θ := θ.find (s + 1)
+      let f := (θ.forms[s + 1]?.join).getD [(s + 1, one)]
+      (some f, none, .form f, θ)
+    | some (.binary_op l r' op) =>
+      let la := forms[l]?.join
+      let lb := forms[r']?.join
+      let form := (combine op la lb).filter (·.length ≤ maxTerms)
+      let poly := if form.isNone then combinePoly op la lb (polys[l]?.join) (polys[r']?.join)
+        else none
+      let key : NodeKey p := match form, poly with
+        | some f, _ => .form f
+        | none, some g => .poly g
+        | none, none => .binary op (ids[l]?.getD l) (ids[r']?.getD r')
+      (form, poly, key, θ)
+    | none => (none, none, .binary .add r r, θ)
+  let (first, index) := index.getThenInsertIfNew? nodeKey r
+  (⟨forms.push form, polys.push poly, ids.push (first.getD r), index⟩, θ)
+
+/-! ## Gates -/
+
+/-- Whether the rows of `gate` force its slots from its operands, except inverses that only their
+own rows read. -/
+def forced (gate : Gate) : Bool :=
+  match gate with
+  | .num2bits w _ => w ≤ p.log2
+  | .fpmul w k .. => 2 * w + Nat.clog 2 (2 * k - 1) + 4 ≤ p.log2
+  | _ => true
+
+/-- A gate's kind and parameters. -/
+def shape : Gate → ℕ × List ℕ
+  | .eq0 _ => (0, [])
+  | .share _ => (1, [])
+  | .isZero _ => (2, [])
+  | .num2bits w _ => (3, [w])
+  | .fpmul w k .. => (4, [w, k])
+
+/-- The first slot of the first gate with each kind, parameters and operand keys. -/
+abbrev Repeats := Std.HashMap ((ℕ × List ℕ) × List ℕ) ℕ
+
+/-- A gate with the kind, parameters and operand keys of an earlier gate has its slots. -/
+def repeated (reps : Repeats) (gate : Gate) (ids : List ℕ) (start : ℕ) :
+    Array (Coefficients p) × Repeats :=
+  match reps.getThenInsertIfNew? (shape gate, ids) start with
+  | (some first, reps) =>
+    (foldRange 0 (gateSlots gate) #[] fun eqs i ↦ eqs.push [(first + i, 1), (start + i, -1)], reps)
+  | (none, reps) => (#[], reps)
+
+/-- The values the witness step of `gate` gives when its operands hold these constants. -/
+def evalGate (σ : HashConsSt p) (gate : Gate) (values : List (ExprRef × ZMod p)) :
+    Option (Array (ZMod p)) :=
+  let hi := values.foldl (fun m (r, _) ↦ max m (r + 1)) 0
+  let cache : ValueCache p := values.foldl (fun c (r, v) ↦ c.set! r (some v)) (.replicate hi none)
+  -- The fpmul step reads constants it makes, which can sit below its operands.
+  let done := match gate with
+    | .fpmul .. => 0
+    | _ => hi
+  match ((WitnessGenerator.runStep (cache, done, #[]) (gate, 0)).run.run σ).1 with
+  | .ok (_, _, trace) => some trace
+  | .error _ => none
+
+/-- A gate whose operands are constant has the values its witness step computes. -/
+def constants (σ : HashConsSt p) (gate : Gate) (args : List ExprRef)
+    (forms : List (Option (Coefficients p))) (start : ℕ) : Array (Coefficients p) :=
+  let values := (args.zip forms).mapM fun (r, f) ↦ (f.bind constantOf?).map (r, ·)
+  match values.bind (evalGate σ gate) with
+  | some outputs =>
+    foldIdx outputs #[] fun eqs v i ↦ eqs.push (insertCoeff 0 (-v) [(start + i, 1)])
+  | none => #[]
+
+/-- The width and first slot of the num2bits gates on each operand key, one per width. -/
+abbrev Widths := Std.HashMap (List ℕ) (Array (ℕ × ℕ))
+
+/-- A num2bits of width `w` shares its low bits with each earlier num2bits of another width on the
+same operand keys, and the high bits of the wider one are 0. -/
+def overlap (widths : Widths) (w : ℕ) (ids : List ℕ) (start : ℕ) :
+    Array (Coefficients p) × Widths :=
+  match widths.getThenInsertIfNew? ids #[(w, start)] with
+  | (none, widths) => (#[], widths)
+  | (some before, widths) =>
+    let eqs := foldIdx before (#[] : Array (Coefficients p)) fun eqs (w₁, s₁) _ ↦
+      if w₁ == w then eqs else
+      let eqs := foldRange 0 (min w₁ w) eqs fun eqs i ↦ eqs.push [(s₁ + i, 1), (start + i, -1)]
+      let eqs := foldRange w w₁ eqs fun eqs i ↦ eqs.push [(s₁ + i, 1)]
+      foldRange w₁ w eqs fun eqs i ↦ eqs.push [(start + i, 1)]
+    (eqs, if before.any (·.1 == w) then widths else widths.insert ids (before.push (w, start)))
+
+/-- `θ` with each equality, which replaces a wire when the rest is one term, and whether a wire was
+replaced. -/
+def addAll (numInputs : ℕ) (acc : Subst p × Bool) (eqs : Array (Coefficients p)) : Subst p × Bool :=
+  foldIdx eqs acc fun (θ, changed) e _ ↦
+    let (θ, replaced) := θ.union numInputs 1 #[] e
+    (θ, changed || replaced)
+
+/-- `θ` with the equalities of every gate in order, each gate seen under the replacements so far,
+and whether a wire was replaced. -/
+def gateSweep (circuit : Circuit) (σ : HashConsSt p) (numInputs : ℕ) (θ : Subst p) :
+    Subst p × Bool :=
   let one : ZMod p := 1
-  let walk := finders.any fun F ↦ F.readsForms || (F.readsIds && config.operands != .refs)
-  let running : List (Running p) := finders.map fun F ↦ ⟨F, F.init⟩
-  let (θ, stats, _) := foldIdx source.circuit (acc.1, acc.2, ({} : Keys p), running, numInputs + 1)
-    fun (θ, stats, keys, running, start) gate g ↦
-      let args := WitnessGenerator.gateArgs gate
-      let (keys, θ) := if walk then
-          let hi := min σ.size (args.foldl (fun m r ↦ max m (r + 1)) 0)
-          foldRange keys.ids.size hi (keys, θ) (walkNode config σ one)
-        else (keys, θ)
-      let view : GateView p := {
-        gate, index := g, start, args
-        ids := if config.operands == .refs then args.map (σ.size + ·)
-          else args.map fun r ↦ keys.ids[r]?.getD (σ.size + r)
-        forms := args.map fun r ↦ keys.forms[r]?.join }
-      let (running, (θ, stats)) := stepAll source numInputs view running (θ, stats)
-      (θ, stats, keys, running, start + gateSlots gate)
-  (θ, stats)
+  let (θ, changed, _) :=
+    foldIdx circuit (θ, false, ({} : Keys p), ({} : Repeats), ({} : Widths), numInputs + 1)
+      fun (θ, changed, keys, reps, widths, start) gate _ ↦
+        let args := WitnessGenerator.gateArgs gate
+        let hi := min σ.size (args.foldl (fun m r ↦ max m (r + 1)) 0)
+        let (keys, θ) := foldRange keys.ids.size hi (keys, θ) (walkNode σ one)
+        let n := gateSlots gate
+        if !forced (p := p) gate then (θ, changed, keys, reps, widths, start + n) else
+        let ids := args.map fun r ↦ keys.ids[r]?.getD (σ.size + r)
+        let (eqs, reps) := if n == 0 then (#[], reps) else repeated reps gate ids start
+        let acc := addAll numInputs (θ, changed) eqs
+        let acc := if n == 0 then acc else
+          addAll numInputs acc (constants σ gate args (args.map (keys.forms[·]?.join)) start)
+        let (eqs, widths) := match gate with
+          | .num2bits w _ => overlap widths w ids start
+          | _ => (#[], widths)
+        let (θ, changed) := addAll numInputs acc eqs
+        (θ, changed, keys, reps, widths, start + n)
+  (θ, changed)
 
-/-- A row finder, what its policy reads about the wires, and for each row the wires whose
-replacement can change its next visit, `none` before the first. -/
-structure RowRun where
-  finder : RowFinder
-  info : WireInfo
-  seen : Array (Option (List ℕ))
+/-! ## Rows -/
 
 /-- The wires of `a` past the inputs, then `acc`. -/
 def wiresPast (numInputs : ℕ) (a : Coefficients p) (acc : List ℕ) : List ℕ :=
@@ -91,89 +191,52 @@ def wiresPast (numInputs : ℕ) (a : Coefficients p) (acc : List ℕ) : List ℕ
 /-- Whether no wire of `ws` is replaced. -/
 def unreplaced (θ : Subst p) (ws : List ℕ) : Bool := ws.all fun w ↦ (θ.forms[w]?.join).isNone
 
-/-- Whether each wire is in a factor of a row that is quadratic under `θ`, and `θ` with those
-factors resolved. -/
-def factorWires (rows : Rows p) (θ : Subst p) : Array Bool × Subst p :=
-  let flag (inFactor : Array Bool) (a : Coefficients p) :=
-    a.foldl (fun inFactor (i, _) ↦ inFactor.setIfInBounds i true) inFactor
-  foldIdx rows.rows (Array.replicate rows.numWires false, θ) fun (inFactor, θ) q _ ↦
-    let (A, θ) := θ.resolveCoeffs q.A
-    let (B, θ) := θ.resolveCoeffs q.B
-    (if (mulLinear? A B).isSome then inFactor else flag (flag inFactor A) B, θ)
-
-/-- Row `q` under `θ` as an equality of `F` when it is linear, with the wires whose replacement can change the outcome. -/
-def visitRow (numInputs : ℕ) (F : RowFinder) (info : WireInfo) (θ : Subst p) (stats : Stats) (q : NormalQuadratic p) (i : ℕ) : Subst p × Stats × List ℕ :=
+/-- Row `q` under `θ` solved for a wire when it is linear and the rest has at most `cap` terms,
+whether a wire was replaced, and the wires whose replacement can change the outcome. -/
+def visit (numInputs cap : ℕ) (uses : Array ℕ) (θ : Subst p) (q : NormalQuadratic p) :
+    Subst p × Bool × List ℕ :=
   let (A, θ) := θ.resolveCoeffs q.A
   let (B, θ) := θ.resolveCoeffs q.B
   match linearForm? A B q.C with
-  | none => (θ, stats, wiresPast numInputs A (wiresPast numInputs B []))
+  | none => (θ, false, wiresPast numInputs A (wiresPast numInputs B []))
   | some L =>
     let (d, θ) := θ.resolveCoeffs L
-    match θ.solve numInputs F.policy info d with
-    | (θ, true) => (θ, stats.record (F.why i), [])
-    | (θ, false) => (θ, stats, wiresPast numInputs d [])
+    match θ.solve numInputs cap uses d with
+    | (θ, true) => (θ, true, [])
+    | (θ, false) => (θ, false, wiresPast numInputs d [])
 
-/-- Each row finder on every row in order, each row with its factors under the replacements so
-far. A row whose wires were not replaced since its last visit is skipped. -/
-def rowsPhase (rows : Rows p) : List RowRun → Subst p × Stats → List RowRun × (Subst p × Stats)
-  | [], acc => ([], acc)
-  | ⟨F, info, seen⟩ :: rest, (θ, stats) =>
-    let skips := F.policy.factors
-    let (info, θ) := if skips then (info, θ) else
-      let (inFactor, θ) := factorWires rows θ
-      ({ info with inFactor }, θ)
-    let (θ, stats, seen) := foldIdx rows.rows (θ, stats, seen) fun (θ, stats, seen) q i ↦
-      if skips && (match seen[i]? with | some (some ws) => unreplaced θ ws | _ => false) then
-        (θ, stats, seen)
-      else
-        let (θ, stats, ws) := visitRow rows.numInputs F info θ stats q i
-        (θ, stats, if skips then seen.set! i (some ws) else seen)
-    let (rest, acc) := rowsPhase rows rest (θ, stats)
-    (⟨F, info, seen⟩ :: rest, acc)
+/-- `visit` on each row in order, and whether a wire was replaced. A row whose wires were not
+replaced since its last visit is skipped. -/
+def sweep (rows : Rows p) (cap : ℕ) (uses : Array ℕ) (θ : Subst p)
+    (seen : Array (Option (List ℕ))) : Subst p × Array (Option (List ℕ)) × Bool :=
+  foldIdx rows.rows (θ, seen, false) fun (θ, seen, changed) q i ↦
+    if (match seen[i]? with | some (some ws) => unreplaced θ ws | _ => false) then
+      (θ, seen, changed)
+    else
+      let (θ, replaced, ws) := visit rows.numInputs cap uses θ q
+      (θ, seen.set! i (some ws), changed || replaced)
 
-/-- The substitution for `rows`, and where it comes from. Rounds of the finders run until a round
-replaces no new wire. The gate finders run only on the circuit's own rows, on the wires the
-lowering gave its slots. -/
-def build (config : Config) (source : Source p) (rows : Rows p) : Subst p × Stats :=
-  let slots := source.lowered &&
-    rows.numWires == foldIdx source.circuit (rows.numInputs + 1) (fun n gate _ ↦
-      n + gateSlots gate) &&
-    rows.rows.size == foldIdx source.circuit 0 fun n gate _ ↦ n + gateAssertions gate
-  let uses := if config.elimination && config.pivot == .fewestUses then
-      usesOf rows.numWires rows.rows
-    else #[]
-  let runs := config.rowFinders.map fun F ↦
-    ({ finder := F, info := { uses := if F.policy.pivot == .fewestUses then uses else #[] },
-       seen := if F.policy.factors then .replicate rows.rows.size none else #[] } : RowRun)
-  let (θ, stats) := go (if slots then config.gateFinders else []) config.rounds runs
-    ⟨.replicate rows.numWires none⟩ {} 0
-  (θ.flatten, stats)
+/-! ## Driver -/
+
+/-- The substitution for `rows`. Each round adds the equalities of the gates, then each row that is
+`x = c * y` or `x = k`, then eliminates the wire in the fewest rows with each linear row. Rounds run
+until one replaces no wire. -/
+def build (circuit : Circuit) (σ : HashConsSt p) (rows : Rows p) : Subst p :=
+  let uses := usesOf rows.numWires rows.rows
+  go uses rounds ⟨.replicate rows.numWires none⟩ (.replicate rows.rows.size none)
+    (.replicate rows.rows.size none)
 where
-  go (gates : List (GateFinder p)) : ℕ → List RowRun → Subst p → Stats → ℕ → Subst p × Stats
-    | 0, _, θ, stats, _ => (θ, stats)
-    | n + 1, runs, θ, stats, before =>
-      let acc := if gates.isEmpty then (θ, stats)
-        else gatesPhase config source rows.numInputs gates (θ, stats)
-      let (runs, θ, stats) := rowsPhase rows runs acc
-      let stats := { stats with rounds := stats.rounds + 1 }
-      let after := θ.size
-      if after == before then (θ, stats) else go gates n runs θ stats after
-
-/-- The rows under the substitution, with where the rows come from and the stats. -/
-def runStats (config : Config) (source : Source p) (rows : Rows p) : Rows p × RowsOrigin × Stats :=
-  let (θ, stats) := build config source rows
-  ({ rows with rows := mapLoop rows.rows θ.row }, .id, stats)
+  go (uses : Array ℕ) : ℕ → Subst p → Array (Option (List ℕ)) → Array (Option (List ℕ)) → Subst p
+    | 0, θ, _, _ => θ.flatten
+    | n + 1, θ, equalities, eliminations =>
+      let (θ, c₀) := gateSweep circuit σ rows.numInputs θ
+      let (θ, equalities, c₁) := sweep rows 1 #[] θ equalities
+      let (θ, eliminations, c₂) := sweep rows cap uses θ eliminations
+      if c₀ || c₁ || c₂ then go uses n θ equalities eliminations else θ.flatten
 
 /-- The rows under the substitution. -/
-def run (config : Config) (source : Source p) (rows : Rows p) : Rows p × RowsOrigin :=
-  let (out, origin, _) := runStats config source rows
-  (out, origin)
+def run (circuit : Circuit) (σ : HashConsSt p) (rows : Rows p) : Rows p :=
+  let θ := build circuit σ rows
+  { rows with rows := mapLoop rows.rows θ.row }
 
-/-- The pass with this configuration. -/
-def pass (config : Config := {}) : Pass p := { name := "unionFind", rows := run config, keepsWires := true }
-
-end UnionFind
-
-def unionFind : Pass p := UnionFind.pass {}
-
-end Clap.Opt
+end Clap.Opt.UnionFind

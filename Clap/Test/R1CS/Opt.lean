@@ -4,8 +4,8 @@ import Clap.Test.R1CS.Pipeline
 /-!
 # Optimization passes
 
-`cfold` on small systems, `unionFind` and its methods, `duplicates`, `freeRows` and `compact` on
-small programs, over `ZMod 7`.
+`cfold` on small systems, and `unionFind`, `duplicates`, `freeRows` and `compact` on small
+programs, over `ZMod 7`.
 -/
 
 namespace Clap.Test.R1CS.Opt
@@ -15,8 +15,11 @@ open Clap.ConstraintSystem
 open Clap.Opt
 open Clap.Test.R1CS.Pipeline
 
+/-- Only `cfold`. -/
+def onlyCfold : Passes := { cfold := true }
+
 def foldedOf (inputs : Array TestExpr) : List String :=
-  let (cs, _) := cfold.run (sourceOf inputs)
+  let (cs, _) := Cfold.run (sourceOf inputs)
   cs.eq0s.toList.map (renderExpr cs.σ)
 
 /-! ## Folded expressions -/
@@ -31,7 +34,7 @@ example : foldedOf #[0 - x, 3 - 5] == ["0 - v0", "-2"] := by native_decide
 -- `2 * 4 = 1` modulo 7.
 example : foldedOf #[(1 + 1) * (2 + 2) * x * y] == ["v0 * v1"] := by native_decide
 -- Folded assertions that meet share one node.
-example : (cfold.run (sourceOf #[x * y - z, (x * y) * 1 - z * (0 + 1)])).1.eq0s.toList.eraseDups.length
+example : (Cfold.run (sourceOf #[x * y - z, (x * y) * 1 - z * (0 + 1)])).1.eq0s.toList.eraseDups.length
     == 1 := by native_decide
 
 /-! ## The input heap is kept -/
@@ -45,16 +48,16 @@ def corpus : Array TestExpr := #[
 
 -- The input heap is a prefix of the folded one, and unfolded assertions keep their refs.
 example : let cs := sourceOf corpus
-    cs.σ.exprs.isPrefixOf (cfold.run cs).1.σ.exprs := by native_decide
-example : (cfold.run (sourceOf #[x * y - z, x + (y - z)])).1.eq0s ==
+    cs.σ.exprs.isPrefixOf (Cfold.run cs).1.σ.exprs := by native_decide
+example : (Cfold.run (sourceOf #[x * y - z, x + (y - z)])).1.eq0s ==
     (sourceOf #[x * y - z, x + (y - z)]).eq0s := by native_decide
 
 /-! ## Every foldable node is folded -/
 
 example : !Cfold.isNormal (sourceOf corpus) := by native_decide
-example : Cfold.isNormal (cfold.run (sourceOf corpus)).1 := by native_decide
+example : Cfold.isNormal (Cfold.run (sourceOf corpus)).1 := by native_decide
 -- A closed assertion becomes one constant node.
-example : let cs := (cfold.run (sourceOf #[(1 + 2) * (3 - 3) + 4 * 2, 5 - 5, (2 * 3 + 1) * x])).1
+example : let cs := (Cfold.run (sourceOf #[(1 + 2) * (3 - 3) + 4 * 2, 5 - 5, (2 * 3 + 1) * x])).1
     cs.eq0s.toList.map (cs.σ.exprs[·]?) == [some (.c 1), some (.c 0), some (.c 0)] := by
   native_decide
 
@@ -72,13 +75,13 @@ def traces : List (Array (ZMod 7)) := Id.run do
 -- The folded system accepts the same traces.
 example : corpus.all fun e ↦
     let cs := sourceOf #[e]
-    let out := (cfold.run cs).1
+    let out := (Cfold.run cs).1
     traces.all fun values ↦ out.runSpec values == cs.runSpec values := by
   native_decide
 
 -- A trace without slot 5 rejects `0 * v5` before the fold and accepts it after.
 example : (sourceOf #[0 * v]).runSpec #[1, 2, 3] == false := by native_decide
-example : (cfold.run (sourceOf #[0 * v])).1.runSpec #[1, 2, 3] == true := by native_decide
+example : (Cfold.run (sourceOf #[0 * v])).1.runSpec #[1, 2, 3] == true := by native_decide
 
 /-! ## Lowering -/
 
@@ -89,53 +92,53 @@ def rowsOf (cs : ConstraintSystem 7) : Option (Array Serialize.Constraint) :=
 -- A system that lowers without the fold lowers to the same rows with it.
 example : corpus.all fun e ↦
     let cs := sourceOf #[e]
-    (rowsOf cs).all (some · == rowsOf (cfold.run cs).1) := by native_decide
+    (rowsOf cs).all (some · == rowsOf (Cfold.run cs).1) := by native_decide
 
 -- The lowering reports the sites under a factor `0`, the folded node is `0`.
 example : (rowsOf (sourceOf #[0 * ((x * y) * z)])).isNone := by native_decide
-example : (rowsOf (cfold.run (sourceOf #[0 * ((x * y) * z)])).1).isSome := by native_decide
+example : (rowsOf (Cfold.run (sourceOf #[0 * ((x * y) * z)])).1).isSome := by native_decide
 
 /-! ## Unusual systems -/
 
 -- A root outside the heap keeps the system, so the lowering still names that root.
 example : let cs := sourceOf #[(x * y) * (1 + 1)]
     let bad : ConstraintSystem 7 := ⟨cs.eq0s.push cs.σ.size, cs.σ⟩
-    (cfold.run bad).1.eq0s == bad.eq0s && (rowsOf (cfold.run bad).1).isNone := by
+    (Cfold.run bad).1.eq0s == bad.eq0s && (rowsOf (Cfold.run bad).1).isNone := by
   native_decide
 
 /-- `v0 * v0` twice. -/
 def dupProducts : HashConsSt 7 :=
   HashConsSt.ofExprs #[.v 0, .binary_op 0 0 .mul, .binary_op 0 0 .mul] (by decide)
 
--- A heap with equal nodes looks each node up, so a repeat folds to its first copy.
-example : (cfold.run ⟨#[1, 2], dupProducts⟩).1.eq0s == #[1, 1] := by native_decide
+-- A node whose operands do not fold keeps its ref, even when the heap holds an equal node.
+example : (Cfold.run ⟨#[1, 2], dupProducts⟩).1.eq0s == #[1, 2] := by native_decide
 
 /-! ## `compile` with passes -/
 
 -- The messages of programs that cfold does not change.
-example : compiledMessage cubicProgram [cfold] == compiledMessage cubicProgram [] := by
+example : compiledMessage cubicProgram onlyCfold == compiledMessage cubicProgram {} := by
   native_decide
-example : compiledMessage plainCubicProgram [cfold] == compiledMessage plainCubicProgram [] := by
+example : compiledMessage plainCubicProgram onlyCfold == compiledMessage plainCubicProgram {} := by
   native_decide
-example : compiledMessage dotProgram [cfold] == compiledMessage dotProgram [] := by native_decide
-example : compiledMessage sharedProgram [cfold] == "ok" := by native_decide
+example : compiledMessage dotProgram onlyCfold == compiledMessage dotProgram {} := by native_decide
+example : compiledMessage sharedProgram onlyCfold == "ok" := by native_decide
 
 /-- R1CS rows and witness of `program` on `inputs`, or the message. -/
-def compiledWith (program : ClapM 7 Unit) [HasTrace program] (passes : List (Pass 7))
+def compiledWith (program : ClapM 7 Unit) [HasTrace program] (passes : Passes)
     (inputs : Array (ZMod 7) := #[2, 3, 4]) :
     String × Option (Array Serialize.Constraint × Array Nat) :=
   match compileWithWitness program inputs #[] passes with
   | .ok (r1cs, w) => ("ok", some (r1cs.constraints, w.elements))
   | .error message => (message, none)
 
-example : [compiledWith sharedProgram [cfold] == compiledWith sharedProgram [],
-    compiledWith dotSharedProgram [cfold] == compiledWith dotSharedProgram [],
-    compiledWith chainProgram [cfold] == compiledWith chainProgram [],
-    compiledWith mulThreeCaller [cfold] == compiledWith mulThreeCaller [],
-    compiledWith loopProgram [cfold] == compiledWith loopProgram [],
-    compiledWith bitsProgram [cfold] == compiledWith bitsProgram [],
-    compiledWith isZeroProgram [cfold] == compiledWith isZeroProgram [],
-    compiledWith isZeroSharedProgram [cfold] == compiledWith isZeroSharedProgram []].all id := by
+example : [compiledWith sharedProgram onlyCfold == compiledWith sharedProgram {},
+    compiledWith dotSharedProgram onlyCfold == compiledWith dotSharedProgram {},
+    compiledWith chainProgram onlyCfold == compiledWith chainProgram {},
+    compiledWith mulThreeCaller onlyCfold == compiledWith mulThreeCaller {},
+    compiledWith loopProgram onlyCfold == compiledWith loopProgram {},
+    compiledWith bitsProgram onlyCfold == compiledWith bitsProgram {},
+    compiledWith isZeroProgram onlyCfold == compiledWith isZeroProgram {},
+    compiledWith isZeroSharedProgram onlyCfold == compiledWith isZeroSharedProgram {}].all id := by
   native_decide
 
 -- A site at a folded node is shown at the line the user wrote, with a folded operand to share.
@@ -153,7 +156,7 @@ clap def foldedSiteProgram : ClapM 7 Unit := do
 private def file : String := "Clap/Test/R1CS/Opt.lean"
 
 example : let line := foldedSiteLine + 8
-    compiledMessage foldedSiteProgram [cfold] == lines ([needHeader 1,
+    compiledMessage foldedSiteProgram onlyCfold == lines ([needHeader 1,
       "• product with a quadratic factor: e6 := v0 * v1 * 1 * v2"] ++
       framed line 2 "foldedSiteProgram" "let xyz ← xy1 * z" (path := file) [
         s!"gate 0 (eq0) emitted at {file}:{line + 1}:2: eq0 xyz",
@@ -167,35 +170,22 @@ private instance : Fact (Nat.Prime 65537) := ⟨by norm_num⟩
 def input (i : ℕ) : ClapM 7 (BoundRef 7) := liftM (mkVar (p := 7) i)
 def lit (k : ZMod 7) : ClapM 7 (BoundRef 7) := liftM (mkConstant (p := 7) k)
 
-/-- The unionFind config, then the droppers that run after it. -/
-structure Setup where
-  uf : UnionFind.Config := {}
-  dup : Option Duplicates.Config := some {}
-  free : Bool := true
+/-- unionFind, duplicates and freeRows. -/
+def rowsPasses : Passes := { unionFind := true, duplicates := true, freeRows := true }
 
-/-- The passes of `setup`, in order. -/
-def Setup.passes {p : ℕ} [Fact (Nat.Prime p)] (setup : Setup) : List (Pass p) :=
-  [UnionFind.pass setup.uf] ++ (setup.dup.map (Duplicates.pass ·)).toList ++
-    (if setup.free then [freeRows] else [])
-
-/-- The union-find preset, repeated gates, constant gates and simple rows, then duplicate rows. -/
-def unionFindPreset : Setup := { uf := .unionFind, dup := some { key := .normal }, free := false }
-
-def presetPasses {p : ℕ} [Fact (Nat.Prime p)] : List (Pass p) := unionFindPreset.passes
-
-/-- unionFind, duplicates and freeRows with their defaults. -/
-def defaultPasses {p : ℕ} [Fact (Nat.Prime p)] : List (Pass p) := [unionFind, duplicates, freeRows]
+/-- The rows passes, then compaction. -/
+def compacted : Passes := { rowsPasses with compact := true }
 
 /-- Rows, wires, labels and witness of `program` on `inputs` with `passes`. -/
 def outputOf {p : ℕ} [Fact (Nat.Prime p)] (program : ClapM p Unit) [HasTrace program]
-    (inputs : Array (ZMod p)) (passes : List (Pass p)) : Option (ℕ × ℕ × List ℕ × List ℕ) :=
+    (inputs : Array (ZMod p)) (passes : Passes) : Option (ℕ × ℕ × List ℕ × List ℕ) :=
   (compileWithWitness program inputs #[] passes).toOption.map fun (r, w) ↦
     (r.constraints.size, r.header.nWires.toNat, r.wireToLabelMap.toList.map (·.toNat),
       w.elements.toList)
 
 /-- The wires the rows of `program` mention with `passes`. -/
 def wiresIn (program : ClapM 7 Unit) [HasTrace program] (inputs : Array (ZMod 7))
-    (passes : List (Pass 7)) : List ℕ :=
+    (passes : Passes) : List ℕ :=
   match compileWithWitness program inputs #[] passes with
   | .ok (r, _) => (r.constraints.toList.flatMap fun c ↦
       (c.termsA ++ c.termsB ++ c.termsC).toList.map (·.1.toNat)).eraseDups
@@ -205,26 +195,36 @@ def wiresIn (program : ClapM 7 Unit) [HasTrace program] (inputs : Array (ZMod 7)
 def why (message : String) : List String :=
   (message.splitOn "\n").drop 1
 
-/-- The source and the lowered rows of `program` over three inputs. -/
-def loweredOf (program : ClapM 7 Unit) : Source 7 × Rows 7 :=
+/-- The circuit, the heap and the lowered rows of `program` over three inputs. -/
+def loweredOf (program : ClapM 7 Unit) : Circuit × HashConsSt 7 × Rows 7 :=
   let circuit := circuitOf program
   let cs := constraintsOf program
   let numVars := circuit.numVars 3
-  ({ circuit, cs }, ⟨numVars + 1, 3, (lowerRows cs 3 0 numVars).toOption.getD #[]⟩)
+  (circuit, cs.σ, ⟨numVars + 1, 3, (lowerRows cs 3 0 numVars).toOption.getD #[]⟩)
 
-def statsOf (program : ClapM 7 Unit) (config : UnionFind.Config := .unionFind) :
-    UnionFind.Stats :=
-  let (source, rows) := loweredOf program
-  (UnionFind.build config source rows).2
+/-- The rows of `program` after `passes`. -/
+def rowsWith (program : ClapM 7 Unit) (passes : Passes := compacted) : Rows 7 :=
+  let (circuit, σ, rows) := loweredOf program
+  (runRows passes circuit σ rows).1
 
-/-- Rows and wires after `setup` and compaction. -/
-def countsOf (program : ClapM 7 Unit) (setup : Setup) : ℕ × ℕ :=
-  let (source, rows) := loweredOf program
-  let (out, _) := Compact.run (runRows setup.passes source rows).1
+/-- Rows and wires of `program` after `passes`. -/
+def countsOf (program : ClapM 7 Unit) (passes : Passes := compacted) : ℕ × ℕ :=
+  let out := rowsWith program passes
   (out.rows.size, out.numWires)
 
-def rowsAfter (program : ClapM 7 Unit) (setup : Setup) : ℕ :=
-  (countsOf program setup).1
+def rowsAfter (program : ClapM 7 Unit) (passes : Passes := compacted) : ℕ :=
+  (countsOf program passes).1
+
+/-- The forms the gates of `program` alone give the wires `ws`. -/
+def gateForms (program : ClapM 7 Unit) (ws : List ℕ) : List (Coefficients 7) :=
+  let (circuit, σ, rows) := loweredOf program
+  let θ := (UnionFind.gateSweep circuit σ rows.numInputs ⟨.replicate rows.numWires none⟩).1
+  ws.map θ.flatten.apply
+
+/-- The forms unionFind gives the wires `ws` of `program`. -/
+def formsOf (program : ClapM 7 Unit) (ws : List ℕ) : List (Coefficients 7) :=
+  let (circuit, σ, rows) := loweredOf program
+  ws.map (UnionFind.build circuit σ rows).apply
 
 /-! ### Repeated gates -/
 
@@ -244,28 +244,27 @@ def repeatsProgram : ClapM 7 Unit := do
   eq0 (← (← s2 * z) - y)
 
 -- The second copy of each gate repeats the first, the shares only after the copies are replaced.
-example : (statsOf repeatsProgram).merges == #[(1, 0), (3, 2), (5, 4)] := by native_decide
-example : (statsOf repeatsProgram { UnionFind.Config.unionFind with operands := .refs }).merges ==
-    #[(1, 0), (3, 2)] := by
-  native_decide
+example : gateForms repeatsProgram [6, 7, 10, 11, 13] ==
+    [[(4, 1)], [(5, 1)], [(8, 1)], [(9, 1)], [(12, 1)]] := by native_decide
 
--- Half the rows go, the witness is kept, and compaction drops the copies' wires.
-example : [outputOf repeatsProgram #[0, 3, 3] [], outputOf repeatsProgram #[0, 3, 3] presetPasses,
-    outputOf repeatsProgram #[0, 3, 3] (presetPasses ++ [compact])] == [
+-- The copies' rows go, and elimination puts the high bit in terms of the low bit. The witness is
+-- kept, and compaction keeps ONE, the inputs, the first isZero, the low bit and the first share.
+example : [outputOf repeatsProgram #[0, 3, 3] {}, outputOf repeatsProgram #[0, 3, 3] rowsPasses,
+    outputOf repeatsProgram #[0, 3, 3] compacted] == [
     some (14, 14, List.range 14, [1, 0, 3, 3, 0, 1, 0, 1, 1, 1, 1, 1, 1, 1]),
-    some (7, 14, List.range 14, [1, 0, 3, 3, 0, 1, 0, 1, 1, 1, 1, 1, 1, 1]),
-    some (7, 9, [0, 1, 2, 3, 4, 5, 8, 9, 12], [1, 0, 3, 3, 0, 1, 1, 1, 1])] := by
+    some (6, 14, List.range 14, [1, 0, 3, 3, 0, 1, 0, 1, 1, 1, 1, 1, 1, 1]),
+    some (6, 8, [0, 1, 2, 3, 4, 5, 8, 12], [1, 0, 3, 3, 0, 1, 1, 1])] := by
   native_decide
 
--- The second isZero's inverse and flag, the second num2bits's bits and the second share are in
--- no row, and the first copies' are.
-example : let wires := wiresIn repeatsProgram #[0, 3, 3] presetPasses
-    [6, 7, 10, 11, 13].all (!wires.contains ·) && [4, 5, 8, 9, 12].all wires.contains := by
+-- The copies' wires are in no row.
+example : let wires := wiresIn repeatsProgram #[0, 3, 3] rowsPasses
+    [6, 7, 10, 11, 13].all (!wires.contains ·) := by
   native_decide
 
 -- cfold first changes nothing.
-example : outputOf repeatsProgram #[0, 3, 3] (cfold :: presetPasses ++ [compact]) ==
-    outputOf repeatsProgram #[0, 3, 3] (presetPasses ++ [compact]) := by native_decide
+example : outputOf repeatsProgram #[0, 3, 3] Opt.all ==
+    outputOf repeatsProgram #[0, 3, 3] compacted := by
+  native_decide
 
 /-! ### Constant operands -/
 
@@ -280,14 +279,13 @@ def constantsProgram : ClapM 7 Unit := do
   eq0 (← t - x)
   eq0 (← (← x * bits[1]) - (← lit 4))
 
--- The isZero, num2bits and share on constants become their values, and the first eq0 is on
--- constants then. The share of x times bit 0 becomes x, so the second eq0 repeats the first and
--- only x = 4 is left. The eq0 gates have no wires, so the stats do not list them.
-example : let stats := statsOf constantsProgram
-    stats.constants == #[0, 1, 2] && stats.merges == #[] && stats.equalities == #[6] := by
+-- The isZero, num2bits and share on constants become their values, the inverse of 3 being 5.
+example : gateForms constantsProgram [4, 5, 6, 7, 8] ==
+    [[(0, 5)], [], [(0, 1)], [(0, 1)], [(0, 2)]] := by native_decide
+-- The share of x times bit 0 becomes x, and only x = 4 is left.
+example : formsOf constantsProgram [9] == [[(1, 1)]] &&
+    outputOf constantsProgram #[4, 0, 0] compacted == some (1, 4, [0, 1, 2, 3], [1, 4, 0, 0]) := by
   native_decide
-example : outputOf constantsProgram #[4, 0, 0] (presetPasses ++ [compact]) ==
-    some (1, 4, [0, 1, 2, 3], [1, 4, 0, 0]) := by native_decide
 
 /-- `fpmul 4 2` on constant limbs and an assertion that its first limb is the input. -/
 def constantFpmulProgram : ClapM 65537 Unit := do
@@ -297,8 +295,7 @@ def constantFpmulProgram : ClapM 65537 Unit := do
   eq0 (← r[0] - x)
 
 -- The witness step computes the fpmul on constants, and its 94 rows go.
-example : outputOf constantFpmulProgram #[3] (presetPasses ++ [compact]) ==
-    some (1, 2, [0, 1], [1, 3]) := by
+example : outputOf constantFpmulProgram #[3] compacted == some (1, 2, [0, 1], [1, 3]) := by
   native_decide
 
 /-- The same fpmul with `0` and `1` on the heap before its limbs. -/
@@ -311,8 +308,7 @@ def constantFpmulAfterLits : ClapM 65537 Unit := do
   eq0 (← r[0] - x)
 
 -- The constants the fpmul step makes below its limbs hold their values too.
-example : outputOf constantFpmulAfterLits #[3] (presetPasses ++ [compact]) ==
-    some (1, 2, [0, 1], [1, 3]) := by
+example : outputOf constantFpmulAfterLits #[3] compacted == some (1, 2, [0, 1], [1, 3]) := by
   native_decide
 
 /-- A range check of a constant out of range and a false assertion on a constant. -/
@@ -323,9 +319,10 @@ def closedFalseProgram : ClapM 7 Unit := do
   eq0 (← x - (← lit 1))
 
 -- One false row on constants stays, so the R1CS accepts no input.
-example : (compile closedFalseProgram 3 0 (presetPasses ++ [compact])).toOption.map
-    (·.constraints.size) == some 2 := by native_decide
-example : why (witnessError closedFalseProgram #[1, 0, 0] #[] (presetPasses ++ [compact])) ==
+example : (compile closedFalseProgram 3 0 compacted).toOption.map (·.constraints.size) ==
+    some 2 := by
+  native_decide
+example : why (witnessError closedFalseProgram #[1, 0, 0] #[] compacted) ==
     why (witnessError closedFalseProgram #[1, 0, 0] #[]) := by native_decide
 
 /-! ### Row equalities -/
@@ -343,10 +340,9 @@ def rowEqualityProgram : ClapM 7 Unit := do
   eq0 (← u - (← lit 3))
   eq0 (← (← s * u) - z)
 
--- Once u is 3, the last row is an equality too.
-example : (statsOf rowEqualityProgram).equalities == #[2, 4, 5] := by native_decide
-example : (outputOf rowEqualityProgram #[0, 3, 0] (presetPasses ++ [compact])).map (·.1) ==
-    some 3 := by
+-- t is s and u is 3, then the last row is an equality and s is z / 3.
+example : formsOf rowEqualityProgram [4, 5, 6] == [[(3, 5)], [(3, 5)], [(0, 3)]] &&
+    (outputOf rowEqualityProgram #[0, 3, 0] compacted).map (·.1) == some 3 := by
   native_decide
 
 /-- The same assertion between two inputs three times, scaled. -/
@@ -358,10 +354,11 @@ def scaledProgram : ClapM 7 Unit := do
   eq0 (← (← (← lit 2) * x) - (← (← lit 2) * y))
 
 -- An equality of two inputs keeps its row, once.
-example : outputOf scaledProgram #[3, 3, 0] (presetPasses ++ [compact]) ==
-    some (1, 4, [0, 1, 2, 3], [1, 3, 3, 0]) := by native_decide
+example : outputOf scaledProgram #[3, 3, 0] compacted ==
+    some (1, 4, [0, 1, 2, 3], [1, 3, 3, 0]) := by
+  native_decide
 
-/-! ### The old pass's unsound drops -/
+/-! ### Soundness -/
 
 -- The old pass took `num2bits 2 x` for `eq0 x` and dropped the eq0.
 def rangeThenZero : ClapM 7 Unit := do
@@ -377,14 +374,6 @@ def bitThenShare : ClapM 7 Unit := do
   let s ← share y
   eq0 bits[0]
   eq0 s
-
-example : outputOf rangeThenZero #[0, 0, 0] (presetPasses ++ [compact]) ==
-    outputOf rangeThenZero #[0, 0, 0] [] := by native_decide
--- The bit and the share become the inputs they equal, and the rows on the inputs stay.
-example : (outputOf bitThenShare #[0, 0, 0] (presetPasses ++ [compact])).map (·.1) == some 3 := by
-  native_decide
-
-/-! ### Same inputs accepted -/
 
 /-- Every list of `n` values. -/
 def assignments : ℕ → List (List (ZMod 7))
@@ -404,22 +393,22 @@ def accepts (rows : Rows 7) (inputs : List (ZMod 7)) : Bool :=
     holds rows (wires (inputs ++ rest))
 
 /-- The rows before and after `passes` accept the same inputs. -/
-def sameInputs (program : ClapM 7 Unit) (passes : List (Pass 7)) : Bool :=
-  let (source, rows) := loweredOf program
-  let (out, _) := runRows passes source rows
+def sameInputs (program : ClapM 7 Unit) (passes : Passes := compacted) : Bool :=
+  let (circuit, σ, rows) := loweredOf program
+  let (out, _) := runRows passes circuit σ rows
   (assignments 3).all fun inputs ↦ accepts rows inputs == accepts out inputs
 
-/-- Every witness of the rows after `setup` and compaction, taken back through compaction, the
-free rows and the substitution, satisfies the rows before, with the same inputs. -/
-def liftsBack (program : ClapM 7 Unit) (setup : Setup) : Bool :=
-  let (source, rows) := loweredOf program
-  let (θ, _) := UnionFind.build setup.uf source rows
-  let (beforeFree, _) := runRows (Setup.passes { setup with free := false }) source rows
-  let reduced := if setup.free then (FreeRows.run beforeFree).1 else beforeFree
+/-- Every witness of the rows after the passes, taken back through compaction, the free rows and
+the substitution, satisfies the rows before, with the same inputs. -/
+def liftsBack (program : ClapM 7 Unit) : Bool :=
+  let (circuit, σ, rows) := loweredOf program
+  let θ := UnionFind.build circuit σ rows
+  let (beforeFree, _) := runRows { unionFind := true, duplicates := true } circuit σ rows
+  let (reduced, _) := FreeRows.run beforeFree
   let (out, _) := Compact.run reduced
   (assignments (out.numWires - 1)).all fun values ↦
     let w := Compact.embed reduced (wires values)
-    let w := if setup.free then FreeRows.extend beforeFree w else w
+    let w := FreeRows.extend beforeFree w
     let w := fun i ↦ evalCoeffs w (θ.apply i)
     !holds out (wires values) || (holds rows w && (List.range 4).all fun i ↦ w i == wires values i)
 
@@ -430,14 +419,21 @@ def twoIsZero : ClapM 7 Unit := do
   let o2 ← isZero x
   eq0 (← o1 - o2)
 
-example : [rangeThenZero, bitThenShare, twoIsZero].all
-    (sameInputs · (presetPasses ++ [compact])) := by
+-- Elimination puts the high bit in terms of x and the low bit, and the eq0 stays.
+example : formsOf rangeThenZero [4, 5] == [[(4, 1)], [(1, 4), (4, 3)]] &&
+    (outputOf rangeThenZero #[0, 0, 0] compacted).map (·.1) == some 3 := by
+  native_decide
+-- The bit and the share become the inputs they equal, and the rows on the inputs stay.
+example : formsOf bitThenShare [4, 5] == [[(1, 1)], [(2, 1)]] &&
+    (outputOf bitThenShare #[0, 0, 0] compacted).map (·.1) == some 3 := by
   native_decide
 
--- Every witness of the rows after the pass and compaction, put back on the input wires and through
--- the substitution, satisfies the rows before, with the same inputs.
-example : liftsBack twoIsZero unionFindPreset && (loweredOf twoIsZero).2.numWires == 8 &&
-    (countsOf twoIsZero unionFindPreset).2 == 6 := by native_decide
+example : [rangeThenZero, bitThenShare, twoIsZero].all (sameInputs ·) := by native_decide
+-- Every witness of the rows after the passes, put back on the input wires and through the
+-- substitution, satisfies the rows before, with the same inputs.
+example : [rangeThenZero, bitThenShare, twoIsZero].all liftsBack &&
+    (loweredOf twoIsZero).2.2.numWires == 8 && (countsOf twoIsZero).2 == 6 := by
+  native_decide
 
 /-! ### Messages -/
 
@@ -446,12 +442,12 @@ example : [witnessError repeatsProgram #[0, 3, 2] #[],
     witnessError constantsProgram #[3, 0, 0] #[],
     witnessError rowEqualityProgram #[2, 1, 6] #[], witnessError rangeThenZero #[1, 0, 0] #[],
     witnessError bitThenShare #[0, 1, 0] #[], witnessError fpmulProgram (fpmulInputs 4) #[5]].map why ==
-    [witnessError repeatsProgram #[0, 3, 2] #[] (defaultPasses ++ [compact]),
-    witnessError constantsProgram #[3, 0, 0] #[] (defaultPasses ++ [compact]),
-    witnessError rowEqualityProgram #[2, 1, 6] #[] (defaultPasses ++ [compact]),
-    witnessError rangeThenZero #[1, 0, 0] #[] (defaultPasses ++ [compact]),
-    witnessError bitThenShare #[0, 1, 0] #[] (defaultPasses ++ [compact]),
-    witnessError fpmulProgram (fpmulInputs 4) #[5] (defaultPasses ++ [compact])].map why := by
+    [witnessError repeatsProgram #[0, 3, 2] #[] compacted,
+    witnessError constantsProgram #[3, 0, 0] #[] compacted,
+    witnessError rowEqualityProgram #[2, 1, 6] #[] compacted,
+    witnessError rangeThenZero #[1, 0, 0] #[] compacted,
+    witnessError bitThenShare #[0, 1, 0] #[] compacted,
+    witnessError fpmulProgram (fpmulInputs 4) #[5] compacted].map why := by
   native_decide
 
 -- The false row comes after repeated rows, and its assertion and gate are the input's.
@@ -471,7 +467,7 @@ example : let line := rowAfterRepeatLine + 8
       s!"the witness does not satisfy {place}: A·w = 1, B·w = 1, (A·w)(B·w) = 1, but C·w = 0 (mod 7)",
       "• assertion 5 (gate 3: eq0) is false for these inputs: e6 := v2 - v0"] ++
       framed line 2 "rowAfterRepeatProgram" "eq0 (← z - x)" (path := file) [])
-    [[], [cfold], (defaultPasses ++ [compact]), (cfold :: defaultPasses ++ [compact])].map
+    [{}, onlyCfold, compacted, Opt.all].map
       (witnessError rowAfterRepeatProgram #[1, 1, 2] #[] ·) ==
     [message "row 5", message "row 5", message "row 5 before the passes, row 3 after them",
       message "row 5 before the passes, row 3 after them"] := by
@@ -485,7 +481,7 @@ def bitsAllOne : ClapM 7 Unit := do
   eq0 (← b[1] - (← lit 1))
 
 -- The passes replace the bits by 1 and drop the row the witness fails, which is still shown.
-example : let message := witnessError bitsAllOne #[0, 0, 0] #[] (defaultPasses ++ [compact])
+example : let message := witnessError bitsAllOne #[0, 0, 0] #[] compacted
     message.startsWith "the witness does not satisfy row 3 before the passes, which drop it:" &&
       why message == why (witnessError bitsAllOne #[0, 0, 0] #[]) := by
   native_decide
@@ -502,33 +498,35 @@ clap def repeatThenSiteProgram : ClapM 7 Unit := do
   eq0 (← xy * z)
 
 example : [repeatThenSiteProgram, cubicProgram, dotProgram, foldedSiteProgram].all fun program ↦
-    compiledMessage program (cfold :: defaultPasses ++ [compact]) ==
-      compiledMessage program [cfold] := by
+    compiledMessage program Opt.all == compiledMessage program onlyCfold := by
   native_decide
 
 /-! ### Programs without repeats -/
 
--- Without repeats or equalities the R1CS and witness are kept.
-example : [compiledWith sharedProgram (presetPasses ++ [compact]) == compiledWith sharedProgram [],
-    compiledWith dotSharedProgram (presetPasses ++ [compact]) #[1, 3, 2] ==
-      compiledWith dotSharedProgram [] #[1, 3, 2],
-    compiledWith bitsProgram (presetPasses ++ [compact]) #[3, 0, 0] ==
-      compiledWith bitsProgram [] #[3, 0, 0],
-    compiledWith linearProgram (presetPasses ++ [compact]) #[1, 2, 3] ==
-      compiledWith linearProgram [] #[1, 2, 3],
-    compiledWith productProgram (presetPasses ++ [compact]) #[2, 3, 6] ==
-      compiledWith productProgram [] #[2, 3, 6]].all id := by
+-- Without repeats, equalities or rows to eliminate, the R1CS and witness are kept.
+example : [compiledWith sharedProgram compacted == compiledWith sharedProgram {},
+    compiledWith dotSharedProgram compacted #[1, 3, 2] ==
+      compiledWith dotSharedProgram {} #[1, 3, 2],
+    compiledWith linearProgram compacted #[1, 2, 3] == compiledWith linearProgram {} #[1, 2, 3],
+    compiledWith productProgram compacted #[2, 3, 6] ==
+      compiledWith productProgram {} #[2, 3, 6]].all id := by
+  native_decide
+-- A range check alone loses its recomposition row to elimination.
+example : [outputOf bitsProgram #[3, 0, 0] {}, outputOf bitsProgram #[3, 0, 0] compacted] ==
+    [some (3, 6, [0, 1, 2, 3, 4, 5], [1, 3, 0, 0, 1, 1]),
+      some (2, 5, [0, 1, 2, 3, 4], [1, 3, 0, 0, 1])] := by
   native_decide
 
 -- Assertions on gate outputs replace them, and every row still holds.
-example : [(compiledWith chainProgram (presetPasses ++ [compact]) #[2, 3, 2]).1,
-    (compiledWith isZeroProgram (presetPasses ++ [compact]) #[2, 2, 0]).1,
-    (compiledWith isZeroSharedProgram (presetPasses ++ [compact]) #[0, 3, 0]).1] ==
-    ["ok", "ok", "ok"] := by
+example : [(compiledWith chainProgram compacted #[2, 3, 2]).1,
+    (compiledWith isZeroProgram compacted #[2, 2, 0]).1,
+    (compiledWith isZeroSharedProgram compacted #[0, 3, 0]).1] == ["ok", "ok", "ok"] := by
   native_decide
-example : (compileWithWitness fpmulProgram (fpmulInputs 3) #[5]
-    (presetPasses ++ [compact])).toOption.map
-    (fun (r, w) ↦ (r.constraints.size, w.elements.size)) == some (92, 88) := by native_decide
+example : [(compileWithWitness fpmulProgram (fpmulInputs 3) #[5] {}).toOption,
+    (compileWithWitness fpmulProgram (fpmulInputs 3) #[5] compacted).toOption].map
+    (·.map fun (r, w) ↦ (r.constraints.size, w.elements.size)) ==
+      [some (97, 93), some (76, 72)] := by
+  native_decide
 
 /-! ### Each pass on its own -/
 
@@ -538,10 +536,8 @@ def messyRows : Rows 7 := ⟨3, 2, #[
   ⟨[(1, 2), (2, 2)], [(0, 1)], []⟩,
   ⟨[(1, 1), (1, 3)], [(0, 1)], [(2, 1), (0, 1)]⟩]⟩
 
-def emptySource : Source 7 := { circuit := #[], cs := sourceOf #[] }
-
--- The union-find preset puts each row in order and drops the scaled copy.
-example : let (out, origin) := runRows presetPasses emptySource messyRows
+-- The rows passes put each row in order and drop the scaled copy.
+example : let (out, origin) := runRows rowsPasses #[] (sourceOf #[]).σ messyRows
     !Duplicates.isNormal messyRows && Duplicates.isNormal out && out.rows.size == 2 &&
       (List.range 2).map origin.row == [0, 2] &&
       out.rows.toList.map (fun q ↦ (key q.A, key q.C)) ==
@@ -550,33 +546,14 @@ example : let (out, origin) := runRows presetPasses emptySource messyRows
 
 -- Compaction keeps ONE and the inputs, and leaves no wire past them out of every row.
 example : [repeatsProgram, constantsProgram, rowEqualityProgram, twoIsZero].all fun program ↦
-    let (source, rows) := loweredOf program
-    let (reduced, _) := runRows presetPasses source rows
-    let (out, origin) := runRows (presetPasses ++ [compact]) source rows
+    let reduced := rowsWith program rowsPasses
+    let (circuit, σ, rows) := loweredOf program
+    let (out, origin) := runRows compacted circuit σ rows
     Compact.isNormal out && (List.range 4).all (fun i ↦ origin.wire i == i) &&
       (reduced.numWires == out.numWires || !Compact.isNormal reduced) := by
   native_decide
 
-/-! ## Methods of unionFind, duplicates and freeRows
-
-Each method alone, the default with the method switched off, and pairs. -/
-
-/-- Only the finders `f` switches on, then the droppers `dup` and `free`. -/
-def methods (f : UnionFind.Config → UnionFind.Config)
-    (dup : Option Duplicates.Config := some { key := .normal }) (free : Bool := false) : Setup :=
-  let off : UnionFind.Config :=
-    { repeated := false, constants := false, overlap := false, rowEqualities := false,
-      elimination := false }
-  { uf := f off, dup, free }
-
-def eliminationOnly := methods ({ · with elimination := true })
-def polyKeysOnly := methods ({ · with repeated := true, operands := .poly })
-def linearKeysOnly := methods ({ · with repeated := true, operands := .linear })
-def polyRowsOnly := methods id (some { key := .poly })
-def normalRowsOnly := methods id
-def freeRowsOnly := methods id none true
-def overlapOnly := methods ({ · with overlap := true })
-def repeatedOverlap := methods ({ · with repeated := true, overlap := true })
+/-! ## Methods of unionFind, duplicates and freeRows -/
 
 /-- A share of a sum of three inputs and a test of it. -/
 def elimProgram : ClapM 7 Unit := do
@@ -673,55 +650,50 @@ def polyElimProgram : ClapM 7 Unit := do
 /-! ### Linear elimination -/
 
 -- The share becomes x + y + z, its row goes and the isZero rows read the sum.
-example : [rowsAfter elimProgram eliminationOnly,
-    rowsAfter elimProgram { uf := { elimination := false } }, rowsAfter elimProgram {}] ==
-    [2, 3, 2] := by
+example : formsOf elimProgram [4] == [[(1, 1), (2, 1), (3, 1)]] && rowsAfter elimProgram == 2 := by
   native_decide
--- The stats name the row, and the bits asserted equal to inputs keep their short rows.
-example : (statsOf elimProgram {}).eliminations == #[0] &&
-    compiledWith bitsInputsProgram (defaultPasses ++ [compact]) #[1, 1, 0] ==
-      compiledWith bitsInputsProgram (presetPasses ++ [compact]) #[1, 1, 0] := by native_decide
--- With repeated gates the two tests merge once the share is the sum.
-example : [rowsAfter elimRepeatProgram {},
-    rowsAfter elimRepeatProgram { uf := { elimination := false } }] == [2, 5] &&
-    (statsOf elimRepeatProgram {}).merges == #[(2, 1)] := by native_decide
+-- The bits asserted equal to inputs become those inputs and keep their short rows.
+example : formsOf bitsInputsProgram [4, 5] == [[(2, 1)], [(3, 1)]] &&
+    outputOf bitsInputsProgram #[1, 1, 0] compacted == some (3, 4, [0, 1, 2, 3], [1, 1, 1, 0]) := by
+  native_decide
+-- The two tests merge only once the share is the sum.
+example : gateForms elimRepeatProgram [7, 8] == [[(7, 1)], [(8, 1)]] &&
+    formsOf elimRepeatProgram [4, 7, 8] == [[(1, 1), (2, 2)], [(5, 1)], [(6, 1)]] &&
+    rowsAfter elimRepeatProgram == 2 := by
+  native_decide
 
 /-! ### Polynomial forms -/
 
--- `x * y` and `y * x` are one key as polynomials and two as linear forms.
-example : [(statsOf polyKeysProgram polyKeysOnly.uf).merges,
-    (statsOf polyKeysProgram linearKeysOnly.uf).merges] == [#[(1, 0)], #[]] := by native_decide
--- The two rows are one polynomial.
-example : [rowsAfter polyRowsProgram polyRowsOnly, rowsAfter polyRowsProgram normalRowsOnly,
-    rowsAfter polyRowsProgram { uf := { operands := .linear }, dup := some { key := .normal } },
-    rowsAfter polyRowsProgram {}] ==
-    [1, 2, 2, 1] := by native_decide
--- Once the share is eliminated the two rows are one polynomial.
-example : [rowsAfter polyElimProgram {},
-    rowsAfter polyElimProgram { dup := some { key := .normal } }] == [1, 2] := by
+-- `x * y` and `y * x` are one key as polynomials, so the gates alone merge the bits.
+example : gateForms polyKeysProgram [5] == [[(4, 1)]] := by native_decide
+-- The two rows are one polynomial, also once the share is eliminated.
+example : Duplicates.keep (loweredOf polyRowsProgram).2.2 == #[0] &&
+    [rowsAfter polyRowsProgram, rowsAfter polyElimProgram] == [1, 1] := by
   native_decide
 
 /-! ### Free rows -/
 
 -- The unused shares go one after the other, and their wires with compaction.
-example : countsOf freeProgram freeRowsOnly == (1, 4) &&
-    [rowsAfter freeProgram { free := false }, rowsAfter freeProgram {}] == [2, 1] := by
+example : (FreeRows.drops (loweredOf freeProgram).2.2).2 == #[(1, 5), (0, 4)] &&
+    countsOf freeProgram == (1, 4) := by
   native_decide
--- An unused isZero and unused bits stay, their wires are in factors or in two rows.
-example : rowsAfter keptProgram freeRowsOnly == 5 := by native_decide
+-- An unused isZero and unused bits stay, their wires are in factors or in two rows. Elimination
+-- still takes the recomposition row.
+example : (FreeRows.drops (loweredOf keptProgram).2.2).2.isEmpty && rowsAfter keptProgram == 4 := by
+  native_decide
 
 /-! ### Range-check overlap -/
 
--- The wider range check repeats the narrow one in either order, but not past `7`.
-example : [rowsAfter overlapProgram overlapOnly, rowsAfter overlapReversed overlapOnly,
-    rowsAfter overlapWide overlapOnly,
-    rowsAfter overlapProgram { uf := { overlap := false } }, rowsAfter overlapProgram {}] ==
-    [2, 2, 8, 3, 1] := by native_decide
-example : (statsOf overlapProgram {}).overlaps == #[(1, 0)] := by native_decide
--- With repeated gates the second width-1 check merges and the width-2 check overlaps the first.
-example : let stats := statsOf overlapRepeat repeatedOverlap.uf
-    rowsAfter overlapRepeat repeatedOverlap == 2 && stats.merges == #[(1, 0)] &&
-      stats.overlaps == #[(2, 0)] := by native_decide
+-- The wider range check shares the low bits of the narrow one in either order, and its high bits
+-- are 0. A second narrow check repeats the first.
+example : gateForms overlapProgram [5, 6] == [[(4, 1)], []] &&
+    gateForms overlapReversed [5, 6] == [[], [(4, 1)]] &&
+    gateForms overlapRepeat [5, 6, 7] == [[(4, 1)], [(4, 1)], []] := by
+  native_decide
+-- Past `7` the checks are neither merged nor overlapped, and their two false rows are one.
+example : [rowsAfter overlapProgram, rowsAfter overlapReversed, rowsAfter overlapRepeat,
+    rowsAfter overlapWide] == [1, 1, 1, 8] := by
+  native_decide
 
 /-! ### Range checks past the field -/
 
@@ -746,12 +718,11 @@ def wideOverlapBits : ClapM 7 Unit := do
   let c ← num2bits 4 x
   eq0 (← (← b[0] - c[0]) - (← lit 1))
 
--- Past `7` each gate's last row is the false row `1`, so no witness holds before or after the passes.
+-- Past `7` each gate's last row is the false row `1`, so no witness holds before or after the
+-- passes.
 example : [twoWideBits, wideConstantBits, wideOverlapBits].all fun program ↦
-    let (source, rows) := loweredOf program
-    !accepts rows [0, 0, 0] &&
-    [defaultPasses ++ [compact], presetPasses ++ [compact]].all fun passes ↦
-      !accepts (runRows passes source rows).1 [0, 0, 0] := by
+    let (_, _, rows) := loweredOf program
+    !accepts rows [0, 0, 0] && !accepts (rowsWith program) [0, 0, 0] := by
   native_decide
 -- The bits are forced up to width `log₂ p`, and fpmul needs room for its carries.
 example : [UnionFind.forced (p := 7) (.num2bits 2 0), UnionFind.forced (p := 7) (.num2bits 3 0),
@@ -759,7 +730,7 @@ example : [UnionFind.forced (p := 7) (.num2bits 2 0), UnionFind.forced (p := 7) 
     UnionFind.forced (p := 65537) (.fpmul 6 2 #v[0, 0] #v[0, 0] #v[0, 0])] ==
     [true, false, true, false] := by native_decide
 
-/-! ### Rows on other wires -/
+/-! ### A zero operand and factors -/
 
 /-- An isZero of `0 * x`, whose inverse is in no row, and a share of `y`. -/
 def zeroIsZero : ClapM 7 Unit := do
@@ -767,33 +738,6 @@ def zeroIsZero : ClapM 7 Unit := do
   let y ← input 1
   let _ ← isZero (← (← lit 0) * x)
   let _ ← share y
-
--- After compaction moves the wires the gate finders do not run, and every row still holds.
-example : [outputOf zeroIsZero #[1, 2, 0] (compact :: defaultPasses),
-    outputOf zeroIsZero #[1, 2, 0] ([cfold, compact] ++ defaultPasses)].all Option.isSome &&
-    sameInputs zeroIsZero (compact :: defaultPasses) := by
-  native_decide
-
-/-- Two tests of a share of 0. -/
-def zeroShareTests : ClapM 7 Unit := do
-  let s ← share (← lit 0)
-  let _ ← isZero s
-  let _ ← isZero s
-
-/-- Whether the rows of `program` with `extra` accept the inputs 1, 2, 0, before and after
-unionFind. -/
-def keepsAccepted (program : ClapM 7 Unit) (extra : Array (NormalQuadratic 7)) : List Bool :=
-  let (source, rows) := loweredOf program
-  let rows := { rows with rows := rows.rows ++ extra }
-  [accepts rows [1, 2, 0], accepts (UnionFind.run {} source rows).1 [1, 2, 0]]
-
--- A row that reads an inverse is not a row of the circuit, so the gate finders leave the inverse
--- free.
-example : [keepsAccepted zeroIsZero #[⟨[(0, 4), (4, 1)], [(0, 1)], []⟩],
-    keepsAccepted zeroShareTests #[⟨[(0, 4), (5, 1)], [(0, 1)], []⟩]] ==
-    [[true, true], [true, true]] := by native_decide
-
-/-! ### Factors under the replacements -/
 
 /-- `b = x + y` and `a = 3b`, with `a` in a factor. -/
 def factorProgram : ClapM 7 Unit := do
@@ -804,90 +748,50 @@ def factorProgram : ClapM 7 Unit := do
   let a ← share (← (← lit 3) * b)
   eq0 (← (← a * z) - x)
 
--- Once `a` is `3b`, `b` is in a factor, so `-factors` keeps it and the default eliminates it.
-example : [(statsOf factorProgram { factors := false }).eliminations,
-      (statsOf factorProgram {}).eliminations] == [#[], #[0]] &&
-    [countsOf factorProgram { uf := { factors := false } }, countsOf factorProgram {}] ==
-      [(2, 5), (1, 4)] &&
-    sameInputs factorProgram (Setup.passes { uf := { factors := false } }) := by native_decide
+-- The isZero of `0 * x` is on the constant 0 and the share of y is y, so no row is left.
+example : [outputOf zeroIsZero #[1, 2, 0] compacted, outputOf zeroIsZero #[1, 2, 0] Opt.all] ==
+    [some (0, 4, [0, 1, 2, 3], [1, 1, 2, 0]), some (0, 4, [0, 1, 2, 3], [1, 1, 2, 0])] := by
+  native_decide
+
+-- Once `a` is `3b`, `b` is in a factor of the last row, and elimination still replaces it.
+example : formsOf factorProgram [4, 5] == [[(1, 1), (2, 1)], [(1, 3), (2, 3)]] &&
+    countsOf factorProgram == (1, 4) := by
+  native_decide
 
 /-! ### The methods keep the inputs accepted -/
 
 example : [elimProgram, polyKeysProgram, polyRowsProgram, freeProgram, keptProgram, overlapProgram,
-    overlapReversed, bitsInputsProgram, polyElimProgram].all fun program ↦
-      sameInputs program (defaultPasses ++ [compact]) := by native_decide
-example : [elimProgram, polyKeysProgram, polyRowsProgram, freeProgram, overlapProgram,
-    overlapReversed, bitsInputsProgram, polyElimProgram].all (liftsBack · {}) := by native_decide
-example : [freeProgram, keptProgram].all (liftsBack · freeRowsOnly) := by native_decide
+    overlapReversed, bitsInputsProgram, polyElimProgram, zeroIsZero, factorProgram].all
+      (sameInputs ·) := by native_decide
+example : [elimProgram, polyKeysProgram, polyRowsProgram, freeProgram, keptProgram, overlapProgram,
+    overlapReversed, bitsInputsProgram, polyElimProgram].all liftsBack := by native_decide
 
 -- Output rows hold on the generated witness, and a failure is shown as without passes.
-example : [outputOf elimProgram #[1, 2, 3] (defaultPasses ++ [compact]),
-    outputOf freeProgram #[2, 2, 5] (defaultPasses ++ [compact]),
-    outputOf overlapProgram #[1, 0, 0] (defaultPasses ++ [compact])].all Option.isSome := by
+example : [outputOf elimProgram #[1, 2, 3] compacted, outputOf freeProgram #[2, 2, 5] compacted,
+    outputOf overlapProgram #[1, 0, 0] compacted, outputOf zeroIsZero #[1, 2, 0] compacted,
+    outputOf zeroIsZero #[1, 2, 0] Opt.all].all Option.isSome := by
   native_decide
 example : [(polyRowsProgram, (#[1, 2, 3] : Array (ZMod 7))), (freeProgram, #[1, 2, 0]),
     (overlapProgram, #[2, 0, 0]), (bitsInputsProgram, #[1, 0, 0]),
     (polyElimProgram, #[1, 1, 1])].all fun (program, inputs) ↦
-      why (witnessError program inputs #[] (defaultPasses ++ [compact])) ==
-        why (witnessError program inputs #[] []) := by
-  native_decide
-
-/-! ### Settings -/
-
-example : (UnionFind.Config.ofSettings ["union-find", "cap=8", "operands=refs"]).toOption
-    == some { UnionFind.Config.unionFind with eliminationTerms := 8, operands := .refs } := by
-  native_decide
-example : (UnionFind.Config.ofSettings ["-elimination", "pivot=largest", "-factors",
-    "polyterms=16", "maxterms=8", "rounds=2", "-repeated", "-constants", "-overlap",
-    "-equalities", "+elimination"]).toOption ==
-    some ({
-      pivot := .largest, factors := false, polyTerms := 16, maxTerms := 8,
-      rounds := 2, repeated := false, constants := false, overlap := false,
-      rowEqualities := false } : UnionFind.Config) := by native_decide
-example : [(UnionFind.Config.ofSettings ["cap=x"]).toOption.isNone,
-    (UnionFind.Config.ofSettings ["+nothing"]).toOption.isNone,
-    (UnionFind.Config.ofSettings ["+free"]).toOption.isNone,
-    (UnionFind.Config.ofSettings ["operands=all"]).toOption.isNone] ==
-    [true, true, true, true] := by
-  native_decide
-example : [(Duplicates.Config.ofSettings ["rowkey=normal", "polyterms=16"]).toOption,
-    (Duplicates.Config.ofSettings ["rowkey=all"]).toOption,
-    (Duplicates.Config.ofSettings ["-free"]).toOption] ==
-    [some ({ key := .normal, polyTerms := 16 } : Duplicates.Config), none, none] := by
+      why (witnessError program inputs #[] compacted) ==
+        why (witnessError program inputs #[] {}) := by
   native_decide
 
 /-! ## Selecting passes -/
 
-example : ((byNames (p := 7) ["cfold"]).toOption.map (·.map (·.name))) == some ["cfold"] := by
+example : (byNames ["cfold"]).toOption == some onlyCfold := by native_decide
+example : (byNames ["freeRows", "compact", "duplicates", "unionFind", "cfold"]).toOption ==
+    some Opt.all := by native_decide
+example : (byNames ["unionFind", "unionFind"]).toOption == some { unionFind := true } := by
   native_decide
-example : ((byNames (p := 7) ["freeRows", "compact", "duplicates", "unionFind",
-    "cfold"]).toOption.map (·.map (·.name))) ==
-    some ["cfold", "unionFind", "duplicates", "freeRows", "compact"] := by native_decide
-example : (byNames (p := 7) []).toOption.map (·.length) == some 0 := by native_decide
-example : (byNames (p := 7) ["unshare"]).toOption.isNone := by native_decide
-example : ((byNames (p := 7) ["compact", "unionFind:-elimination,cap=8",
-    "duplicates:rowkey=normal"]).toOption.map (·.map (·.name))) ==
-    some ["unionFind", "duplicates", "compact"] := by native_decide
-example : [(byNames (p := 7) ["unionFind:nothing"]).toOption.isNone,
-    (byNames (p := 7) ["cfold:+free"]).toOption.isNone] == [true, true] := by native_decide
--- A pass named twice, a second colon, an empty name and an empty setting are errors.
-example : [["unionFind:-overlap", "unionFind:cap=4"], ["cfold", "cfold"],
-    ["unionFind:-overlap:cap=4"], [""], [":free"], ["unionFind:"], ["unionFind:-overlap,"],
-    ["duplicates:"], ["freeRows:x"]].map (fun names ↦
-      match byNames (p := 7) names with
+example : (byNames []).toOption == some {} := by native_decide
+example : [byNames ["unshare"], byNames ["unionFind:cap=8"], byNames [""]].map (fun r ↦
+      match r with
       | .ok _ => "ok"
-      | .error e => e) == [
-    "pass unionFind is named more than once", "pass cfold is named more than once",
-    "unionFind takes one list of settings, not unionFind:-overlap:cap=4", "an empty pass name",
-    "an empty pass name", "an empty unionFind setting", "an empty unionFind setting",
-    "an empty duplicates setting",
-    "only unionFind and duplicates take settings, not freeRows"] := by
-  native_decide
--- `unionFind:union-find` with `duplicates:rowkey=normal` is the union-find preset.
-example : (match byNames (p := 7)
-      ["unionFind:union-find", "duplicates:rowkey=normal", "compact"] with
-    | .ok passes => outputOf repeatsProgram #[0, 3, 3] passes
-    | .error _ => none) == outputOf repeatsProgram #[0, 3, 3] (presetPasses ++ [compact]) := by
+      | .error e => e) ==
+    ["unshare", "unionFind:cap=8", ""].map fun name ↦ s!"unknown pass {name}, the passes are \
+      cfold, unionFind, duplicates, freeRows and compact" := by
   native_decide
 
 end Clap.Test.R1CS.Opt
