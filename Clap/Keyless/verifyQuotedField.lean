@@ -288,7 +288,7 @@ theorem sound
   (hc₄ : ∀ c ∈ value.toList, 0 < c.toNat ∧ c.toNat < 256)
   (h_sb : stringBodies.size = payload.length)
   (h_fsb : fieldStringBodies.size = field.length)
-  (h_bad₁ :
+  (h_bad :
     -- For the first `isSubstring.accepts`
     ¬ nameIndex + field.length ≤ payload.length ∨
     ¬ field.toList <+: payload.toList.drop nameIndex ∨
@@ -314,7 +314,8 @@ theorem sound
         nameIndex
         ∧
       parseJWTFieldWithQuotedValue.parses (Query.toHashFn f)
-        (encodeV fieldLen field) field.length
+        (encodeV fieldLen field)
+        field.length
         (encodeV nameLen name)
         name.length
         (encodeV valueLen value)
@@ -324,10 +325,14 @@ theorem sound
         valueIndex
         false
     } ≤
-      ((max (payloadLen - 1 + (fieldLen - 1) + 25) (fieldLen - 1 + (max nameLen valueLen - 1) + 50)
-        : ℕ) : ENNReal) / bn254
+      ( (max
+          (payloadLen - 1 + (fieldLen - 1) + 25)
+          (fieldLen - 1 + (max nameLen valueLen - 1) + 50)
+            : ℕ
+        ) : ENNReal
+      ) / bn254
 := by
-  rcases h_bad₁ with h1 | h2 | h3 | h4 | h5 | h6
+  rcases h_bad with h1 | h2 | h3 | h4 | h5 | h6
   · -- Disjunct 1: payload/field fit fails.
     have h_sub :
         {f |
@@ -524,5 +529,212 @@ theorem sound
       (show fieldLen - 1 + (max nameLen valueLen - 1) + 50 ≤
           max (payloadLen - 1 + (fieldLen - 1) + 25) (fieldLen - 1 + (max nameLen valueLen - 1) + 50)
         by omega)
+
+theorem complete
+  {payloadLen fieldLen nameLen valueLen nameIndex : ℕ}
+  {payload field name value : String}
+  {stringBodies fieldStringBodies : Array Bool}
+  {colonIndex valueIndex : ZMod bn254}
+  {payloadHash : ZMod bn254}
+  (h_payload_len : payload.length ≤ payloadLen)
+  (h_field_len : field.length ≤ fieldLen)
+  (h_name_len : name.length ≤ nameLen)
+  (h_value_len : value.length ≤ valueLen)
+  (h_field_nonempty : 0 < field.length)
+  (h_name_nonempty : 0 < name.length)
+  (h_value_nonempty : 0 < value.length)
+  -- (h_nameIndex : nameIndex < payloadLen)
+  -- (h_name_pos : 1 < fieldLen)
+  -- (h_value_pos : valueIndex.val < fieldLen)
+  (h_sum : payloadLen + fieldLen < bn254)
+  (h_sum_name : fieldLen + nameLen < bn254)
+  (h_sum_value : fieldLen + valueLen < bn254)
+  (hc₁ : ∀ c ∈ payload.toList, c.toNat < 256)
+  (hc₂ : ∀ c ∈ field.toList, 0 < c.toNat ∧ c.toNat < 256)
+  (hc₃ : ∀ c ∈ name.toList, 0 < c.toNat ∧ c.toNat < 256)
+  (hc₄ : ∀ c ∈ value.toList, 0 < c.toNat ∧ c.toNat < 256)
+  (h_sb : stringBodies.size = payload.length)
+  (h_fsb : fieldStringBodies.size = field.length)
+  -- For the first `isSubstring.accepts`
+  (h_fit₁ : nameIndex + field.length ≤ payload.length)
+  (h_pre₁ : field.toList <+: payload.toList.drop nameIndex)
+    -- For the second `isSubstring.accepts`
+  (h_fit₂ : nameIndex + fieldStringBodies.size ≤ stringBodies.size)
+  (h_pre₂ : fieldStringBodies.toList <+: stringBodies.toList.drop nameIndex)
+  -- For `parseJWTFieldWithQuotedValue.parses`
+  (h_fit_name : 1 + name.length ≤ field.length)
+  (h_pre_name : name.toList <+: field.toList.drop 1)
+  (h_fit_val : valueIndex.val + value.length ≤ field.length)
+  (h_pre_val : value.toList <+: field.toList.drop valueIndex.val)
+  (h_colon_order : name.length < colonIndex.val)
+  (h_value_order : colonIndex.val < valueIndex.val)
+  (h_open_quote : field.toList[0]? = some '\"')
+  (h_close_quote : field.toList[name.length + 1]? = some '\"')
+  (h_quoted₁ : field.toList[(valueIndex - 1).val]? = some '\"')
+  (h_quoted₂ : field.toList[(valueIndex + value.length).val]? = some '\"')
+  (h_colon : field.toList[colonIndex.val]? = some ':')
+  (h_last_char : field.toList[field.length - 1]? = some ',' ∨
+    field.toList[field.length - 1]? = some '}')
+  (h_ws_zones : ∀ i,
+    name.length + 2 ≤ i ∧ i < colonIndex.val ∨
+    colonIndex.val + 1 ≤ i ∧ i < (valueIndex - 1).val ∨
+    valueIndex.val + value.length + 1 ≤ i ∧ i < field.length - 1 →
+    (field.toList[i]?.elim false (isWs ∘ Char.toNat) : Prop)
+  )
+  (h_stringBodies : ∀ i : ℕ,
+    1 ≤ i ∧ i < name.length + 1 ∨
+    valueIndex.val ≤ i ∧ i < valueIndex.val + value.length ↔
+      fieldStringBodies.toList[i]? = some true
+  )
+  :
+  randomOracle.toOuterMeasure
+    {f |
+      ¬ isSubstring.accepts (Query.toHashFn f) (encodeV payloadLen payload) payloadHash
+        (encodeV fieldLen field)
+        field.length
+        nameIndex
+        ∨
+      ¬ isSubstring.accepts (Query.toHashFn f) (PaddedBitVector.encodeV payloadLen stringBodies) payloadHash
+        (PaddedBitVector.encodeV fieldLen fieldStringBodies)
+        fieldStringBodies.size
+        nameIndex
+        ∨
+      ¬ parseJWTFieldWithQuotedValue.parses (Query.toHashFn f)
+        (encodeV fieldLen field)
+        field.length
+        (encodeV nameLen name)
+        name.length
+        (encodeV valueLen value)
+        value.length
+        (PaddedBitVector.padBoolV fieldLen fieldStringBodies)
+        colonIndex
+        valueIndex
+        false
+    } ≤
+      ( (payloadLen - 1 + 25) + (payloadLen - 1 + 25) + (2 * (fieldLen - 1) + 100 : ℕ) : ENNReal
+      ) / bn254
+:= by
+  have hA : randomOracle.toOuterMeasure
+      {f | ¬ isSubstring.accepts (Query.toHashFn f) (encodeV payloadLen payload) payloadHash
+        (encodeV fieldLen field) field.length nameIndex} ≤
+      (((payloadLen - 1) + 25 : ℕ) : ENNReal) / bn254 := by
+    have h := isSubstring.complete (n := payloadLen) (m := fieldLen) (s := nameIndex) payloadHash
+      h_payload_len h_field_len h_field_nonempty h_sum hc₁ hc₂ h_fit₁ h_pre₁
+    simpa only [Bool.not_eq_true] using h
+  have hB : randomOracle.toOuterMeasure
+      {f | ¬ isSubstring.accepts (Query.toHashFn f) (PaddedBitVector.encodeV payloadLen stringBodies)
+        payloadHash (PaddedBitVector.encodeV fieldLen fieldStringBodies) fieldStringBodies.size
+        nameIndex} ≤
+      (((payloadLen - 1) + 25 : ℕ) : ENNReal) / bn254 := by
+    have hFsb0 : 0 < fieldStringBodies.size := by omega
+    have hFsb2 : 1 < fieldStringBodies.size := by omega
+    have hFsbLen : fieldStringBodies.size ≤ fieldLen := by omega
+    have hSbLen : stringBodies.size ≤ payloadLen := by omega
+    have hNameIdxBn : nameIndex < bn254 := by omega
+    have hFsbSizeBn : fieldStringBodies.size < bn254 := by omega
+    have hSumBn : nameIndex + fieldStringBodies.size < bn254 := by omega
+    have h_s : (nameIndex : ZMod bn254).val = nameIndex := ZMod.val_natCast_of_lt hNameIdxBn
+    have h_l : (fieldStringBodies.size : ZMod bn254).val = fieldStringBodies.size :=
+      ZMod.val_natCast_of_lt hFsbSizeBn
+    have h_e : ((nameIndex : ZMod bn254) + (fieldStringBodies.size : ZMod bn254)).val
+        = nameIndex + fieldStringBodies.size := by
+      rw [← Nat.cast_add, ZMod.val_natCast_of_lt hSumBn]
+    have h_sub : isSubstring.SubstrAt (PaddedBitVector.encodeV (p := bn254) payloadLen stringBodies)
+        (PaddedBitVector.encodeV (p := bn254) fieldLen fieldStringBodies) nameIndex
+        fieldStringBodies.size :=
+      (isSubstring.substrAt_boolArray_iff_of_fit (p := bn254) (by decide) h_fit₂ hFsb0 hSbLen
+        hFsbLen).mpr h_pre₂
+    have h_sub' : isSubstring.SubstrAt (PaddedBitVector.encodeV (p := bn254) payloadLen stringBodies)
+        (PaddedBitVector.encodeV (p := bn254) fieldLen fieldStringBodies)
+        (nameIndex : ZMod bn254).val (fieldStringBodies.size : ZMod bn254).val := by
+      rw [h_s, h_l]; exact h_sub
+    have h := isSubstring.prob_rejects_le
+      (PaddedBitVector.encodeV (p := bn254) payloadLen stringBodies) payloadHash
+      (PaddedBitVector.encodeV (p := bn254) fieldLen fieldStringBodies)
+      (fieldStringBodies.size : ZMod bn254) (nameIndex : ZMod bn254)
+      (by rw [h_s]; omega) (by rw [h_s, h_e]; omega) h_sub' (by
+        rw [h_s, h_e]
+        intro h0
+        have h_coeff := congrArg (fun P ↦ Polynomial.coeff P (nameIndex + 1)) h0
+        simp only [FiatShamir.coeff_vecPoly, Polynomial.coeff_zero,
+          isSubstring.ext_window _ (show nameIndex ≤ nameIndex + fieldStringBodies.size by omega)]
+          at h_coeff
+        rw [if_pos (⟨by omega, by omega⟩ :
+          nameIndex ≤ nameIndex + 1 ∧ nameIndex + 1 < nameIndex + fieldStringBodies.size)]
+          at h_coeff
+        have h_at := h_sub (nameIndex + 1)
+        simp only [show nameIndex ≤ nameIndex + 1 by omega,
+          show nameIndex + 1 < nameIndex + fieldStringBodies.size by omega, and_self, if_true,
+          show nameIndex + 1 - nameIndex = 1 by omega] at h_at
+        rw [h_at] at h_coeff
+        have h1lt : 1 < fieldStringBodies.toList.length := by rw [Array.length_toList]; omega
+        have hv1 : fieldStringBodies.toList[1]'h1lt = true := by
+          have hmem := (h_stringBodies 1).mp (Or.inl ⟨le_refl 1, by omega⟩)
+          have hget := List.getElem?_eq_getElem h1lt
+          rw [hmem] at hget
+          exact Option.some.inj hget.symm
+        rw [isSubstring.ext_encodeV_bool hFsbLen, dif_pos h1lt, hv1] at h_coeff
+        simp at h_coeff)
+    simpa only [Bool.not_eq_true] using h
+  have hC := parseJWTFieldWithQuotedValue.complete field name value colonIndex valueIndex
+    (PaddedBitVector.padBoolV fieldLen fieldStringBodies)
+    h_field_len h_name_len h_value_len h_name_nonempty h_value_nonempty
+    (by omega) h_sum_name h_sum_value
+    (fun c hc => (hc₂ c hc).2) hc₃ hc₄
+    h_fit_name h_pre_name h_fit_val h_pre_val
+    h_colon_order h_value_order h_open_quote h_close_quote h_quoted₁ h_quoted₂ h_colon h_last_char
+    h_ws_zones
+    (fun i ↦ (h_stringBodies i).trans (by
+      have hFsbLen' : fieldStringBodies.size ≤ fieldLen := by omega
+      by_cases hiLt : i < fieldStringBodies.size
+      · have hiw : i < fieldLen := by omega
+        have hiL : i < fieldStringBodies.toList.length := by rw [Array.length_toList]; exact hiLt
+        rw [List.getElem?_eq_getElem hiL, Vector.getElem?_toList, Vector.getElem?_eq_getElem hiw]
+        simp [PaddedBitVector.padBoolV, Vector.getElem_ofFn, dif_pos hiLt, Array.getElem_toList]
+      · have h_none : fieldStringBodies.toList[i]? = none :=
+          List.getElem?_eq_none (by rw [Array.length_toList]; omega)
+        rw [h_none]
+        by_cases hiLt' : i < fieldLen
+        · rw [Vector.getElem?_toList, Vector.getElem?_eq_getElem hiLt']
+          simp [PaddedBitVector.padBoolV, Vector.getElem_ofFn, dif_neg hiLt]
+        · have h_none' : (PaddedBitVector.padBoolV fieldLen fieldStringBodies).toList[i]? = none :=
+            List.getElem?_eq_none (by simp; omega)
+          rw [h_none']))
+  rw [Set.setOf_or, Set.setOf_or]
+  calc randomOracle.toOuterMeasure
+        ({f | ¬ isSubstring.accepts (Query.toHashFn f) (encodeV payloadLen payload) payloadHash
+            (encodeV fieldLen field) field.length nameIndex} ∪
+          ({f | ¬ isSubstring.accepts (Query.toHashFn f)
+              (PaddedBitVector.encodeV payloadLen stringBodies) payloadHash
+              (PaddedBitVector.encodeV fieldLen fieldStringBodies) fieldStringBodies.size
+              nameIndex} ∪
+            {f | ¬ parseJWTFieldWithQuotedValue.parses (Query.toHashFn f)
+              (encodeV fieldLen field) field.length (encodeV nameLen name) name.length
+              (encodeV valueLen value) value.length
+              (PaddedBitVector.padBoolV fieldLen fieldStringBodies) colonIndex valueIndex false}))
+      ≤ randomOracle.toOuterMeasure
+          {f | ¬ isSubstring.accepts (Query.toHashFn f) (encodeV payloadLen payload) payloadHash
+            (encodeV fieldLen field) field.length nameIndex} +
+        randomOracle.toOuterMeasure
+          ({f | ¬ isSubstring.accepts (Query.toHashFn f)
+              (PaddedBitVector.encodeV payloadLen stringBodies) payloadHash
+              (PaddedBitVector.encodeV fieldLen fieldStringBodies) fieldStringBodies.size
+              nameIndex} ∪
+            {f | ¬ parseJWTFieldWithQuotedValue.parses (Query.toHashFn f)
+              (encodeV fieldLen field) field.length (encodeV nameLen name) name.length
+              (encodeV valueLen value) value.length
+              (PaddedBitVector.padBoolV fieldLen fieldStringBodies) colonIndex valueIndex false}) :=
+        MeasureTheory.measure_union_le _ _
+    _ ≤ (((payloadLen - 1) + 25 : ℕ) : ENNReal) / bn254 +
+        ((((payloadLen - 1) + 25 : ℕ) : ENNReal) / bn254 +
+          ((2 * (fieldLen - 1) + 100 : ℕ) : ENNReal) / bn254) :=
+        add_le_add hA (MeasureTheory.measure_union_le _ _ |>.trans (add_le_add hB hC))
+    _ = ( (payloadLen - 1 + 25) + (payloadLen - 1 + 25) + (2 * (fieldLen - 1) + 100 : ℕ) : ENNReal)
+        / bn254 := by
+        rw [ENNReal.div_add_div_same, ENNReal.div_add_div_same]
+        norm_cast
+        congr 1
+        norm_cast
+        omega
 
 end verifyQuotedField
