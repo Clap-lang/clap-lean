@@ -76,14 +76,14 @@ theorem rowsHoldFastB_iff {Γ : VarStore p} {σ : HashConsSt p} (hσ : 0 < σ.si
     {rows : Array ExprRef} : rowsHoldFastB Γ σ rows = true ↔ RowsHold Γ σ rows := by
   rw [rowsHoldFastB_eq hσ, rowsHoldB_iff]
 
-/-- `BlockHolds`. -/
-def blockHoldsB (Γ : VarStore p) (s : ℕ) (vs : Array (ZMod p)) : Bool :=
+/-- `SlotsHold`. -/
+def slotsHoldB (Γ : VarStore p) (s : ℕ) (vs : Array (ZMod p)) : Bool :=
   Opt.foldRange 0 vs.size true fun ok j ↦ ok && (Γ[s + j]? == some vs[j]!)
 
-theorem blockHoldsB_iff {Γ : VarStore p} {s : ℕ} {vs : Array (ZMod p)} :
-    blockHoldsB Γ s vs = true ↔ BlockHolds Γ s vs := by
-  rw [blockHoldsB, foldRange_and_iff]
-  simp only [beq_iff_eq, Nat.zero_le, true_implies, BlockHolds]
+theorem slotsHoldB_iff {Γ : VarStore p} {s : ℕ} {vs : Array (ZMod p)} :
+    slotsHoldB Γ s vs = true ↔ SlotsHold Γ s vs := by
+  rw [slotsHoldB, foldRange_and_iff]
+  simp only [beq_iff_eq, Nat.zero_le, true_implies, SlotsHold]
   constructor
   · intro h j hj
     have := h j hj
@@ -145,15 +145,15 @@ theorem gateSoundB_iff {Γ : VarStore p} {σ σ' : HashConsSt p} {s : ℕ} {g : 
 def gateCompleteB [Fact p.Prime] (Γ : VarStore p) (σ σ' : HashConsSt p) (s : ℕ) (g : Gate)
     (val : ExprRef → ZMod p) (rows : Array ExprRef) : Bool :=
   !operandsEvalB Γ σ g val || !decide (stepConstraint g val) ||
-    !blockHoldsB Γ s (gateWitness g val) || rowsHoldFastB Γ σ' rows
+    !slotsHoldB Γ s (gateWitness g val) || rowsHoldFastB Γ σ' rows
 
 theorem gateCompleteB_iff [Fact p.Prime] {Γ : VarStore p} {σ σ' : HashConsSt p} {s : ℕ} {g : Gate}
     {val : ExprRef → ZMod p} {rows : Array ExprRef} (hσ' : 0 < σ'.size) :
     gateCompleteB Γ σ σ' s g val rows = true ↔ GateComplete Γ σ σ' s g val rows := by
   rw [GateComplete, ← operandsEvalB_iff, ← decide_eq_true_iff (p := stepConstraint g val),
-    ← blockHoldsB_iff, ← rowsHoldFastB_iff hσ', gateCompleteB]
+    ← slotsHoldB_iff, ← rowsHoldFastB_iff hσ', gateCompleteB]
   cases operandsEvalB Γ σ g val <;> cases decide (stepConstraint g val) <;>
-    cases blockHoldsB Γ s (gateWitness g val) <;> simp
+    cases slotsHoldB Γ s (gateWitness g val) <;> simp
 
 /-! ### Harness -/
 
@@ -187,6 +187,6 @@ def checkGate [Fact p.Prime] (n s : ℕ) (σ σ' : HashConsSt p) (g : Gate) (row
   exhaust n σ' rows
     (fun Γ ↦ gateSoundB Γ σ σ' s g (valOf Γ σ) rows && gateCompleteB Γ σ σ' s g (valOf Γ σ) rows)
     (fun Γ ↦ operandsEvalB Γ σ g (valOf Γ σ) && decide (stepConstraint g (valOf Γ σ)) &&
-      blockHoldsB Γ s (gateWitness g (valOf Γ σ)))
+      slotsHoldB Γ s (gateWitness g (valOf Γ σ)))
 
 end Clap.Test.SoundComplete

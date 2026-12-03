@@ -19,7 +19,7 @@ theorem num2bits_complete
     (Γ : VarStore p) (val : ExprRef → ZMod p) : GateComplete Γ σ σ' s (.num2bits w e) val rows := by
   sorry
 
-/-- The builder extends the heap and takes `w` slots, and its rows read the operand and them. -/
+/-- extends the heap and takes `w` slots, and its rows read the operand and them. -/
 theorem num2bits_valid
     (hrun : (ConstraintSystem.num2bits #[] s w e).run σ = ((bits, rows, s'), σ')) :
     Ext σ σ' ∧ s' = s + ConstraintSystem.gateSlots (.num2bits w e) ∧
@@ -29,18 +29,19 @@ theorem num2bits_valid
             ∃ a ∈ WitnessGenerator.gateArgs (.num2bits w e), x ∈ ⦃a, σ⦄.varSet) := by
   sorry
 
-/-- The builder appends its rows to the rows it is given. -/
+/--  appends its rows to the rows it is given. -/
 theorem num2bits_frame
     (hrun : (ConstraintSystem.num2bits #[] s w e).run σ = ((bits, rows, s'), σ'))
     (cs : Array ExprRef) :
     (ConstraintSystem.num2bits cs s w e).run σ = ((bits, cs ++ rows, s'), σ') := by
   sorry
 
-/-- From a cache that holds the operand's value, the witness generator writes the honest block. -/
+/-- From a cache that holds the operand's value, the witness generator writes the honest witness. -/
 theorem num2bits_witness {cache : ValueCache p} {val : ExprRef → ZMod p}
     (hc : ∀ x ∈ WitnessGenerator.gateArgs (.num2bits w e), cache[x]? = some (some (val x)))
     (trace : Array (ZMod p)) :
     WitnessGenerator.num2bitsUnsafe cache trace w e = trace ++ gateWitness (.num2bits w e) val := by
-  sorry
+  simp only [WitnessGenerator.num2bitsUnsafe, gateWitness_num2bits,
+    get!_of_getElem? (hc e (by simp [WitnessGenerator.gateArgs]))]
 
 end Clap.SoundComplete

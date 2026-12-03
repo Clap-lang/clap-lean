@@ -12,7 +12,7 @@ private instance : Fact (Nat.Prime 5) := ⟨by norm_num⟩
 private instance : Fact (Nat.Prime 7) := ⟨by norm_num⟩
 private instance : Fact (Nat.Prime 13) := ⟨by norm_num⟩
 
-/-- The rows and heap of `g`'s builder, run from `σ` with its block from `s`. -/
+/-- The rows and heap of `g`'s builder, run from `σ` with its slots from `s`. -/
 def build (g : Gate) (s : ℕ) (σ : HashConsSt p) : Array ExprRef × HashConsSt p :=
   match g with
   | .eq0 e => let ((rows, _), σ') := (ConstraintSystem.eq0 #[] s e).run σ; (rows, σ')
@@ -23,12 +23,12 @@ def build (g : Gate) (s : ℕ) (σ : HashConsSt p) : Array ExprRef × HashConsSt
   | .fpmul w k a b p' =>
     let ((_, rows, _), σ') := (ConstraintSystem.fpMul #[] s w k a b p').run σ; (rows, σ')
 
-/-- Both statements of `g` on every assignment of `n` slots, with the block from `s`. -/
+/-- Both statements of `g` on every assignment of `n` slots, with the gate's slots from `s`. -/
 def run [Fact p.Prime] (g : Gate) (n s : ℕ) (σ : HashConsSt p) : Bool × ℕ × ℕ :=
   let (rows, σ') := build g s σ
   checkGate n s σ σ' g rows
 
-/-- The second of two copies of `g` on one heap, the first with its block from `s₀`. -/
+/-- The second of two copies of `g` on one heap, the first with its slots from `s₀`. -/
 def runTwice [Fact p.Prime] (g : Gate) (n s₀ : ℕ) (σ : HashConsSt p) : Bool × ℕ × ℕ :=
   let σ₁ := (build g s₀ σ).2
   let s := s₀ + gateSlots g
@@ -56,19 +56,19 @@ example : run (p := 2) (.eq0 0) 1 1 (varHeap 2) = (true, 1, 1) := by native_deci
 example : run (p := 7) (.eq0 0) 1 1 (varHeap 7) = (true, 1, 1) := by native_decide
 example : run (p := 13) (.eq0 0) 1 1 (varHeap 13) = (true, 1, 1) := by native_decide
 
--- Share has one block per operand value.
+-- Share has one witness per operand value.
 example : run (p := 2) (.share 0) 2 1 (varHeap 2) = (true, 2, 2) := by native_decide
 example : run (p := 7) (.share 0) 2 1 (varHeap 7) = (true, 7, 7) := by native_decide
 example : run (p := 13) (.share 0) 2 1 (varHeap 13) = (true, 13, 13) := by native_decide
 
--- IsZero has `p` blocks at 0, where the inverse is free, and one block elsewhere.
+-- IsZero has `p` witnesses at 0, where the inverse is free, and one witness elsewhere.
 example : run (p := 2) (.isZero 0) 3 1 (varHeap 2) = (true, 3, 2) := by native_decide
 example : run (p := 3) (.isZero 0) 3 1 (varHeap 3) = (true, 5, 3) := by native_decide
 example : run (p := 5) (.isZero 0) 3 1 (varHeap 5) = (true, 9, 5) := by native_decide
 example : run (p := 7) (.isZero 0) 3 1 (varHeap 7) = (true, 13, 7) := by native_decide
 example : run (p := 13) (.isZero 0) 3 1 (varHeap 13) = (true, 25, 13) := by native_decide
 
--- Num2bits has one block per value below `2 ^ w` when `2 ^ w ≤ p`, and none when the row is `1`.
+-- Num2bits has one witness per value below `2 ^ w` when `2 ^ w ≤ p`, and none when the row is `1`.
 example : run (p := 2) (.num2bits 1 0) 2 1 (varHeap 2) = (true, 2, 2) := by native_decide
 example : run (p := 2) (.num2bits 2 0) 3 1 (varHeap 2) = (true, 0, 0) := by native_decide
 example : run (p := 3) (.num2bits 1 0) 2 1 (varHeap 3) = (true, 2, 2) := by native_decide
@@ -98,12 +98,12 @@ example : (run (p := 7) (.share 0) 1 0 (varHeap 7)).1 = true := by native_decide
 example : (run (p := 7) (.isZero 0) 2 0 (varHeap 7)).1 = true := by native_decide
 example : (run (p := 7) (.num2bits 2 0) 2 0 (varHeap 7)).1 = true := by native_decide
 
--- The second of two copies on one heap reuses the first one's nodes, and the first block is free.
+-- The second of two copies on one heap reuses the first one's nodes, with the first slots free.
 example : runTwice (p := 3) (.share 0) 3 1 (varHeap 3) = (true, 12, 12) := by native_decide
 example : runTwice (p := 3) (.isZero 0) 5 1 (varHeap 3) = (true, 80, 48) := by native_decide
 example : runTwice (p := 3) (.num2bits 1 0) 3 1 (varHeap 3) = (true, 8, 8) := by native_decide
 
-/-! ### The witness generator and `toCs` run the same blocks and rows -/
+/-! ### The witness generator and `toCs` use the same slots and rows -/
 
 /-- For every input value, `toWg` writes the input then `gateWitness`. -/
 def wgWrites [Fact p.Prime] (g : Gate) : Bool :=
@@ -171,12 +171,12 @@ def soundWith [Fact p.Prime] (g : Gate) (n s : ℕ) (σ : HashConsSt p) (off : �
       ok && (Γ[s + off t]? == some (outs (valOf Γ σ) t)))
     (fun _ ↦ false)).1
 
-/-- Completeness with `wit val` as the honest block. -/
+/-- Completeness with `wit val` as the honest witness. -/
 def completeWith [Fact p.Prime] (g : Gate) (n s : ℕ) (σ : HashConsSt p)
     (wit : (ExprRef → ZMod p) → Array (ZMod p)) : Bool :=
   let (rows, σ') := build g s σ
   (exhaust n σ' rows (fun Γ ↦ !operandsEvalB Γ σ g (valOf Γ σ) ||
-    !decide (stepConstraint g (valOf Γ σ)) || !blockHoldsB Γ s (wit (valOf Γ σ)) ||
+    !decide (stepConstraint g (valOf Γ σ)) || !slotsHoldB Γ s (wit (valOf Γ σ)) ||
     rowsHoldFastB Γ σ' rows) (fun _ ↦ false)).1
 
 -- The right offset and outputs pass, so the mutations below are what fails.

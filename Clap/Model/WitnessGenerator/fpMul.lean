@@ -9,7 +9,7 @@ namespace Clap.WitnessGenerator
 
 section FpMulImplementation
 
-open CompPoly HashConsM
+open CompPoly
 
 variable {p : ℕ} {var : Type}
 
@@ -42,82 +42,45 @@ def carry [Fact (Nat.Prime p)] (w : ℕ) : List (ZMod p) → ZMod p → List (ZM
 | _ :: []      , _ => []
 | []           , _ => []
 
-def insertListInCache
-  (cache : ValueCache p) (trace : Array (ZMod p))
-  (l : List (ZMod p))
-:
-  HashConsM p (ValueCache p × List (BoundRef p))
-:= do
-  let refs ← l.mapM .mkConstant
-  let varStore := (Std.ExtTreeMap.ofArray (trace.zipIdx.map Prod.swap))
-  let σ ← get
-  let cache := refs.foldr (λ ref cache => Expr.evalWithCache varStore cache ⦃ref, σ⦄) cache
-  return (cache, refs)
-
-def insertVecInCache
-  {k}
-  (cache : ValueCache p) (trace : Array (ZMod p))
-  (vec : Vector (ZMod p) k)
-:
-  HashConsM p (ValueCache p × Vector (BoundRef p) k)
-:= do
-  let refs ← vec.mapM .mkConstant
-  let varStore := (Std.ExtTreeMap.ofArray (trace.zipIdx.map Prod.swap))
-  let σ ← get
-  let cache := refs.foldr (λ ref cache => Expr.evalWithCache varStore cache ⦃ref, σ⦄) cache
-  return (cache, refs)
-
 def checkCarryZeroUnsafe {k : ℕ} [Fact (Nat.Prime p)]
-  (cache : ValueCache p) (trace : Array (ZMod p)) (w : ℕ) (t : Vector ExprRef k)
-: HashConsM p (Array (ZMod p)) := do
-  let carry : List (ZMod p) := carry w (t.toList.map (cache[·]!.get!)) 0
+  (trace : Array (ZMod p)) (w : ℕ) (t : Vector (ZMod p) k)
+: Array (ZMod p) :=
+  let carry : List (ZMod p) := carry w t.toList 0
   let trace := trace ++ carry
-  let (cache, carry_constants) ← insertListInCache cache trace (carry.map (· + (2 ^ (w + 1) * k)))
-  return carry_constants.foldr (init := trace) fun c trace ↦
-    num2bitsUnsafe cache trace (w + Nat.clog 2 k + 2) c
-
-
-def mkOr {p} (a b : BoundRef p) : HashConsM p (BoundRef p) := do
-  (←a + b) - (←a*b)
-
-def mkNot {p} (a : BoundRef p) : HashConsM p (BoundRef p) := do
-  (←mkConstant 1) - a
+  let carry_constants : List (ZMod p) := carry.map (· + (2 ^ (w + 1) * k))
+  carry_constants.foldr (init := trace) fun c trace ↦
+    trace ++ (num2bitsLsbPureV (w + Nat.clog 2 k + 2) c).toArray
 
 /-- `ConstraintSystem.check_lt_impl`'s trace: per limb its num2bits bits and isZero values, then,
 after the last limb, the shared flags `isLt'` collected in `shares`. -/
 def check_lt_wg' {k : ℕ}
-  (cache : ValueCache p) (trace : Array (ZMod p)) (w : ℕ)
-  (isLt : HashConsM.BoundRef p)
-  (t₀ : Vector (HashConsM.BoundRef p) k) (t₁ : Vector (HashConsM.BoundRef p) k)
+  (trace : Array (ZMod p)) (w : ℕ)
+  (isLt : ZMod p)
+  (t₀ : Vector (ZMod p) k) (t₁ : Vector (ZMod p) k)
   (shares : Array (ZMod p))
-: HashConsM p (ValueCache p × Array (ZMod p)) :=
+: Array (ZMod p) :=
   match k with
-  | .zero => return (cache, trace ++ shares)
-  | .succ k => do
-    let tδ ← t₀[Fin.last k] - t₁[Fin.last k]
-    let x ←(←(←.mkConstant 1) - isLt) * (←(tδ + (←.mkConstant ((2 ^ w : ZMod p) - 1))))
-    let varStore := (Std.ExtTreeMap.ofArray (trace.zipIdx.map Prod.swap))
-    let cache := Expr.evalWithCache varStore cache ⦃x, ←get⦄
-    let trace := num2bitsUnsafe cache trace w x
+  | .zero => trace ++ shares
+  | .succ k =>
+    let tδ := t₀[Fin.last k] - t₁[Fin.last k]
+    let x := (1 - isLt) * (tδ + ((2 ^ w : ZMod p) - 1))
+    let trace := trace ++ (num2bitsLsbPureV w x).toArray
 
-    -- The cache must contain tδ because it is a subexpression of x
-    let trace := isZeroUnsafe cache trace tδ
-    let isZero := trace.back!
+    let isZero : ZMod p := if tδ = 0 then 1 else 0
+    let trace := trace ++ #[tδ⁻¹, isZero]
 
-    let isLt' ← mkOr isLt (←(←mkConstant 1) - (←mkConstant isZero))
+    let isLt' := isLt + (1 - isZero) - isLt * (1 - isZero)
+    let shares := shares.push isLt'
 
-    let varStore := (Std.ExtTreeMap.ofArray (trace.zipIdx.map Prod.swap))
-    let cache := Expr.evalWithCache varStore cache ⦃isLt', ←get⦄
-    let shares := shares.push cache[isLt']!.get!
-
-    check_lt_wg' cache trace w isLt' (Vector.ofFn (fun i ↦ t₀[(i.castSucc)])) (Vector.ofFn (fun i ↦ t₁[(i.castSucc)])) shares
+    check_lt_wg' trace w isLt' (Vector.ofFn (fun i ↦ t₀[(i.castSucc)]))
+      (Vector.ofFn (fun i ↦ t₁[(i.castSucc)])) shares
 
 
 def checkLtUnsafe {k : ℕ}
-  (cache : ValueCache p) (trace : Array (ZMod p))
-  (w : ℕ) (t₀ : Vector (HashConsM.BoundRef p) k) (t₁ : Vector (HashConsM.BoundRef p) k)
-: HashConsM p (ValueCache p × Array (ZMod p)) := do
-  check_lt_wg' cache trace w (←mkConstant 0) t₀ t₁ #[]
+  (trace : Array (ZMod p))
+  (w : ℕ) (t₀ : Vector (ZMod p) k) (t₁ : Vector (ZMod p) k)
+: Array (ZMod p) :=
+  check_lt_wg' trace w 0 t₀ t₁ #[]
 
 instance {p : ℕ} [prime : Fact (Nat.Prime p)] : p.AtLeastTwo := ⟨Nat.Prime.two_le prime.out⟩
 
@@ -133,25 +96,25 @@ def polyMult
 
 def allocUncheckedUnsafe
   {k : ℕ}
-  (cache : ValueCache p) (trace : Array (ZMod p))
-  (values : Vector ExprRef k)
+  (trace : Array (ZMod p))
+  (values : Vector (ZMod p) k)
 : Array (ZMod p) :=
-  trace ++ values.toArray.map (cache[·]!.get!)
+  trace ++ values.toArray
 
 def allocRangeCheckedUnsafe
   {k : ℕ}
-  (cache : ValueCache p) (trace : Array (ZMod p))
+  (trace : Array (ZMod p))
   (width : ℕ)
-  (values : Vector ExprRef k)
+  (values : Vector (ZMod p) k)
 : Array (ZMod p) :=
-  let trace := allocUncheckedUnsafe cache trace values
-  rangeCheckVec cache trace width values
+  let trace := allocUncheckedUnsafe trace values
+  values.foldr (fun v trace ↦ trace ++ (num2bitsLsbPureV width v).toArray) trace
 
 
 def fpMulUnsafe {k : ℕ} [Fact (Nat.Prime p)]
   (cache : ValueCache p) (trace : Array (ZMod p))
   (width : ℕ) (a b p' : Vector ExprRef k)
-: HashConsM p (ValueCache p × Array (ZMod p)) := do
+: Array (ZMod p) :=
   let trace := rangeCheckInputs cache trace width a b p'
 
   let (ab, trace) := polyMult cache trace a b
@@ -163,20 +126,18 @@ def fpMulUnsafe {k : ℕ} [Fact (Nat.Prime p)]
   let r_val : ℕ := (a_val * b_val) % p_val
 
   let q_vec := natToLimbsV (p := p) width k q_val
-  let (cache, q_vec_constants) ← insertVecInCache cache trace q_vec
-  let trace := allocRangeCheckedUnsafe cache trace width q_vec_constants
+  let trace := allocRangeCheckedUnsafe trace width q_vec
 
   let r_vec := natToLimbsV (p := p) width k r_val
-  let (cache, r_vec_constants) ← insertVecInCache cache trace r_vec
-  let trace := allocRangeCheckedUnsafe cache trace width r_vec_constants
+  let trace := allocRangeCheckedUnsafe trace width r_vec
 
   let t := ab - toCompPoly (p'.map (cache[·]!.get!)) * toCompPoly q_vec - toCompPoly r_vec
-  let (cache, t_vec_constants) ← insertVecInCache cache trace (Vector.range (2 * k - 1) |>.map t.coeff)
-  let trace := allocUncheckedUnsafe cache trace t_vec_constants
+  let t_vec := Vector.range (2 * k - 1) |>.map t.coeff
+  let trace := allocUncheckedUnsafe trace t_vec
 
-  let trace ← checkCarryZeroUnsafe cache trace width t_vec_constants
+  let trace := checkCarryZeroUnsafe trace width t_vec
 
-  checkLtUnsafe cache trace width r_vec_constants p'
+  checkLtUnsafe trace width r_vec (p'.map (cache[·]!.get!))
 
 end FpMulImplementation
 
@@ -226,25 +187,33 @@ lemma rangeCheckInputs_trace_size
 @[simp, grind=]
 lemma allocUncheckedUnsafe_trace_size
   {p} {k}
-  {cache : ValueCache p}
   {trace : Array (ZMod p)}
-  {values : Vector ExprRef k}
+  {values : Vector (ZMod p) k}
 :
-  (allocUncheckedUnsafe cache trace values).size = trace.size + k
+  (allocUncheckedUnsafe trace values).size = trace.size + k
 := by
   grind [allocUncheckedUnsafe]
 
 @[simp, grind=]
 lemma allocRangeCheckedUnsafe_trace_size
   {p} {k}
-  {cache : ValueCache p}
   {trace : Array (ZMod p)}
   {width}
-  {values : Vector ExprRef k}
+  {values : Vector (ZMod p) k}
 :
-  (allocRangeCheckedUnsafe cache trace width values).size = trace.size + k*(num2bits.trace_capacity width + 1)
+  (allocRangeCheckedUnsafe trace width values).size =
+    trace.size + k*(num2bits.trace_capacity width + 1)
 := by
-  grind [allocRangeCheckedUnsafe]
+  have h_foldr : ∀ (vs : List (ZMod p)) (tr : Array (ZMod p)),
+      (vs.foldr (fun v trace ↦ trace ++ (num2bitsLsbPureV width v).toArray) tr).size =
+      tr.size + vs.length * num2bits.trace_capacity width := by
+    intro vs tr
+    induction vs with
+    | nil => simp
+    | cons v vs ih => simp [ih, num2bits.trace_capacity]; ring
+  simp only [allocRangeCheckedUnsafe, ← Vector.foldr_toList, h_foldr,
+    allocUncheckedUnsafe_trace_size, Vector.length_toList]
+  ring
 
 @[simp, grind =]
 lemma carry_length
@@ -261,108 +230,62 @@ lemma carry_length
   . grind
 
 @[simp, grind =]
-lemma insertListInCache_length
-  {p}
-  {cache : ValueCache p}
-  {trace : Array (ZMod p)}
-  {list : List (ZMod p)}
-  {σ}
-:
-  ((insertListInCache cache trace list).run σ).1.2.length =
-  list.length
-:= by
-  simp [insertListInCache]
-  induction' list with head tail ih generalizing σ cache trace
-  . rfl
-  . simp_rw [
-      ←HashConsM.getHashConsState.eq_def,
-      ←HashConsM.getResult.eq_def,
-    ] at ⊢ ih
-    simp
-
-@[simp, grind =]
 lemma checkCarryZeroUnsafe_trace_size
   {p} [Fact p.Prime] {k}
-  {cache : ValueCache p}
   {trace : Array (ZMod p)}
   {width}
-  {t : Vector ExprRef k}
-  {σ}
+  {t : Vector (ZMod p) k}
 :
-  ((checkCarryZeroUnsafe cache trace width t).run σ).1.size =
+  (checkCarryZeroUnsafe trace width t).size =
   trace.size +
     (k-1) +
     (k-1) * (
       num2bits.trace_capacity (width + Nat.clog 2 k + 2)
     )
 := by
-  simp [
-    checkCarryZeroUnsafe,
-    ←HashConsM.getResult.eq_def
-  ]
-
-  set carry := carry width (List.map (fun x => cache[x]!.get!) t.toList) (0 : ZMod p)
-  have h_carry_length : carry.length = k-1 := by
-    grind
-  clear_value carry
-
-  obtain ⟨trace⟩ := trace
-  simp
-
-  set cache' := ((insertListInCache _ _ _).getResult σ).1
-  set carry_constants := ((insertListInCache _ _ _).getResult σ).2
-  have h_carry_constants : carry_constants.length = k - 1 :=  by
-    subst carry_constants
-    simp [HashConsM.getResult, insertListInCache_length, h_carry_length]
-  clear_value cache'
-  clear_value carry_constants
-
-  obtain _ | ⟨k⟩ := k
-  . grind
-  . simp at *
-    have : trace.length + k = (trace ++ carry).toArray.size := by grind
-    rewrite [this]
-    set width' := width + Nat.clog _ _ + 2
-    clear_value width'
-    rewrite [←h_carry_constants]
-    clear this h_carry_constants h_carry_length
-    induction carry_constants
-    . grind
-    . grind
+  have h_foldr : ∀ (cs : List (ZMod p)) (tr : Array (ZMod p)),
+      (cs.foldr (init := tr) fun c trace ↦
+        trace ++ (num2bitsLsbPureV (width + Nat.clog 2 k + 2) c).toArray).size =
+      tr.size + cs.length * num2bits.trace_capacity (width + Nat.clog 2 k + 2) := by
+    intro cs tr
+    induction cs with
+    | nil => simp
+    | cons c cs ih => simp [ih, num2bits.trace_capacity]; ring
+  have h_app : (trace ++ carry width t.toList 0).size = trace.size + (k - 1) := by
+    rw [← Array.length_toList, Array.toList_appendList, List.length_append, Array.length_toList,
+      carry_length, Vector.length_toList]
+  simp only [checkCarryZeroUnsafe, h_foldr, List.length_map, h_app, carry_length,
+    Vector.length_toList]
 
 @[simp, grind =]
 lemma check_lt_wg'_trace_size
-  {p} [Fact p.Prime] {k}
-  {cache : ValueCache p}
+  {p} {k}
   {trace : Array (ZMod p)}
   {width}
-  {isLt : HashConsM.BoundRef p}
-  {t1 t2 : Vector ExprRef k}
+  {isLt : ZMod p}
+  {t1 t2 : Vector (ZMod p) k}
   {shares : Array (ZMod p)}
-  {σ}
 :
-  ((check_lt_wg' cache trace width isLt t1 t2 shares).run σ).1.2.size =
+  (check_lt_wg' trace width isLt t1 t2 shares).size =
   trace.size + k*(num2bits.trace_capacity width + isZero.trace_capacity) + shares.size + k
 := by
-  induction' k with k ih generalizing cache trace width isLt σ shares
-  . unfold check_lt_wg'
-    change (trace ++ shares).size = _
-    simp
+  induction' k with k ih generalizing trace width isLt shares
   . unfold check_lt_wg'
     simp
+  . unfold check_lt_wg'
+    simp only
     rewrite [ih]
-    grind
+    simp [num2bits.trace_capacity, isZero.trace_capacity]
+    ring
 
 @[simp, grind =]
 lemma checkLtUnsafe_trace_size
-  {p} [Fact p.Prime] {k}
-  {cache : ValueCache p}
+  {p} {k}
   {trace : Array (ZMod p)}
   {width}
-  {t1 t2 : Vector ExprRef k}
-  {σ}
+  {t1 t2 : Vector (ZMod p) k}
 :
-  ((checkLtUnsafe cache trace width t1 t2).run σ).1.2.size =
+  (checkLtUnsafe trace width t1 t2).size =
   trace.size + k*(num2bits.trace_capacity width + isZero.trace_capacity + 1)
 := by
   simp [checkLtUnsafe]
@@ -387,9 +310,8 @@ lemma trace_size_eq
   {trace : Array (ZMod p)}
   {width : ℕ}
   (a b p' : Vector ExprRef k)
-  {σ}
 :
-  ((fpMulUnsafe cache trace width a b p').run σ).1.2.size = trace.size + trace_capacity k width
+  (fpMulUnsafe cache trace width a b p').size = trace.size + trace_capacity k width
 := by
   simp [fpMulUnsafe, trace_capacity]
   grind

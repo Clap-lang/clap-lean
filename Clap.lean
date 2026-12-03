@@ -20,12 +20,15 @@ import Clap.SoundComplete.Gates.Share
 import Clap.SoundComplete.Gates.IsZero
 import Clap.SoundComplete.Gates.Num2bits
 import Clap.SoundComplete.Gates.FpMul
+import Clap.SoundComplete.Gates.Witness
 import Clap.Test.SoundComplete.Mirror
 import Clap.Test.SoundComplete.Gates
 import Clap.Test.SoundComplete.FpMul
+import Clap.Test.SoundComplete.Witness
 import Clap.Compiler.toR1CS
 import Clap.Compiler.Compile
 import Clap.Compiler.Opt
+import Clap.Compiler.Ref.UnionFind
 
 /-!
 # CLAP

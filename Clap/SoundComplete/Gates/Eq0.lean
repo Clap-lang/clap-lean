@@ -15,7 +15,7 @@ theorem eq0_complete (hrun : (ConstraintSystem.eq0 #[] s e).run σ = ((rows, s')
     (Γ : VarStore p) (val : ExprRef → ZMod p) : GateComplete Γ σ σ' s (.eq0 e) val rows := by
   sorry
 
-/-- The builder extends the heap and takes no slots, and its row reads only the operand. -/
+/-- extends the heap and takes no slots, and its row reads only the operand. -/
 theorem eq0_valid (hrun : (ConstraintSystem.eq0 #[] s e).run σ = ((rows, s'), σ')) :
     Ext σ σ' ∧ s' = s + ConstraintSystem.gateSlots (.eq0 e) ∧
       ((∀ x ∈ WitnessGenerator.gateArgs (.eq0 e), x < σ.size) →
@@ -24,7 +24,7 @@ theorem eq0_valid (hrun : (ConstraintSystem.eq0 #[] s e).run σ = ((rows, s'), �
             ∃ a ∈ WitnessGenerator.gateArgs (.eq0 e), x ∈ ⦃a, σ⦄.varSet) := by
   sorry
 
-/-- The builder appends its row to the rows it is given. -/
+/-- appends its row to the rows it is given. -/
 theorem eq0_frame (hrun : (ConstraintSystem.eq0 #[] s e).run σ = ((rows, s'), σ'))
     (cs : Array ExprRef) : (ConstraintSystem.eq0 cs s e).run σ = ((cs ++ rows, s'), σ') := by
   sorry
@@ -32,6 +32,7 @@ theorem eq0_frame (hrun : (ConstraintSystem.eq0 #[] s e).run σ = ((rows, s'), �
 /-- The witness generator writes nothing for eq0. -/
 theorem eq0_witness (cache : ValueCache p) (trace : Array (ZMod p)) (val : ExprRef → ZMod p) :
     WitnessGenerator.eq0 cache trace e = trace ++ gateWitness (.eq0 e) val := by
-  sorry
+  rw [gateWitness_eq0, Array.append_empty]
+  rfl
 
 end Clap.SoundComplete

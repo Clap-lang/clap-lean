@@ -46,6 +46,15 @@ def gateArgs : Gate → List ExprRef
   | .eq0 e | .share e | .isZero e | .num2bits _ e => [e]
   | .fpmul _ _ a b p' => a.toList ++ b.toList ++ p'.toList
 
+/-- The trace with the witness of `gate` appended, read from `cache`. -/
+def gateWitness [Fact (Nat.Prime p)] (cache : ValueCache p) (trace : Array (ZMod p)) :
+    Gate → Array (ZMod p)
+  | .eq0 e => eq0 cache trace e
+  | .share e => share cache trace e
+  | .isZero e => isZeroUnsafe cache trace e
+  | .num2bits width e => num2bitsUnsafe cache trace width e
+  | .fpmul w _ a b p' => fpMulUnsafe cache trace w a b p'
+
 def fillCache (σ : HashConsSt p) (slots : Array (ZMod p)) (cache : ValueCache p) (lo hi : ℕ) :
     ValueCache p := Id.run do
   let mut cache := cache
@@ -83,16 +92,7 @@ def runStep [Fact (Nat.Prime p)] (acc : ValueCache p × ℕ × Array (ZMod p)) (
     if (cache[e]?).join.isNone then
       throw s!"witness generation: gate {g} reads e{e}, which has no value (it mentions a \
         slot that is not in the trace yet)"
-  match gate with
-  | .eq0 e => return (cache, done, eq0 cache trace e)
-  | .share e => return (cache, done, share cache trace e)
-  | .isZero e => return (cache, done, isZeroUnsafe cache trace e)
-  | .num2bits width e => return (cache, done, num2bitsUnsafe cache trace width e)
-  | .fpmul w _ a b p' =>
-    -- Cut the cache back to the filled prefix: fpmul's own constants are evaluated past its
-    -- end, and an entry evaluated early (to `none`) past `done` would otherwise be kept.
-    let (cache, trace) ← fpMulUnsafe (cache.extract 0 done) trace w a b p'
-    return (cache, done, trace)
+  return (cache, done, gateWitness cache trace gate)
 
 /-- The trace size of `circuit`'s gates, `(circuit.map trace_capacity).sum`, tail-recursive -/
 def traceCapacity (circuit : Circuit) (i acc : ℕ) : ℕ :=

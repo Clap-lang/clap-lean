@@ -4,6 +4,7 @@ import Clap.Model.WitnessGenerator.toWg
 namespace Clap.SoundComplete
 
 open HashConsM ConstraintSystem
+open WitnessGenerator (fpMulUnsafe)
 
 variable {p : ℕ}
 
@@ -94,7 +95,7 @@ def RowsHold (Γ : VarStore p) (σ : HashConsSt p) (rows : Array ExprRef) : Prop
   ∀ c ∈ rows, [Γ, σ|c] = some 0
 
 /-- The slots from `s` hold `vs`. -/
-def BlockHolds (Γ : VarStore p) (s : ℕ) (vs : Array (ZMod p)) : Prop :=
+def SlotsHold (Γ : VarStore p) (s : ℕ) (vs : Array (ZMod p)) : Prop :=
   ∀ j (h : j < vs.size), Γ[s + j]? = some vs[j]
 
 /-- Each operand of `g` is a ref of `σ` with value `val`. -/
@@ -111,8 +112,8 @@ theorem RowsHold.mono {Γ : VarStore p} {σ σ' : HashConsSt p} {rows : Array Ex
   rw [eval_eq_some_of_wellFormed_of_isPrefixOf (lt_of_eval_eq_some hc') hx]
   exact hc'
 
-theorem blockHolds_append {Γ : VarStore p} {s : ℕ} {vs vs' : Array (ZMod p)} :
-    BlockHolds Γ s (vs ++ vs') ↔ BlockHolds Γ s vs ∧ BlockHolds Γ (s + vs.size) vs' := by
+theorem slotsHold_append {Γ : VarStore p} {s : ℕ} {vs vs' : Array (ZMod p)} :
+    SlotsHold Γ s (vs ++ vs') ↔ SlotsHold Γ s vs ∧ SlotsHold Γ (s + vs.size) vs' := by
   constructor
   · intro h
     refine ⟨fun j hj ↦ ?_, fun j hj ↦ ?_⟩
@@ -164,104 +165,30 @@ def StepHolds (Γ : VarStore p) (s : ℕ) (g : Gate) (val : ExprRef → ZMod p) 
   stepConstraint g val ∧ ∀ t (ht : t < g.numAllocStep),
     Γ[s + outputOffset g + t]? = some (stepOutputs g val)[t]
 
-/-- `f` of each element, the last element first. -/
-def revBlocks {α : Type} (f : α → Array (ZMod p)) (l : List α) : Array (ZMod p) :=
-  l.foldr (fun x acc ↦ acc ++ f x) #[]
+/-- The end of the nodes `runStep` fills for `g`. -/
+def argsEnd (g : Gate) : ℕ :=
+  match (WitnessGenerator.gateArgs g).max? with
+  | some m => m + 1
+  | none => 0
 
-theorem size_revBlocks {α : Type} {f : α → Array (ZMod p)} {m : ℕ} (hf : ∀ x, (f x).size = m) :
-    ∀ l : List α, (revBlocks f l).size = l.length * m
-  | [] => by simp [revBlocks]
-  | x :: l => by
-    have ih := size_revBlocks hf l
-    simp only [revBlocks, List.foldr_cons] at ih ⊢
-    rw [Array.size_append, ih, hf, List.length_cons, Nat.succ_mul]
+/-- The cache that holds `val e` at each ref `e` below `n`. -/
+def valCache (val : ExprRef → ZMod p) (n : ℕ) : ValueCache p :=
+  Array.ofFn fun e : Fin n ↦ some (val e)
 
-/-- The bits of each limb, the top limb first, as the range checks allocate them. -/
-def limbBits (w : ℕ) {k : ℕ} (v : Vector (ZMod p) k) : Array (ZMod p) :=
-  revBlocks (fun x ↦ (num2bitsLsbPureV w x).toArray) v.toList
-
-theorem size_limbBits (w : ℕ) {k : ℕ} (v : Vector (ZMod p) k) : (limbBits w v).size = k * w := by
-  rw [limbBits, size_revBlocks (m := w) (fun _ ↦ by simp), Vector.length_toList]
-
-/-- Coefficient `j` of the product of the polynomials with coefficients `x` and `y`. -/
-def mulCoeff {k : ℕ} (x y : Vector (ZMod p) k) (j : ℕ) : ZMod p :=
-  ∑ ij ∈ Finset.antidiagonal j, x[ij.1]?.getD 0 * y[ij.2]?.getD 0
-
-/-- `check_lt`'s block from the running flag `L` and the limbs from the top, as each limb's bits,
-inverse and isZero flag, and then the running flags. -/
-def ltWitness (w : ℕ) : (k : ℕ) → ZMod p → Vector (ZMod p) k → Vector (ZMod p) k →
-    Array (ZMod p) × Array (ZMod p)
-  | 0, _, _, _ => (#[], #[])
-  | k + 1, L, r, q =>
-    let δ := r[k] - q[k]
-    let isz : ZMod p := if δ = 0 then 1 else 0
-    let L' := L + (1 - isz) - L * (1 - isz)
-    let rest := ltWitness w k L' (Vector.ofFn fun i : Fin k ↦ r[i.castSucc])
-      (Vector.ofFn fun i : Fin k ↦ q[i.castSucc])
-    ((num2bitsLsbPureV w ((1 - L) * (δ + (2 ^ w - 1)))).toArray ++ #[δ⁻¹, isz] ++ rest.1,
-      #[L'] ++ rest.2)
-
-theorem size_ltWitness (w : ℕ) :
-    ∀ (k : ℕ) (L : ZMod p) (r q : Vector (ZMod p) k),
-      (ltWitness w k L r q).1.size = k * (w + 2) ∧ (ltWitness w k L r q).2.size = k
-  | 0, _, _, _ => by simp [ltWitness]
-  | k + 1, L, r, q => by
-    have ih1 : ∀ L r q, (ltWitness w k L r q).1.size = k * (w + 2) :=
-      fun L r q ↦ (size_ltWitness w k L r q).1
-    have ih2 : ∀ L r q, (ltWitness w k L r q).2.size = k :=
-      fun L r q ↦ (size_ltWitness w k L r q).2
-    simp only [ltWitness, Array.size_append, ih1, ih2, Vector.size_toArray, List.size_toArray,
-      List.length_cons, List.length_nil]
-    constructor <;> ring
-
-/-- The quotient limbs of an honest fpmul block. -/
-def fpMulQ (w k : ℕ) (av bv pv : Vector (ZMod p) k) : Vector (ZMod p) k :=
-  natToLimbsV p w k (limbsVal w av * limbsVal w bv / limbsVal w pv)
-
-/-- The honest fpmul block before the output limbs. -/
-def fpMulPre (w k : ℕ) (av bv pv : Vector (ZMod p) k) : Array (ZMod p) :=
-  limbBits w av ++ limbBits w bv ++ limbBits w pv ++
-    ((List.range (2 * k - 1)).map (mulCoeff av bv)).toArray ++ (fpMulQ w k av bv pv).toArray ++
-    limbBits w (fpMulQ w k av bv pv)
-
-/-- The coefficients of `a·b - p'·q - r`, which the carry rows check. -/
-def fpMulT (w k : ℕ) (av bv pv : Vector (ZMod p) k) : List (ZMod p) :=
-  (List.range (2 * k - 1)).map fun j ↦ mulCoeff av bv j - mulCoeff pv (fpMulQ w k av bv pv) j -
-    (EvalSt.fpMulPureV w k av bv pv)[j]?.getD 0
-
-/-- The honest fpmul block after the output limbs. -/
-def fpMulPost [Fact p.Prime] (w k : ℕ) (av bv pv : Vector (ZMod p) k) : Array (ZMod p) :=
-  let r := EvalSt.fpMulPureV w k av bv pv
-  let c := WitnessGenerator.carry w (fpMulT w k av bv pv) 0
-  let off : ZMod p := ((2 * k - 1 : ℕ) : ZMod p) * 2 ^ (w + 1)
-  let lt := ltWitness w k 0 r pv
-  limbBits w r ++ (fpMulT w k av bv pv).toArray ++ c.toArray ++
-    revBlocks (fun x ↦ (num2bitsLsbPureV (w + Nat.clog 2 (2 * k - 1) + 2) (x + off)).toArray) c ++
-    lt.1 ++ lt.2
-
-/-- The block an honest prover writes for an fpmul gate on limbs `av`, `bv` and `pv`. -/
-def fpMulWitness [Fact p.Prime] (w k : ℕ) (av bv pv : Vector (ZMod p) k) : Array (ZMod p) :=
-  fpMulPre w k av bv pv ++ (EvalSt.fpMulPureV w k av bv pv).toArray ++ fpMulPost w k av bv pv
-
-/-- The block an honest prover writes for `g`. -/
-def gateWitness [Fact p.Prime] : Gate → (ExprRef → ZMod p) → Array (ZMod p)
-  | .eq0 _, _ => #[]
-  | .share e, val => #[val e]
-  | .isZero e, val => #[(val e)⁻¹, if val e = 0 then 1 else 0]
-  | .num2bits w e, val => (num2bitsLsbPureV w (val e)).toArray
-  | .fpmul w k a b p', val => fpMulWitness w k (a.map val) (b.map val) (p'.map val)
+/-- The witness of `g` when its operands have values `val`, as the witness generator writes it. -/
+def gateWitness [Fact p.Prime] (g : Gate) (val : ExprRef → ZMod p) : Array (ZMod p) :=
+  WitnessGenerator.gateWitness (valCache val (argsEnd g)) #[] g
 
 /-- If the operands have values `val` and the rows hold then the step holds. -/
 def GateSound (Γ : VarStore p) (σ σ' : HashConsSt p) (s : ℕ) (g : Gate) (val : ExprRef → ZMod p)
     (rows : Array ExprRef) : Prop :=
   OperandsEval Γ σ g val → RowsHold Γ σ' rows → StepHolds Γ s g val
 
-/-- If the operands have values `val`, the step's constraint holds and the block is honest then
-the rows hold. -/
+/-- If the operands have values `val`, the step's constraint holds and the gate's slots hold its
+witness then the rows hold. -/
 def GateComplete [Fact p.Prime] (Γ : VarStore p) (σ σ' : HashConsSt p) (s : ℕ) (g : Gate)
     (val : ExprRef → ZMod p) (rows : Array ExprRef) : Prop :=
-  OperandsEval Γ σ g val → stepConstraint g val → BlockHolds Γ s (gateWitness g val) →
-    RowsHold Γ σ' rows
+  OperandsEval Γ σ g val → stepConstraint g val → SlotsHold Γ s (gateWitness g val) → RowsHold Γ σ' rows
 
 /-- Two model states with the same counter, store and constraints are equal. -/
 theorem evalSt_ext {a b : EvalSt p} (h₁ : a.numAlloc = b.numAlloc) (h₂ : a.varStore = b.varStore)
@@ -409,50 +336,223 @@ theorem outputOffset_add_numAllocStep_le (g : Gate) :
   | _ => simp [outputOffset, gateSlots, eq0.numAllocStep, share.numAllocStep,
       isZero.numAllocStep, num2bits.numAllocStep]
 
-theorem size_revBlocks_bits (W : ℕ) (f : ZMod p → ZMod p) (l : List (ZMod p)) :
-    (revBlocks (fun x ↦ (num2bitsLsbPureV W (f x)).toArray) l).size = l.length * W :=
-  size_revBlocks (fun _ ↦ by simp) l
+/-! ### Reading the cache -/
 
-theorem size_fpMulPre (w k : ℕ) (av bv pv : Vector (ZMod p) k) :
-    (fpMulPre w k av bv pv).size = 3 * k * w + (2 * k - 1) + k * (1 + w) := by
-  simp only [fpMulPre, Array.size_append, size_limbBits, List.size_toArray, List.length_map,
-    List.length_range, Vector.size_toArray]
-  ring
+/-- A cache entry that holds a value reads as that value. -/
+theorem get!_of_getElem? {cache : ValueCache p} {e : ExprRef} {v : ZMod p}
+    (h : cache[e]? = some (some v)) : cache[e]!.get! = v := by
+  rw [getElem!_def, h]
+  rfl
 
-theorem size_fpMulPost [Fact p.Prime] (w k : ℕ) (av bv pv : Vector (ZMod p) k) :
-    (fpMulPost w k av bv pv).size = k * w + (2 * k - 1) + (2 * k - 1 - 1) +
-      (2 * k - 1 - 1) * (w + Nat.clog 2 (2 * k - 1) + 2) + k * (w + 2) + k := by
-  have hlt := size_ltWitness w k 0 (EvalSt.fpMulPureV w k av bv pv) pv
-  simp only [fpMulPost, fpMulT, Array.size_append, size_limbBits, List.size_toArray,
-    List.length_map, List.length_range, WitnessGenerator.fpMul.carry_length, size_revBlocks_bits,
-    hlt.1, hlt.2]
+/-- Reading refs that the cache holds gives their values. -/
+theorem map_read {k : ℕ} {cache : ValueCache p} {val : ExprRef → ZMod p} {v : Vector ExprRef k}
+    (h : ∀ e ∈ v, cache[e]? = some (some (val e))) : v.map (cache[·]!.get!) = v.map val :=
+  Vector.ext fun i hi ↦ by
+    rw [Vector.getElem_map, Vector.getElem_map]
+    exact get!_of_getElem? (h _ (Vector.getElem_mem hi))
+
+theorem getElem?_valCache {val : ExprRef → ZMod p} {n e : ℕ} (h : e < n) :
+    (valCache val n)[e]? = some (some (val e)) := by
+  simp [valCache, h]
+
+theorem lt_argsEnd {g : Gate} {e : ExprRef} (h : e ∈ WitnessGenerator.gateArgs g) :
+    e < argsEnd g := by
+  have hle := List.le_max?_getD_of_mem (k := 0) h
+  obtain ⟨m, hm⟩ := Option.isSome_iff_exists.mp (List.isSome_max?_of_mem h)
+  rw [hm, Option.getD_some] at hle
+  simp only [argsEnd, hm]
+  exact Nat.lt_succ_of_le hle
+
+/-- The cache of `gateWitness` holds `val` at each operand. -/
+theorem getElem?_valCache_argsEnd {g : Gate} {val : ExprRef → ZMod p} {e : ExprRef}
+    (h : e ∈ WitnessGenerator.gateArgs g) : (valCache val (argsEnd g))[e]? = some (some (val e)) :=
+  getElem?_valCache (lt_argsEnd h)
+
+/-! ### The witnesses as values -/
+
+theorem gateWitness_eq0 [Fact p.Prime] (e : ExprRef) (val : ExprRef → ZMod p) :
+    gateWitness (.eq0 e) val = #[] :=
+  rfl
+
+theorem gateWitness_share [Fact p.Prime] (e : ExprRef) (val : ExprRef → ZMod p) :
+    gateWitness (.share e) val = #[val e] := by
+  rw [gateWitness, WitnessGenerator.gateWitness, WitnessGenerator.share,
+    get!_of_getElem? (getElem?_valCache_argsEnd (e := e) (by simp [WitnessGenerator.gateArgs]))]
+  rfl
+
+theorem gateWitness_isZero [Fact p.Prime] (e : ExprRef) (val : ExprRef → ZMod p) :
+    gateWitness (.isZero e) val = #[(val e)⁻¹, if val e = 0 then 1 else 0] := by
+  have h := get!_of_getElem? (getElem?_valCache_argsEnd (val := val) (g := .isZero e) (e := e)
+    (by simp [WitnessGenerator.gateArgs]))
+  simp only [gateWitness, WitnessGenerator.gateWitness, WitnessGenerator.isZeroUnsafe, h,
+    beq_iff_eq, Array.empty_append]
+  rfl
+
+theorem gateWitness_num2bits [Fact p.Prime] (w : ℕ) (e : ExprRef) (val : ExprRef → ZMod p) :
+    gateWitness (.num2bits w e) val = (num2bitsLsbPureV w (val e)).toArray := by
+  have h := get!_of_getElem? (getElem?_valCache_argsEnd (val := val) (g := .num2bits w e)
+    (e := e) (by simp [WitnessGenerator.gateArgs]))
+  simp only [gateWitness, WitnessGenerator.gateWitness, WitnessGenerator.num2bitsUnsafe, h,
+    Array.empty_append]
+
+/-! ### The fpmul witness -/
+
+/-- A fold that appends to its start value appends to the empty array. -/
+theorem foldr_append {α : Type} (f : α → Array (ZMod p)) (tr : Array (ZMod p)) :
+    ∀ l : List α, l.foldr (fun x trace ↦ trace ++ f x) tr =
+      tr ++ l.foldr (fun x trace ↦ trace ++ f x) #[]
+  | [] => by simp
+  | x :: l => by rw [List.foldr_cons, List.foldr_cons, foldr_append f tr l, Array.append_assoc]
+
+/-- Appending the bits of values only appends to the trace. -/
+theorem bits_append {k : ℕ} (w : ℕ) (vs : Vector (ZMod p) k) (tr X : Array (ZMod p)) :
+    vs.foldr (fun x trace ↦ trace ++ (num2bitsLsbPureV w x).toArray) (tr ++ X) =
+      tr ++ vs.foldr (fun x trace ↦ trace ++ (num2bitsLsbPureV w x).toArray) X := by
+  simp only [← Vector.foldr_toList]
+  rw [foldr_append _ (tr ++ X), foldr_append _ X, Array.append_assoc]
+
+/-- The range checks of the operands append the bits of their values. -/
+theorem rangeCheckVec_eq {k : ℕ} (cache : ValueCache p) (tr : Array (ZMod p)) (w : ℕ)
+    (v : Vector ExprRef k) :
+    WitnessGenerator.rangeCheckVec cache tr w v =
+      (v.map (cache[·]!.get!)).foldr (fun x trace ↦ trace ++ (num2bitsLsbPureV w x).toArray)
+        tr := by
+  simp only [WitnessGenerator.rangeCheckVec, WitnessGenerator.num2bitsUnsafe,
+    ← Vector.foldr_toList, Vector.toList_map, List.foldr_map]
+
+theorem rangeCheckInputs_append {k : ℕ} (cache : ValueCache p) (tr X : Array (ZMod p)) (w : ℕ)
+    (a b p' : Vector ExprRef k) :
+    WitnessGenerator.rangeCheckInputs cache (tr ++ X) w a b p' =
+      tr ++ WitnessGenerator.rangeCheckInputs cache X w a b p' := by
+  simp only [WitnessGenerator.rangeCheckInputs, rangeCheckVec_eq, bits_append]
+
+theorem allocUncheckedUnsafe_append {k : ℕ} (tr X : Array (ZMod p)) (v : Vector (ZMod p) k) :
+    WitnessGenerator.allocUncheckedUnsafe (tr ++ X) v =
+      tr ++ WitnessGenerator.allocUncheckedUnsafe X v := by
+  simp only [WitnessGenerator.allocUncheckedUnsafe, Array.append_assoc]
+
+theorem allocRangeCheckedUnsafe_append {k : ℕ} (tr X : Array (ZMod p)) (w : ℕ)
+    (v : Vector (ZMod p) k) :
+    WitnessGenerator.allocRangeCheckedUnsafe (tr ++ X) w v =
+      tr ++ WitnessGenerator.allocRangeCheckedUnsafe X w v := by
+  simp only [WitnessGenerator.allocRangeCheckedUnsafe, WitnessGenerator.allocUncheckedUnsafe,
+    Array.append_assoc, bits_append]
+
+theorem checkCarryZeroUnsafe_append [Fact p.Prime] {k : ℕ} (tr X : Array (ZMod p)) (w : ℕ)
+    (t : Vector (ZMod p) k) :
+    WitnessGenerator.checkCarryZeroUnsafe (tr ++ X) w t =
+      tr ++ WitnessGenerator.checkCarryZeroUnsafe X w t := by
+  simp only [WitnessGenerator.checkCarryZeroUnsafe]
+  rw [foldr_append _ (tr ++ X ++ _), foldr_append _ (X ++ _)]
+  apply Array.ext'
+  simp
+
+theorem check_lt_wg'_append (w : ℕ) : ∀ (k : ℕ) (tr X : Array (ZMod p)) (L : ZMod p)
+    (t₀ t₁ : Vector (ZMod p) k) (sh : Array (ZMod p)),
+    WitnessGenerator.check_lt_wg' (tr ++ X) w L t₀ t₁ sh =
+      tr ++ WitnessGenerator.check_lt_wg' X w L t₀ t₁ sh
+  | 0, tr, X, L, t₀, t₁, sh => by simp [WitnessGenerator.check_lt_wg', Array.append_assoc]
+  | k + 1, tr, X, L, t₀, t₁, sh => by
+    simp only [WitnessGenerator.check_lt_wg', Array.append_assoc]
+    exact check_lt_wg'_append w k tr _ _ _ _ _
+
+theorem checkLtUnsafe_append {k : ℕ} (tr X : Array (ZMod p)) (w : ℕ)
+    (t₀ t₁ : Vector (ZMod p) k) :
+    WitnessGenerator.checkLtUnsafe (tr ++ X) w t₀ t₁ =
+      tr ++ WitnessGenerator.checkLtUnsafe X w t₀ t₁ :=
+  check_lt_wg'_append w k tr X 0 t₀ t₁ #[]
+
+/-- The fpmul step only appends to the trace it gets. -/
+theorem fpMulUnsafe_append [Fact p.Prime] {k : ℕ} (cache : ValueCache p) (tr : Array (ZMod p))
+    (w : ℕ) (a b p' : Vector ExprRef k) :
+    fpMulUnsafe cache tr w a b p' = tr ++ fpMulUnsafe cache #[] w a b p' := by
+  conv_lhs => rw [← Array.append_empty (xs := tr)]
+  simp only [fpMulUnsafe, WitnessGenerator.polyMult, rangeCheckInputs_append, Array.append_assoc,
+    allocRangeCheckedUnsafe_append, allocUncheckedUnsafe_append, checkCarryZeroUnsafe_append,
+    checkLtUnsafe_append]
+
+/-- The fpmul step reads the cache only at the limbs. -/
+theorem fpMulUnsafe_congr [Fact p.Prime] {k : ℕ} {cache cache' : ValueCache p}
+    (tr : Array (ZMod p)) (w : ℕ) (a b p' : Vector ExprRef k)
+    (h : ∀ e ∈ WitnessGenerator.gateArgs (.fpmul w k a b p'), cache[e]!.get! = cache'[e]!.get!) :
+    fpMulUnsafe cache tr w a b p' = fpMulUnsafe cache' tr w a b p' := by
+  have hmem : ∀ (v : Vector ExprRef k) (i : ℕ) (hi : i < k),
+      v[i] ∈ v → (v = a ∨ v = b ∨ v = p') → v[i] ∈ WitnessGenerator.gateArgs (.fpmul w k a b p') :=
+    fun v i hi hv hv' ↦ by
+      rcases hv' with rfl | rfl | rfl <;> simp [WitnessGenerator.gateArgs, hv]
+  have hv : ∀ v : Vector ExprRef k, (v = a ∨ v = b ∨ v = p') →
+      v.map (cache[·]!.get!) = v.map (cache'[·]!.get!) := fun v hv' ↦
+    Vector.ext fun i hi ↦ by
+      rw [Vector.getElem_map, Vector.getElem_map]
+      exact h _ (hmem v i hi (Vector.getElem_mem hi) hv')
+  have hsum : ∀ v : Vector ExprRef k, (v = a ∨ v = b ∨ v = p') →
+      ∀ i : Fin k, cache[v[i]]!.get! = cache'[v[i]]!.get! := fun v hv' i ↦
+    h _ (hmem v i i.isLt (Vector.getElem_mem i.isLt) hv')
+  simp only [fpMulUnsafe, WitnessGenerator.rangeCheckInputs, rangeCheckVec_eq,
+    WitnessGenerator.polyMult, hv a (.inl rfl), hv b (.inr (.inl rfl)), hv p' (.inr (.inr rfl)),
+    hsum a (.inl rfl), hsum b (.inr (.inl rfl)), hsum p' (.inr (.inr rfl))]
+
+/-- The steps after the quotient put the output limbs right after the trace they get. -/
+theorem fpMul_rest_output [Fact p.Prime] {k n : ℕ} (X : Array (ZMod p)) (w : ℕ)
+    (r pv : Vector (ZMod p) k) (tv : Vector (ZMod p) n) {t : ℕ} (ht : t < k) :
+    (WitnessGenerator.checkLtUnsafe (WitnessGenerator.checkCarryZeroUnsafe
+      (WitnessGenerator.allocUncheckedUnsafe (WitnessGenerator.allocRangeCheckedUnsafe X w r) tv)
+        w tv) w r pv)[X.size + t]? = some r[t] := by
+  rw [← Array.append_empty (xs := WitnessGenerator.allocRangeCheckedUnsafe X w r),
+    allocUncheckedUnsafe_append, checkCarryZeroUnsafe_append, checkLtUnsafe_append]
+  simp only [WitnessGenerator.allocRangeCheckedUnsafe, WitnessGenerator.allocUncheckedUnsafe]
+  rw [← Array.append_empty (xs := X ++ r.toArray), bits_append]
+  simp only [Array.append_assoc]
+  rw [Array.getElem?_append_right (by omega), Nat.add_sub_cancel_left,
+    Array.getElem?_append_left (by simp; omega)]
+  simp [ht]
+
+/-- The fpmul witness holds its output limbs after its first `3kw + (2k - 1) + k(1 + w)` slots.
+-/
+theorem fpMulUnsafe_output [Fact p.Prime] {k : ℕ} (cache : ValueCache p) (w : ℕ)
+    (a b p' : Vector ExprRef k) {t : ℕ} (ht : t < k) :
+    (fpMulUnsafe cache #[] w a b p')[3 * k * w + (2 * k - 1) + k * (1 + w) + t]? =
+      some (EvalSt.fpMulPureV w k (a.map (cache[·]!.get!)) (b.map (cache[·]!.get!))
+        (p'.map (cache[·]!.get!)))[t] := by
+  have hX : (WitnessGenerator.allocRangeCheckedUnsafe
+      (WitnessGenerator.polyMult cache (WitnessGenerator.rangeCheckInputs cache #[] w a b p') a b).2
+      w (natToLimbsV p w k ((∑ i : Fin k, cache[a[i]]!.get!.val * (2 ^ w) ^ i.1) *
+        (∑ i : Fin k, cache[b[i]]!.get!.val * (2 ^ w) ^ i.1) /
+          ∑ i : Fin k, cache[p'[i]]!.get!.val * (2 ^ w) ^ i.1))).size =
+      3 * k * w + (2 * k - 1) + k * (1 + w) := by
+    simp only [WitnessGenerator.fpMul.allocRangeCheckedUnsafe_trace_size,
+      WitnessGenerator.fpMul.polyMult_size, WitnessGenerator.fpMul.rangeCheckInputs_trace_size,
+      WitnessGenerator.num2bits.trace_capacity, Array.size_empty]
+    ring
+  have hr : EvalSt.fpMulPureV w k (a.map (cache[·]!.get!)) (b.map (cache[·]!.get!))
+      (p'.map (cache[·]!.get!)) = natToLimbsV p w k
+        ((∑ i : Fin k, cache[a[i]]!.get!.val * (2 ^ w) ^ i.1) *
+          (∑ i : Fin k, cache[b[i]]!.get!.val * (2 ^ w) ^ i.1) %
+            ∑ i : Fin k, cache[p'[i]]!.get!.val * (2 ^ w) ^ i.1) := by
+    simp only [EvalSt.fpMulPureV, Fin.getElem_fin, Vector.getElem_map]
+  rw [hr, ← hX]
+  exact fpMul_rest_output _ w _ _ _ ht
+
+/-! ### Sizes and outputs -/
 
 theorem size_gateWitness [Fact p.Prime] (g : Gate) (val : ExprRef → ZMod p) :
     (gateWitness g val).size = gateSlots g := by
   cases g with
+  | eq0 e => rw [gateWitness_eq0]; rfl
+  | share e => rw [gateWitness_share]; rfl
+  | isZero e => rw [gateWitness_isZero]; rfl
+  | num2bits w e => simp [gateWitness_num2bits, gateSlots, num2bits.numAllocStep]
   | fpmul w k a b p' =>
-    simp only [gateWitness, fpMulWitness, Array.size_append, size_fpMulPre, size_fpMulPost,
-      Vector.size_toArray, gateSlots, fpMul.numAllocStep, num2bits.numAllocStep,
-      isZero.numAllocStep]
-    split
-    · subst_vars
-      simp
-    · obtain ⟨j, rfl⟩ : ∃ j, k = j + 1 := ⟨k - 1, by omega⟩
-      have h1 : 2 * (j + 1) - 1 = 2 * j + 1 := by omega
-      have h2 : 2 * j + 1 - 1 = 2 * j := by omega
-      have h3 : 8 * (j + 1) - 4 = 8 * j + 4 := by omega
-      have h4 : 2 * (j + 1) - 2 = 2 * j := by omega
-      rw [h1, h2, h3, h4]
-      ring
-  | _ => simp [gateWitness, gateSlots, eq0.numAllocStep, share.numAllocStep, isZero.numAllocStep,
-      num2bits.numAllocStep]
+    rw [gateWitness, WitnessGenerator.gateWitness, WitnessGenerator.fpMul.trace_size_eq,
+      ← WitnessGenerator.trace_capacity_eq_gateSlots]
+    simp [WitnessGenerator.trace_capacity]
 
 theorem getElem?_append_mid {α : Type} (xs ys zs : Array α) {i : ℕ} (hi : i < ys.size) :
     (xs ++ ys ++ zs)[xs.size + i]? = ys[i]? := by
   rw [Array.getElem?_append_left (by simp; omega), Array.getElem?_append_right (by omega),
     Nat.add_sub_cancel_left]
 
-/-- The honest block holds the step's outputs at the gate's output slots. -/
+/-- The honest witness holds the step's outputs at the gate's output slots. -/
 theorem gateWitness_output [Fact p.Prime] (g : Gate) (val : ExprRef → ZMod p) {t : ℕ}
     (ht : t < g.numAllocStep) :
     (gateWitness g val)[outputOffset g + t]? = some (stepOutputs g val)[t] := by
@@ -460,22 +560,27 @@ theorem gateWitness_output [Fact p.Prime] (g : Gate) (val : ExprRef → ZMod p) 
   | eq0 e => exact absurd ht (Nat.not_lt_zero t)
   | share e =>
     obtain rfl : t = 0 := by simp [Gate.numAllocStep] at ht; omega
+    rw [gateWitness_share]
     rfl
   | isZero e =>
     obtain rfl : t = 0 := by simp [Gate.numAllocStep] at ht; omega
+    rw [gateWitness_isZero]
     rfl
   | num2bits w e =>
     simp only [Gate.numAllocStep] at ht
-    simp [gateWitness, stepOutputs, outputOffset, ht]
+    simp [gateWitness_num2bits, stepOutputs, outputOffset, ht]
   | fpmul w k a b p' =>
     simp only [Gate.numAllocStep] at ht
-    have hoff : outputOffset (.fpmul w k a b p') =
-        (fpMulPre w k (a.map val) (b.map val) (p'.map val)).size := by
-      rw [size_fpMulPre]
+    have hoff : outputOffset (.fpmul w k a b p') = 3 * k * w + (2 * k - 1) + k * (1 + w) := by
       simp [outputOffset, num2bits.numAllocStep]
-    simp only [gateWitness, fpMulWitness, stepOutputs]
-    rw [hoff, getElem?_append_mid _ _ _ (by simpa using ht)]
-    simp [ht]
+    have hm : ∀ v : Vector ExprRef k, (∀ e ∈ v, e ∈ WitnessGenerator.gateArgs (.fpmul w k a b p')) →
+        v.map ((valCache val (argsEnd (.fpmul w k a b p')))[·]!.get!) = v.map val :=
+      fun v hv ↦ map_read fun e he ↦ getElem?_valCache_argsEnd (hv e he)
+    simp only [gateWitness, WitnessGenerator.gateWitness, stepOutputs]
+    rw [hoff, fpMulUnsafe_output _ w _ _ _ ht,
+      hm a fun e he ↦ by simp [WitnessGenerator.gateArgs, he],
+      hm b fun e he ↦ by simp [WitnessGenerator.gateArgs, he],
+      hm p' fun e he ↦ by simp [WitnessGenerator.gateArgs, he]]
     rfl
 
 end Clap.SoundComplete
