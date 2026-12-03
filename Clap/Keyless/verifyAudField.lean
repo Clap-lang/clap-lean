@@ -12,6 +12,7 @@ import Clap.Lang.Data.JWT.enforceNotNested
 import Clap.Lang.Data.JWT.parseJWTFieldWithQuotedValue
 import Clap.Lang.Core.FB.conditionallyAssert
 import Clap.RandomOracle.HashFn
+import Clap.Keyless.verifyQuotedField
 
 import Clap.Lang.Data.FString.isSubstring
 
@@ -698,5 +699,27 @@ lemma convertsM {H : HashFn} (h_H : Computes H) {state : ClapMState bn254}
   have h14 := assertFieldName.convertsM_string (expected := "aud") h_name h_performAudChecks
     h_name_len (by decide) h_name_chars (by decide) (by decide)
   exact h14
+
+/-- Nondeterminism is only present when we don't skip the checks. Therefore we
+only care about the `skipAudChecks_val = 0` case.
+
+Under that case, the shape of the two `isSubstring.accepts` calls and the
+`parseJWTFieldWithQuotedValue.parses` call becomes the same as for
+`verifyQuotedField`, so `verifyQuotedField.sound`/`.complete` apply by pure
+instantiation — hence `abbrev`, not a new proof. -/
+
+abbrev sound :=
+  @verifyQuotedField.sound
+    (payloadLen := MAX_JWT_PAYLOAD_LEN)
+    (fieldLen := MAX_AUD_KV_PAIR_LEN)
+    (nameLen := MAX_AUD_NAME_LEN)
+    (valueLen := MAX_AUD_VALUE_LEN)
+
+abbrev complete :=
+  @verifyQuotedField.complete
+    (payloadLen := MAX_JWT_PAYLOAD_LEN)
+    (fieldLen := MAX_AUD_KV_PAIR_LEN)
+    (nameLen := MAX_AUD_NAME_LEN)
+    (valueLen := MAX_AUD_VALUE_LEN)
 
 end verifyAudField
