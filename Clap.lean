@@ -15,6 +15,14 @@ import Clap.Test.R1CS.Lowering
 import Clap.Test.R1CS.Messages
 import Clap.Test.R1CS.Pipeline
 import Clap.Test.R1CS.Opt
+import Clap.SoundComplete.Gates.Eq0
+import Clap.SoundComplete.Gates.Share
+import Clap.SoundComplete.Gates.IsZero
+import Clap.SoundComplete.Gates.Num2bits
+import Clap.SoundComplete.Gates.FpMul
+import Clap.Test.SoundComplete.Mirror
+import Clap.Test.SoundComplete.Gates
+import Clap.Test.SoundComplete.FpMul
 import Clap.Compiler.toR1CS
 import Clap.Compiler.Compile
 import Clap.Compiler.Opt
@@ -32,6 +40,7 @@ import Clap.Compiler.Opt
 | `Clap/Lang/` | the gadget library: `Gate/`, then `Core/`, then `Poseidon/`, then `Data/` (hash-to-field and the Fiat–Shamir string checks included) |
 | `Clap/Keyless/` | the Aptos Keyless application |
 | `Clap/Examples/` | worked end-to-end programs |
+| `Clap/SoundComplete/` | soundness and completeness of the compiler against the model |
 | `Clap/Test/` | executable checks of the back end |
 | `old/` | the previous `Option`/`ZMod` model, kept as reference and never built |
 -/

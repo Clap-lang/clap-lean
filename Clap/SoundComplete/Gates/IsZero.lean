@@ -1,0 +1,40 @@
+import Clap.SoundComplete.Gates.Basic
+
+namespace Clap.SoundComplete
+
+variable {p : ℕ} [Fact p.Prime] {σ σ' : HashConsSt p} {s s' : ℕ} {e o : ExprRef}
+  {rows : Array ExprRef}
+
+/-- If the operand has value `val e` and the rows hold then slot `s + 1` holds whether it is 0. -/
+theorem isZero_sound (hrun : (ConstraintSystem.isZero #[] s e).run σ = ((o, rows, s'), σ'))
+    (Γ : VarStore p) (val : ExprRef → ZMod p) : GateSound Γ σ σ' s (.isZero e) val rows := by
+  sorry
+
+/-- If the operand has value `val e` and the block holds its inverse and flag then the rows hold. -/
+theorem isZero_complete (hrun : (ConstraintSystem.isZero #[] s e).run σ = ((o, rows, s'), σ'))
+    (Γ : VarStore p) (val : ExprRef → ZMod p) : GateComplete Γ σ σ' s (.isZero e) val rows := by
+  sorry
+
+/-- The builder extends the heap and takes two slots, and its rows read the operand and them. -/
+theorem isZero_valid (hrun : (ConstraintSystem.isZero #[] s e).run σ = ((o, rows, s'), σ')) :
+    Ext σ σ' ∧ s' = s + ConstraintSystem.gateSlots (.isZero e) ∧
+      ((∀ x ∈ WitnessGenerator.gateArgs (.isZero e), x < σ.size) →
+        (∀ c ∈ rows, c < σ'.size) ∧ ∀ c ∈ rows, ∀ x ∈ ⦃c, σ'⦄.varSet,
+          (s ≤ x ∧ x < s + ConstraintSystem.gateSlots (.isZero e)) ∨
+            ∃ a ∈ WitnessGenerator.gateArgs (.isZero e), x ∈ ⦃a, σ⦄.varSet) := by
+  sorry
+
+/-- The builder appends its rows to the rows it is given. -/
+theorem isZero_frame (hrun : (ConstraintSystem.isZero #[] s e).run σ = ((o, rows, s'), σ'))
+    (cs : Array ExprRef) :
+    (ConstraintSystem.isZero cs s e).run σ = ((o, cs ++ rows, s'), σ') := by
+  sorry
+
+/-- From a cache that holds the operand's value, the witness generator writes the honest block. -/
+theorem isZero_witness {cache : ValueCache p} {val : ExprRef → ZMod p}
+    (hc : ∀ x ∈ WitnessGenerator.gateArgs (.isZero e), cache[x]? = some (some (val x)))
+    (trace : Array (ZMod p)) :
+    WitnessGenerator.isZeroUnsafe cache trace e = trace ++ gateWitness (.isZero e) val := by
+  sorry
+
+end Clap.SoundComplete
