@@ -69,6 +69,37 @@ theorem MonotonicSpec.of_wellFormed {m : HashConsM p α} {σ : HashConsSt p} (h 
     MonotonicSpec m σ fun _ _ ↦ True :=
   ⟨isPrefixOf_of_wellFormed h, trivial⟩
 
+/-- `P` survives heap growth. -/
+def Monotonic (P : HashConsSt p → Prop) : Prop := ∀ σ σ', MonotonicExt σ σ' → P σ → P σ'
+
+/-- A `mapM` whose steps meet a stable postcondition meets it for every element. -/
+theorem MonotonicSpec.mapM {f : α → HashConsM p β} {P : HashConsSt p → α → Prop}
+    {R : HashConsSt p → β → α → Prop} (hP : ∀ x, Monotonic (P · x))
+    (hR : ∀ r x, Monotonic (R · r x))
+    (hf : ∀ x σ, P σ x → MonotonicSpec (f x) σ fun σ' r ↦ R σ' r x) :
+    ∀ (l : List α) (σ : HashConsSt p), (∀ x ∈ l, P σ x) →
+      MonotonicSpec (l.mapM f) σ fun σ' rs ↦ List.Forall₂ (R σ') rs l
+  | [], _, _ => .pure .nil
+  | x :: xs, σ, hl => by
+    rw [List.mapM_cons]
+    refine (hf x σ (hl x (.head _))).bind fun σ₁ r hx₁ hr ↦ ?_
+    refine (MonotonicSpec.mapM hP hR hf xs σ₁ fun y hy ↦ hP y _ _ hx₁ (hl y (.tail _ hy))).bind
+      fun σ₂ rs hx₂ hrs ↦ ?_
+    exact .pure (.cons (hR r x _ _ hx₂ hr) hrs)
+
+/-- A `foldrM` whose steps keep an invariant keeps it, given stable facts about the elements. -/
+theorem MonotonicSpec.foldrM {f : α → β → HashConsM p β} {P : HashConsSt p → α → Prop}
+    (I : HashConsSt p → List α → β → Prop) (hP : ∀ x, Monotonic (P · x))
+    (hf : ∀ x xs b σ, P σ x → I σ xs b → MonotonicSpec (f x b) σ fun σ' b' ↦ I σ' (x :: xs) b') :
+    ∀ (l : List α) (init : β) (σ : HashConsSt p), (∀ x ∈ l, P σ x) → I σ [] init →
+      MonotonicSpec (l.foldrM f init) σ fun σ' b ↦ I σ' l b
+  | [], _, _, _, hi => .pure hi
+  | x :: xs, init, σ, hl, hi => by
+    rw [List.foldrM_cons]
+    refine (MonotonicSpec.foldrM I hP hf xs init σ (fun y hy ↦ hl y (.tail _ hy)) hi).bind
+      fun σ₁ b hx₁ hb ↦ ?_
+    exact hf x xs b σ₁ (hP x _ _ hx₁ (hl x (.head _))) hb
+
 theorem spec_mkConstant (Γ : VarStore p) (c : ZMod p) (σ : HashConsSt p) :
     MonotonicSpec (mkConstant c) σ fun σ' r ↦ HasVal Γ σ' r (some c) :=
   ⟨isPrefixOf_of_wellFormed wellFormed_mkConstant, getResult_lt_getHashConsState_size_mkConstant,

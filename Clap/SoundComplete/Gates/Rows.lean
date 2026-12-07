@@ -67,6 +67,23 @@ theorem forall₂_zero_iff {σ : HashConsSt p} :
   | _ :: _, _ :: _, .cons h t => by
     simp only [List.forall_mem_cons, h.2, forall₂_zero_iff t]
 
+/-- Two `Forall₂` facts that meet at a middle list give one between the outer lists. -/
+theorem forall₂_comp {α β γ : Type} {R : γ → α → Prop} {S : α → β → Prop} {T : γ → β → Prop}
+    (hRST : ∀ r a b, R r a → S a b → T r b) :
+    ∀ {rs : List γ} {as : List α} {bs : List β},
+      List.Forall₂ R rs as → List.Forall₂ S as bs → List.Forall₂ T rs bs
+  | [], [], [], .nil, .nil => .nil
+  | _ :: _, _ :: _, _ :: _, .cons h₁ t₁, .cons h₂ t₂ =>
+    .cons (hRST _ _ _ h₁ h₂) (forall₂_comp hRST t₁ t₂)
+
+/-- Each element of the left list of a `Forall₂` is related to some element. -/
+theorem forall₂_left_mem {α β : Type} {R : α → β → Prop} :
+    ∀ {l : List α} {m : List β}, List.Forall₂ R l m → ∀ x ∈ l, ∃ y, R x y
+  | _ :: _, _ :: _, .cons h t, x, hx => by
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact ⟨_, h⟩
+    · exact forall₂_left_mem t x hx
+
 end Rows
 
 end Clap.SoundComplete
