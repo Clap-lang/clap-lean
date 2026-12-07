@@ -100,6 +100,42 @@ theorem MonotonicSpec.foldrM {f : α → β → HashConsM p β} {P : HashConsSt 
       fun σ₁ b hx₁ hb ↦ ?_
     exact hf x xs b σ₁ (hP x _ _ hx₁ (hl x (.head _))) hb
 
+/-- A `Vector.ofFnM` whose steps meet a stable postcondition meets it at every index. -/
+theorem MonotonicSpec.ofFnM {R : HashConsSt p → α → ℕ → Prop} (hR : ∀ r i, Monotonic (R · r i)) :
+    ∀ {n : ℕ} (f : Fin n → HashConsM p α), (∀ i σ, MonotonicSpec (f i) σ fun σ' r ↦ R σ' r i) →
+      ∀ σ, MonotonicSpec (Vector.ofFnM f) σ fun σ' v ↦ ∀ i : Fin n, R σ' v[i] i
+  | 0, _, _, σ => by
+    rw [Vector.ofFnM_zero]
+    exact .pure fun i ↦ i.elim0
+  | n + 1, f, hf, σ => by
+    rw [Vector.ofFnM_succ]
+    refine (MonotonicSpec.ofFnM hR (fun i ↦ f i.castSucc) (fun i ↦ hf i.castSucc) σ).bind
+      fun σ₁ as hx₁ has ↦ ?_
+    refine (hf (Fin.last n) σ₁).bind fun σ₂ a hx₂ ha ↦ .pure fun i ↦ ?_
+    simp only [Fin.getElem_fin, Vector.getElem_push]
+    split
+    · exact hR _ _ _ _ hx₂ (has ⟨i, ‹_›⟩)
+    · obtain rfl : i = Fin.last n := Fin.ext (by have := i.isLt; simp; omega)
+      exact ha
+
+/-- A `dite` whose branches bind into the same continuation meets what the continuation meets
+after either branch. -/
+theorem MonotonicSpec.dite_bind {c : Prop} [Decidable c] {m₁ : c → HashConsM p α}
+    {m₂ : ¬c → HashConsM p α} {f : α → HashConsM p β} {σ : HashConsSt p}
+    {Q : HashConsSt p → α → Prop} {R : HashConsSt p → β → Prop}
+    (h₁ : ∀ h, MonotonicSpec (m₁ h) σ Q) (h₂ : ∀ h, MonotonicSpec (m₂ h) σ Q)
+    (hf : ∀ σ' a, MonotonicExt σ σ' → Q σ' a → MonotonicSpec (f a) σ' R) :
+    MonotonicSpec (if h : c then m₁ h >>= f else m₂ h >>= f) σ R := by
+  split
+  · exact (h₁ _).bind hf
+  · exact (h₂ _).bind hf
+
+/-- Two specs of one action give the spec of their conjunction. -/
+theorem MonotonicSpec.and {m : HashConsM p α} {σ : HashConsSt p} {Q R : HashConsSt p → α → Prop}
+    (h₁ : MonotonicSpec m σ Q) (h₂ : MonotonicSpec m σ R) :
+    MonotonicSpec m σ fun σ' a ↦ Q σ' a ∧ R σ' a :=
+  ⟨h₁.1, h₁.2, h₂.2⟩
+
 theorem spec_mkConstant (Γ : VarStore p) (c : ZMod p) (σ : HashConsSt p) :
     MonotonicSpec (mkConstant c) σ fun σ' r ↦ HasVal Γ σ' r (some c) :=
   ⟨isPrefixOf_of_wellFormed wellFormed_mkConstant, getResult_lt_getHashConsState_size_mkConstant,
@@ -165,6 +201,11 @@ variable {S : Set ℕ}
 theorem VarsIn.mono {σ σ' : HashConsSt p} {r : ExprRef} (h : VarsIn σ r S)
     (hx : MonotonicExt σ σ') : VarsIn σ' r S :=
   ⟨hx.lt_size h.1, by rw [varSet.varSet_mk_eq_of_prefix h.1 hx]; exact h.2⟩
+
+/-- A ref that reads only variables of `S` reads only variables of a larger set. -/
+theorem VarsIn.subset {σ : HashConsSt p} {r : ExprRef} {T : Set ℕ} (h : VarsIn σ r S)
+    (hST : S ⊆ T) : VarsIn σ r T :=
+  ⟨h.1, h.2.trans hST⟩
 
 /-- A constant reads no variable. -/
 theorem spec_mkConstant_vars (c : ZMod p) (σ : HashConsSt p) :
