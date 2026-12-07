@@ -22,7 +22,7 @@ theorem num2bits_complete
 /-- extends the heap and takes `w` slots, and its rows read the operand and them. -/
 theorem num2bits_valid
     (hrun : (ConstraintSystem.num2bits #[] s w e).run σ = ((bits, rows, s'), σ')) :
-    Ext σ σ' ∧ s' = s + ConstraintSystem.gateSlots (.num2bits w e) ∧
+    MonotonicExt σ σ' ∧ s' = s + ConstraintSystem.gateSlots (.num2bits w e) ∧
       ((∀ x ∈ WitnessGenerator.gateArgs (.num2bits w e), x < σ.size) →
         (∀ c ∈ rows, c < σ'.size) ∧ ∀ c ∈ rows, ∀ x ∈ ⦃c, σ'⦄.varSet,
           (s ≤ x ∧ x < s + ConstraintSystem.gateSlots (.num2bits w e)) ∨

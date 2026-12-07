@@ -22,7 +22,7 @@ theorem fpMul_complete
 
 /-- extends the heap and takes its slots, and its rows read the limbs and the slots. -/
 theorem fpMul_valid (hrun : (ConstraintSystem.fpMul #[] s w k a b p').run σ = ((r, rows, s'), σ')) :
-    Ext σ σ' ∧ s' = s + ConstraintSystem.gateSlots (.fpmul w k a b p') ∧
+    MonotonicExt σ σ' ∧ s' = s + ConstraintSystem.gateSlots (.fpmul w k a b p') ∧
       ((∀ x ∈ WitnessGenerator.gateArgs (.fpmul w k a b p'), x < σ.size) →
         (∀ c ∈ rows, c < σ'.size) ∧ ∀ c ∈ rows, ∀ x ∈ ⦃c, σ'⦄.varSet,
           (s ≤ x ∧ x < s + ConstraintSystem.gateSlots (.fpmul w k a b p')) ∨

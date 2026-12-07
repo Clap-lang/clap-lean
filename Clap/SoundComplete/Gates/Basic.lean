@@ -10,8 +10,8 @@ variable {p : ℕ}
 
 /-! ### Values in a growing heap -/
 
-/-- `σ'` extends `σ`. -/
-def Ext (σ σ' : HashConsSt p) : Prop := σ.exprs.isPrefixOf σ'.exprs = true
+/-- `σ'` extends `σ` by appending nodes. -/
+def MonotonicExt (σ σ' : HashConsSt p) : Prop := σ.exprs.isPrefixOf σ'.exprs = true
 
 /-- `e` is a ref of `σ` with value `v` under `Γ`. -/
 def HasVal (Γ : VarStore p) (σ : HashConsSt p) (e : ExprRef) (v : Option (ZMod p)) : Prop :=
@@ -107,7 +107,7 @@ theorem rowsHold_append {Γ : VarStore p} {σ : HashConsSt p} {rows rows' : Arra
   simp only [RowsHold, Array.mem_append, or_imp, forall_and]
 
 theorem RowsHold.mono {Γ : VarStore p} {σ σ' : HashConsSt p} {rows : Array ExprRef}
-    (h : RowsHold Γ σ rows) (hx : Ext σ σ') : RowsHold Γ σ' rows := fun c hc ↦ by
+    (h : RowsHold Γ σ rows) (hx : MonotonicExt σ σ') : RowsHold Γ σ' rows := fun c hc ↦ by
   have hc' := h c hc
   rw [eval_eq_some_of_wellFormed_of_isPrefixOf (lt_of_eval_eq_some hc') hx]
   exact hc'
