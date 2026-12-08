@@ -8,6 +8,7 @@ namespace Clap.Test.SoundComplete.FpMul
 open Clap.SoundComplete Clap.Test.SoundComplete HashConsM ConstraintSystem
 open WitnessGenerator (toCompPoly polyMult rangeCheckInputs allocRangeCheckedUnsafe
   allocUncheckedUnsafe checkCarryZeroUnsafe checkLtUnsafe)
+open EvalSt (limbsVal FpmulHolds)
 
 variable {p : ℕ}
 

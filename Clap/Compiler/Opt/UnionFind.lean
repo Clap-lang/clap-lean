@@ -244,7 +244,7 @@ def gateSweep (circuit : Circuit) (σ : HashConsSt p) (numInputs : ℕ) (θ : Su
   let (θ, changed, _) :=
     foldIdx circuit (θ, false, ({} : Keys p), ({} : Repeats), ({} : Widths), numInputs + 1)
       fun (θ, changed, keys, reps, widths, start) gate _ ↦
-        let args := WitnessGenerator.gateArgs gate
+        let args := Gate.args gate
         let hi := min σ.size (args.foldl (fun m r ↦ max m (r + 1)) 0)
         let (keys, θ) := foldRange keys.ids.size hi (keys, θ) (walkNode σ one)
         let n := gateSlots gate

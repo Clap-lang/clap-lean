@@ -28,6 +28,14 @@ def exprs (gate : Gate) : Finset ExprRef :=
   | .fpmul _ _ a b p' => a.toList.toFinset ∪ b.toList.toFinset ∪ p'.toList.toFinset
   | .eq0 e | .share e | .isZero e | .num2bits _ e => {e}
 
+/-- The expressions a gate reads. -/
+def args : Gate → List ExprRef
+  | .eq0 e | .share e | .isZero e | .num2bits _ e => [e]
+  | .fpmul _ _ a b p' => a.toList ++ b.toList ++ p'.toList
+
+lemma exprs_eq_toFinset_args {g : Gate} : g.exprs = g.args.toFinset := by
+  cases g <;> simp [exprs, args]
+
 section
 
 variable {ref : ℕ} {σ : HashConsSt p} {e : Expr p}

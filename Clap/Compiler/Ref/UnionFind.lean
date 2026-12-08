@@ -25,11 +25,11 @@ def evalGateRef (σ : HashConsSt p) (gate : Gate) (values : List (ExprRef × ZMo
 open SoundComplete in
 /-- With every operand below `hi` and held by the cache, `runStep` from `hi` writes the witness. -/
 theorem runStep_seed (σ : HashConsSt p) {g : Gate} {c : ValueCache p} {hi : ℕ}
-    {val : ExprRef → ZMod p} (hc : ∀ e ∈ WitnessGenerator.gateArgs g, c[e]? = some (some (val e)))
-    (hlt : ∀ e ∈ WitnessGenerator.gateArgs g, e < hi) :
+    {val : ExprRef → ZMod p} (hc : ∀ e ∈ Gate.args g, c[e]? = some (some (val e)))
+    (hlt : ∀ e ∈ Gate.args g, e < hi) :
     (WitnessGenerator.runStep (c, hi, #[]) (g, 0)).run.run σ =
       (.ok (c, max hi (argsEnd g), #[] ++ gateWitness g val), σ) := by
-  have hany : (WitnessGenerator.gateArgs g).any (fun e ↦ (c[e]?).join.isNone) = false :=
+  have hany : (Gate.args g).any (fun e ↦ (c[e]?).join.isNone) = false :=
     List.any_eq_false.mpr fun e he ↦ by rw [hc e he]; simp
   have hs : stepCache σ #[] c hi g = c := by
     simp only [stepCache, fillCache_empty σ #[] c (argsEnd_le hlt), hany, Bool.false_eq_true,
@@ -43,10 +43,10 @@ open SoundComplete in
 theorem evalGateRef_eq_evalGate (σ : HashConsSt p) {g : Gate} {values : List (ExprRef × ZMod p)}
     {val : ExprRef → ZMod p} (hg : ∀ w k a b p', g ≠ .fpmul w k a b p')
     (hv : ∀ x ∈ values, x.2 = val x.1)
-    (hargs : ∀ e ∈ WitnessGenerator.gateArgs g, ∃ v, (e, v) ∈ values) :
+    (hargs : ∀ e ∈ Gate.args g, ∃ v, (e, v) ∈ values) :
     evalGateRef σ g values = some (evalGate g values) := by
   rw [evalGate_eq_gateWitness hv hargs]
-  have hval : ∀ e ∈ WitnessGenerator.gateArgs g, ∀ x ∈ values, x.1 = e → x.2 = val e :=
+  have hval : ∀ e ∈ Gate.args g, ∀ x ∈ values, x.1 = e → x.2 = val e :=
     fun _ _ x hx hxe ↦ by rw [← hxe]; exact hv x hx
   cases g with
   | fpmul w k a b p' => exact absurd rfl (hg w k a b p')

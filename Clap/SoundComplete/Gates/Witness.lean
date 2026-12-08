@@ -7,7 +7,7 @@ import Clap.Compiler.Opt.UnionFind
 
 namespace Clap.SoundComplete
 
-open WitnessGenerator (gateArgs fillCache runStep)
+open WitnessGenerator (fillCache runStep)
 
 variable {p : ℕ}
 
@@ -30,15 +30,15 @@ theorem run_get_bind {α : Type} (k : HashConsSt p → ExceptT String (HashConsM
 def stepCache (σ : HashConsSt p) (trace : Array (ZMod p)) (cache : ValueCache p) (done : ℕ)
     (g : Gate) : ValueCache p :=
   let c := fillCache σ trace cache done (argsEnd g)
-  if (gateArgs g).any fun e ↦ (c[e]?).join.isNone then fillCache σ trace c 0 (argsEnd g) else c
+  if (Gate.args g).any fun e ↦ (c[e]?).join.isNone then fillCache σ trace c 0 (argsEnd g) else c
 
 /-- Filling an empty range leaves the cache as it is. -/
 theorem fillCache_empty (σ : HashConsSt p) (s : Array (ZMod p)) (c : ValueCache p) {lo hi : ℕ}
     (h : hi ≤ lo) : fillCache σ s c lo hi = c := by
   simp [fillCache, Nat.sub_eq_zero_of_le h]
 
-theorem argsEnd_le {g : Gate} {n : ℕ} (h : ∀ e ∈ gateArgs g, e < n) : argsEnd g ≤ n := by
-  cases hm : (gateArgs g).max? with
+theorem argsEnd_le {g : Gate} {n : ℕ} (h : ∀ e ∈ Gate.args g, e < n) : argsEnd g ≤ n := by
+  cases hm : (Gate.args g).max? with
   | none => simp [argsEnd, hm]
   | some m =>
     simp only [argsEnd, hm]
@@ -48,7 +48,7 @@ variable [Fact p.Prime]
 
 /-- From a cache that holds the operand values, the witness generator writes the honest witness. -/
 theorem gateWitness_of_cache {cache : ValueCache p} {g : Gate} {val : ExprRef → ZMod p}
-    (hc : ∀ e ∈ gateArgs g, cache[e]? = some (some (val e))) (trace : Array (ZMod p)) :
+    (hc : ∀ e ∈ Gate.args g, cache[e]? = some (some (val e))) (trace : Array (ZMod p)) :
     WitnessGenerator.gateWitness cache trace g = trace ++ gateWitness g val := by
   cases g with
   | eq0 e => exact eq0_witness hc trace
@@ -59,8 +59,8 @@ theorem gateWitness_of_cache {cache : ValueCache p} {g : Gate} {val : ExprRef �
 
 /-- The witness reads `val` only at the operands. -/
 theorem gateWitness_congr {g : Gate} {val val' : ExprRef → ZMod p}
-    (h : ∀ e ∈ gateArgs g, val e = val' e) : gateWitness g val = gateWitness g val' := by
-  have hc : ∀ e ∈ gateArgs g, (valCache val (argsEnd g))[e]? = some (some (val' e)) :=
+    (h : ∀ e ∈ Gate.args g, val e = val' e) : gateWitness g val = gateWitness g val' := by
+  have hc : ∀ e ∈ Gate.args g, (valCache val (argsEnd g))[e]? = some (some (val' e)) :=
     fun e he ↦ by rw [getElem?_valCache_argsEnd he, h e he]
   show WitnessGenerator.gateWitness (valCache val (argsEnd g)) #[] g = gateWitness g val'
   rw [gateWitness_of_cache hc, Array.empty_append]
@@ -69,11 +69,11 @@ theorem gateWitness_congr {g : Gate} {val val' : ExprRef → ZMod p}
 the heap. -/
 theorem runStep_witness {cache : ValueCache p} {done i : ℕ} {trace : Array (ZMod p)} {g : Gate}
     {σ : HashConsSt p} {val : ExprRef → ZMod p}
-    (hc : ∀ e ∈ gateArgs g, (stepCache σ trace cache done g)[e]? = some (some (val e))) :
+    (hc : ∀ e ∈ Gate.args g, (stepCache σ trace cache done g)[e]? = some (some (val e))) :
     (runStep (cache, done, trace) (g, i)).run.run σ =
       (.ok (stepCache σ trace cache done g, max done (argsEnd g), trace ++ gateWitness g val),
         σ) := by
-  have hnone : ∀ e ∈ gateArgs g, ((stepCache σ trace cache done g)[e]?).join.isNone = false :=
+  have hnone : ∀ e ∈ Gate.args g, ((stepCache σ trace cache done g)[e]?).join.isNone = false :=
     fun e he ↦ by rw [hc e he]; rfl
   unfold runStep
   dsimp only
@@ -151,7 +151,7 @@ theorem lt_foldl_max (f : ℕ → ExprRef × ZMod p → ℕ) (hf : ∀ m r v, f 
 /-- unionFind's step on constant operands gives the gate's witness. -/
 theorem evalGate_eq_gateWitness {g : Gate} {values : List (ExprRef × ZMod p)}
     {val : ExprRef → ZMod p} (hv : ∀ x ∈ values, x.2 = val x.1)
-    (hargs : ∀ e ∈ gateArgs g, ∃ v, (e, v) ∈ values) :
+    (hargs : ∀ e ∈ Gate.args g, ∃ v, (e, v) ∈ values) :
     Opt.UnionFind.evalGate g values = gateWitness g val := by
   rw [← Array.empty_append (xs := gateWitness g val)]
   apply gateWitness_of_cache

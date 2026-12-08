@@ -6,6 +6,8 @@ import Clap.SoundComplete.FpMul.Computes
 
 namespace Clap.SoundComplete
 
+open EvalSt (limbsVal FpmulHolds)
+
 variable {p : ℕ}
 
 /-! ### The honest block -/
@@ -44,13 +46,13 @@ theorem fpMulUnsafe_slices [Fact p.Prime] {k : ℕ} (cache : ValueCache p) (w : 
 theorem gateWitness_fpmul_block [Fact p.Prime] {k : ℕ} (w : ℕ) (a b p' : Vector ExprRef k)
     (val : ExprRef → ZMod p) :
     gateWitness (.fpmul w k a b p') val = fpMulBlock w (a.map val) (b.map val) (p'.map val) := by
-  have hm : ∀ v : Vector ExprRef k, (∀ e ∈ v, e ∈ WitnessGenerator.gateArgs (.fpmul w k a b p')) →
+  have hm : ∀ v : Vector ExprRef k, (∀ e ∈ v, e ∈ Gate.args (.fpmul w k a b p')) →
       v.map ((valCache val (argsEnd (.fpmul w k a b p')))[·]!.get!) = v.map val :=
     fun v hv ↦ map_read fun e he ↦ getElem?_valCache_argsEnd (hv e he)
   simp only [gateWitness, WitnessGenerator.gateWitness]
-  rw [fpMulUnsafe_slices, hm a fun e he ↦ by simp [WitnessGenerator.gateArgs, he],
-    hm b fun e he ↦ by simp [WitnessGenerator.gateArgs, he],
-    hm p' fun e he ↦ by simp [WitnessGenerator.gateArgs, he]]
+  rw [fpMulUnsafe_slices, hm a fun e he ↦ by simp [Gate.args, he],
+    hm b fun e he ↦ by simp [Gate.args, he],
+    hm p' fun e he ↦ by simp [Gate.args, he]]
 
 /-! ### Slots -/
 

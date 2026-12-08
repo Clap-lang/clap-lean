@@ -300,7 +300,7 @@ def runStepRef [Fact (Nat.Prime p)] (acc : ValueCache p × ℕ × Array (ZMod p)
     ExceptT String (HashConsM p) (ValueCache p × ℕ × Array (ZMod p)) := do
   let (cache, done, trace) := acc
   let (gate, g) := gi
-  let args := gateArgs gate
+  let args := Gate.args gate
   let hi := match args.max? with
     | some m => m + 1
     | none => 0

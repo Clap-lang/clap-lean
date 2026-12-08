@@ -41,11 +41,6 @@ theorem trace_capacity_eq_gateSlots (gate : Gate) :
       omega
   | _ => rfl
 
-/-- The expressions a gate reads. -/
-def gateArgs : Gate → List ExprRef
-  | .eq0 e | .share e | .isZero e | .num2bits _ e => [e]
-  | .fpmul _ _ a b p' => a.toList ++ b.toList ++ p'.toList
-
 /-- The trace with the witness of `gate` appended, read from `cache`. -/
 def gateWitness [Fact (Nat.Prime p)] (cache : ValueCache p) (trace : Array (ZMod p)) :
     Gate → Array (ZMod p)
@@ -78,7 +73,7 @@ def runStep [Fact (Nat.Prime p)] (acc : ValueCache p × ℕ × Array (ZMod p)) (
     ExceptT String (HashConsM p) (ValueCache p × ℕ × Array (ZMod p)) := do
   let (cache, done, trace) := acc
   let (gate, g) := gi
-  let args := gateArgs gate
+  let args := Gate.args gate
   let hi := match args.max? with
     | some m => m + 1
     | none => 0

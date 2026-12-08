@@ -21,7 +21,7 @@ theorem eq0_sound (hrun : (ConstraintSystem.eq0 #[] s e).run σ = ((rows, s'), �
     (Γ : VarStore p) (val : ExprRef → ZMod p) : GateSound Γ σ σ' s (.eq0 e) val rows := by
   obtain ⟨rfl, rfl, rfl⟩ := eq0_of_run hrun
   intro hop hrows
-  have he := (hop e (by simp [WitnessGenerator.gateArgs])).2
+  have he := (hop e (by simp [Gate.args])).2
   rw [hrows e (by simp)] at he
   exact ⟨(Option.some_inj.mp he).symm, fun t ht ↦ absurd ht (by simp [Gate.numAllocStep])⟩
 
@@ -32,21 +32,21 @@ theorem eq0_complete [Fact p.Prime]
   obtain ⟨rfl, rfl, rfl⟩ := eq0_of_run hrun
   intro hop hc _ c hc'
   obtain rfl : c = e := by simpa using hc'
-  rw [(hop c (by simp [WitnessGenerator.gateArgs])).2]
+  rw [(hop c (by simp [Gate.args])).2]
   exact congrArg some hc
 
 /-- extends the heap and takes no slots, and its row reads only the operand. -/
 theorem eq0_valid (hrun : (ConstraintSystem.eq0 #[] s e).run σ = ((rows, s'), σ')) :
     MonotonicExt σ σ' ∧ s' = s + ConstraintSystem.gateSlots (.eq0 e) ∧
-      ((∀ x ∈ WitnessGenerator.gateArgs (.eq0 e), x < σ.size) →
+      ((∀ x ∈ Gate.args (.eq0 e), x < σ.size) →
         (∀ c ∈ rows, c < σ'.size) ∧ ∀ c ∈ rows, ∀ x ∈ ⦃c, σ'⦄.varSet,
           (s ≤ x ∧ x < s + ConstraintSystem.gateSlots (.eq0 e)) ∨
-            ∃ a ∈ WitnessGenerator.gateArgs (.eq0 e), x ∈ ⦃a, σ⦄.varSet) := by
+            ∃ a ∈ Gate.args (.eq0 e), x ∈ ⦃a, σ⦄.varSet) := by
   obtain ⟨rfl, rfl, rfl⟩ := eq0_of_run hrun
   refine ⟨MonotonicExt.refl _, rfl, fun hrefs ↦ valid_of_varsIn fun c hc ↦ ?_⟩
   obtain rfl : c = e := by simpa using hc
-  exact varsIn_operand (by simp [WitnessGenerator.gateArgs])
-    (hrefs c (by simp [WitnessGenerator.gateArgs]))
+  exact varsIn_operand (by simp [Gate.args])
+    (hrefs c (by simp [Gate.args]))
 
 /-- appends its row to the rows it is given. -/
 theorem eq0_frame (hrun : (ConstraintSystem.eq0 #[] s e).run σ = ((rows, s'), σ'))
@@ -56,7 +56,7 @@ theorem eq0_frame (hrun : (ConstraintSystem.eq0 #[] s e).run σ = ((rows, s'), �
 
 /-- The witness generator writes nothing for eq0. -/
 theorem eq0_witness [Fact p.Prime] {cache : ValueCache p} {val : ExprRef → ZMod p}
-    (_hc : ∀ x ∈ WitnessGenerator.gateArgs (.eq0 e), cache[x]? = some (some (val x)))
+    (_hc : ∀ x ∈ Gate.args (.eq0 e), cache[x]? = some (some (val x)))
     (trace : Array (ZMod p)) :
     WitnessGenerator.eq0 cache trace e = trace ++ gateWitness (.eq0 e) val := by
   rw [gateWitness_eq0, Array.append_empty]

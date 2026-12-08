@@ -3,6 +3,7 @@ import Clap.SoundComplete.Gates.Rows
 namespace Clap.SoundComplete
 
 open HashConsM ConstraintSystem
+open EvalSt (stepOutputs)
 
 variable {p : ℕ} {σ σ' : HashConsSt p} {s s' w : ℕ} {e : ExprRef} {bits rows : Array ExprRef}
 
@@ -342,7 +343,7 @@ theorem num2bits_sound [Fact p.Prime]
     (hrun : (ConstraintSystem.num2bits #[] s w e).run σ = ((bits, rows, s'), σ'))
     (Γ : VarStore p) (val : ExprRef → ZMod p) : GateSound Γ σ σ' s (.num2bits w e) val rows := by
   intro hop hrows
-  have he := hop e (by simp [WitnessGenerator.gateArgs])
+  have he := hop e (by simp [Gate.args])
   obtain ⟨-, -, new, hnew, hvals⟩ := (spec_num2bits #[] s w σ he).of_run hrun
   simp only [Array.empty_append] at hnew
   subst hnew
@@ -358,7 +359,7 @@ theorem num2bits_complete [Fact p.Prime]
     (hrun : (ConstraintSystem.num2bits #[] s w e).run σ = ((bits, rows, s'), σ'))
     (Γ : VarStore p) (val : ExprRef → ZMod p) : GateComplete Γ σ σ' s (.num2bits w e) val rows := by
   intro hop hstep hslots
-  have he := hop e (by simp [WitnessGenerator.gateArgs])
+  have he := hop e (by simp [Gate.args])
   obtain ⟨-, -, new, hnew, hvals⟩ := (spec_num2bits #[] s w σ he).of_run hrun
   simp only [Array.empty_append] at hnew
   subst hnew
@@ -373,14 +374,14 @@ theorem num2bits_complete [Fact p.Prime]
 theorem num2bits_valid
     (hrun : (ConstraintSystem.num2bits #[] s w e).run σ = ((bits, rows, s'), σ')) :
     MonotonicExt σ σ' ∧ s' = s + ConstraintSystem.gateSlots (.num2bits w e) ∧
-      ((∀ x ∈ WitnessGenerator.gateArgs (.num2bits w e), x < σ.size) →
+      ((∀ x ∈ Gate.args (.num2bits w e), x < σ.size) →
         (∀ c ∈ rows, c < σ'.size) ∧ ∀ c ∈ rows, ∀ x ∈ ⦃c, σ'⦄.varSet,
           (s ≤ x ∧ x < s + ConstraintSystem.gateSlots (.num2bits w e)) ∨
-            ∃ a ∈ WitnessGenerator.gateArgs (.num2bits w e), x ∈ ⦃a, σ⦄.varSet) := by
+            ∃ a ∈ Gate.args (.num2bits w e), x ∈ ⦃a, σ⦄.varSet) := by
   obtain ⟨hx, hs⟩ := (spec_num2bits_numAlloc #[] s w e σ).of_run hrun
   refine ⟨hx, by simpa [gateSlots, num2bits.numAllocStep] using hs, fun hrefs ↦ ?_⟩
   have he : VarsIn σ e (GateVars σ s (.num2bits w e)) := varsIn_operand
-    (by simp [WitnessGenerator.gateArgs]) (hrefs e (by simp [WitnessGenerator.gateArgs]))
+    (by simp [Gate.args]) (hrefs e (by simp [Gate.args]))
   obtain ⟨-, new, hnew, hrows⟩ := (spec_num2bits_vars #[] s w σ he fun i hi ↦
     slot_mem_gateVars (by omega) (by simp [gateSlots, num2bits.numAllocStep]; omega)).of_run hrun
   simp only [Array.empty_append] at hnew
@@ -399,10 +400,10 @@ theorem num2bits_frame
 
 /-- From a cache that holds the operand's value, the witness generator writes the honest witness. -/
 theorem num2bits_witness [Fact p.Prime] {cache : ValueCache p} {val : ExprRef → ZMod p}
-    (hc : ∀ x ∈ WitnessGenerator.gateArgs (.num2bits w e), cache[x]? = some (some (val x)))
+    (hc : ∀ x ∈ Gate.args (.num2bits w e), cache[x]? = some (some (val x)))
     (trace : Array (ZMod p)) :
     WitnessGenerator.num2bitsUnsafe cache trace w e = trace ++ gateWitness (.num2bits w e) val := by
   simp only [WitnessGenerator.num2bitsUnsafe, gateWitness_num2bits,
-    get!_of_getElem? (hc e (by simp [WitnessGenerator.gateArgs]))]
+    get!_of_getElem? (hc e (by simp [Gate.args]))]
 
 end Clap.SoundComplete

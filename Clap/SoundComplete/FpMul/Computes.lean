@@ -5,6 +5,8 @@ import Clap.SoundComplete.FpMul.Arith
 
 namespace Clap.SoundComplete
 
+open EvalSt (limbsVal FpmulHolds stepConstraint)
+
 variable {p w k : ℕ} {av bv pv : Vector (ZMod p) k}
 
 /-- fpmul's step gives `0 < k`, `2 ^ w ≤ p` and room in the field for the carries' range checks. -/

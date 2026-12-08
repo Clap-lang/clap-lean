@@ -3,6 +3,7 @@ import Clap.SoundComplete.Gates.Rows
 namespace Clap.SoundComplete
 
 open HashConsM ConstraintSystem
+open EvalSt (stepOutputs)
 
 variable {p : ℕ} {σ σ' : HashConsSt p} {s s' : ℕ} {e v : ExprRef} {rows : Array ExprRef}
 
@@ -45,7 +46,7 @@ theorem spec_share_vars (cs : Array ExprRef) (n : ℕ) {e : ExprRef} {S : Set �
 theorem share_sound (hrun : (ConstraintSystem.share #[] s e).run σ = ((v, rows, s'), σ'))
     (Γ : VarStore p) (val : ExprRef → ZMod p) : GateSound Γ σ σ' s (.share e) val rows := by
   intro hop hrows
-  have he := hop e (by simp [WitnessGenerator.gateArgs])
+  have he := hop e (by simp [Gate.args])
   obtain ⟨-, -, -, new, hnew, hvals⟩ := (spec_share #[] s σ he).of_run hrun
   simp only [Array.empty_append] at hnew
   subst hnew
@@ -61,7 +62,7 @@ theorem share_complete [Fact p.Prime]
     (hrun : (ConstraintSystem.share #[] s e).run σ = ((v, rows, s'), σ'))
     (Γ : VarStore p) (val : ExprRef → ZMod p) : GateComplete Γ σ σ' s (.share e) val rows := by
   intro hop _ hslots
-  have he := hop e (by simp [WitnessGenerator.gateArgs])
+  have he := hop e (by simp [Gate.args])
   obtain ⟨-, -, -, new, hnew, hvals⟩ := (spec_share #[] s σ he).of_run hrun
   simp only [Array.empty_append] at hnew
   subst hnew
@@ -73,10 +74,10 @@ theorem share_complete [Fact p.Prime]
 /-- extends the heap and takes one slot, and its row reads the operand and that slot. -/
 theorem share_valid (hrun : (ConstraintSystem.share #[] s e).run σ = ((v, rows, s'), σ')) :
     MonotonicExt σ σ' ∧ s' = s + ConstraintSystem.gateSlots (.share e) ∧
-      ((∀ x ∈ WitnessGenerator.gateArgs (.share e), x < σ.size) →
+      ((∀ x ∈ Gate.args (.share e), x < σ.size) →
         (∀ c ∈ rows, c < σ'.size) ∧ ∀ c ∈ rows, ∀ x ∈ ⦃c, σ'⦄.varSet,
           (s ≤ x ∧ x < s + ConstraintSystem.gateSlots (.share e)) ∨
-            ∃ a ∈ WitnessGenerator.gateArgs (.share e), x ∈ ⦃a, σ⦄.varSet) := by
+            ∃ a ∈ Gate.args (.share e), x ∈ ⦃a, σ⦄.varSet) := by
   have hext : MonotonicSpec (ConstraintSystem.share #[] s e) σ fun _ res ↦ res.2.2 = s + 1 := by
     unfold ConstraintSystem.share
     exact (MonotonicSpec.of_wellFormed wellFormed_mkVar).bind fun _ _ _ _ ↦
@@ -84,7 +85,7 @@ theorem share_valid (hrun : (ConstraintSystem.share #[] s e).run σ = ((v, rows,
   obtain ⟨hx, hs⟩ := hext.of_run hrun
   refine ⟨hx, hs, fun hrefs ↦ ?_⟩
   have he : VarsIn σ e (GateVars σ s (.share e)) := varsIn_operand
-    (by simp [WitnessGenerator.gateArgs]) (hrefs e (by simp [WitnessGenerator.gateArgs]))
+    (by simp [Gate.args]) (hrefs e (by simp [Gate.args]))
   obtain ⟨-, new, hnew, hrows⟩ := (spec_share_vars #[] s σ he
     (slot_mem_gateVars le_rfl (by simp [gateSlots, share.numAllocStep]))).of_run hrun
   simp only [Array.empty_append] at hnew
@@ -102,10 +103,10 @@ theorem share_frame (hrun : (ConstraintSystem.share #[] s e).run σ = ((v, rows,
 
 /-- From a cache that holds the operand's value, the witness generator writes the honest witness. -/
 theorem share_witness [Fact p.Prime] {cache : ValueCache p} {val : ExprRef → ZMod p}
-    (hc : ∀ x ∈ WitnessGenerator.gateArgs (.share e), cache[x]? = some (some (val x)))
+    (hc : ∀ x ∈ Gate.args (.share e), cache[x]? = some (some (val x)))
     (trace : Array (ZMod p)) :
     WitnessGenerator.share cache trace e = trace ++ gateWitness (.share e) val := by
   rw [gateWitness_share, WitnessGenerator.share,
-    get!_of_getElem? (hc e (by simp [WitnessGenerator.gateArgs])), Array.push_eq_append]
+    get!_of_getElem? (hc e (by simp [Gate.args])), Array.push_eq_append]
 
 end Clap.SoundComplete

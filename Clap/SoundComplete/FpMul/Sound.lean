@@ -5,6 +5,8 @@ import Clap.SoundComplete.FpMul.Arith
 
 namespace Clap.SoundComplete
 
+open EvalSt (limbsVal FpmulHolds)
+
 variable {p : ℕ} {Γ : VarStore p}
 
 /-! ### Polynomial rows -/

@@ -6,6 +6,7 @@ import Clap.Compiler.Opt.Pass
 namespace Clap.Test.SoundComplete
 
 open Clap.SoundComplete HashConsM ConstraintSystem
+open EvalSt (FpmulHolds stepConstraint stepOutputs)
 
 variable {p : ℕ}
 
@@ -94,7 +95,7 @@ theorem slotsHoldB_iff {Γ : VarStore p} {s : ℕ} {vs : Array (ZMod p)} :
 
 /-- `OperandsEval`. -/
 def operandsEvalB (Γ : VarStore p) (σ : HashConsSt p) (g : Gate) (val : ExprRef → ZMod p) : Bool :=
-  let args := (WitnessGenerator.gateArgs g).toArray
+  let args := (Gate.args g).toArray
   Opt.foldRange 0 args.size true fun ok i ↦
     ok && (decide (args[i]! < σ.size) && ([Γ, σ|args[i]!] == some (val args[i]!)))
 

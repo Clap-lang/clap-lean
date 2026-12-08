@@ -13,11 +13,11 @@ variable {p : ℕ}
 /-- The variables the rows of `g` at slot `s` may read, which are its block's slots and its
 operands' variables. -/
 def GateVars (σ : HashConsSt p) (s : ℕ) (g : Gate) : Set ℕ :=
-  {x | (s ≤ x ∧ x < s + gateSlots g) ∨ ∃ a ∈ WitnessGenerator.gateArgs g, x ∈ ⦃a, σ⦄.varSet}
+  {x | (s ≤ x ∧ x < s + gateSlots g) ∨ ∃ a ∈ Gate.args g, x ∈ ⦃a, σ⦄.varSet}
 
 /-- An operand in range reads only variables of its gate. -/
 theorem varsIn_operand {σ : HashConsSt p} {s : ℕ} {g : Gate} {e : ExprRef}
-    (he : e ∈ WitnessGenerator.gateArgs g) (hlt : e < σ.size) : VarsIn σ e (GateVars σ s g) :=
+    (he : e ∈ Gate.args g) (hlt : e < σ.size) : VarsIn σ e (GateVars σ s g) :=
   ⟨hlt, fun _ hx ↦ .inr ⟨e, he, hx⟩⟩
 
 /-- A slot of the block is a variable of its gate. -/
@@ -30,7 +30,7 @@ theorem slot_mem_gateVars {σ : HashConsSt p} {s x : ℕ} {g : Gate} (h₁ : s �
 theorem valid_of_varsIn {σ σ' : HashConsSt p} {s : ℕ} {g : Gate} {rows : Array ExprRef}
     (h : ∀ c ∈ rows, VarsIn σ' c (GateVars σ s g)) :
     (∀ c ∈ rows, c < σ'.size) ∧ ∀ c ∈ rows, ∀ x ∈ ⦃c, σ'⦄.varSet,
-      (s ≤ x ∧ x < s + gateSlots g) ∨ ∃ a ∈ WitnessGenerator.gateArgs g, x ∈ ⦃a, σ⦄.varSet :=
+      (s ≤ x ∧ x < s + gateSlots g) ∨ ∃ a ∈ Gate.args g, x ∈ ⦃a, σ⦄.varSet :=
   ⟨fun c hc ↦ (h c hc).1, fun c hc _ hx ↦ (h c hc).2 hx⟩
 
 /-! ### Values of rows -/

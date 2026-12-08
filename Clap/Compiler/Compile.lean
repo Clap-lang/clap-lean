@@ -264,7 +264,7 @@ def firstUnallocatedRead (circuit : Circuit) (σ : HashConsSt p) (numInputs : Na
     match found with
     | some _ => (found, allocated)
     | none =>
-      let bad := (WitnessGenerator.gateArgs gate).find? fun e ↦
+      let bad := (Gate.args gate).find? fun e ↦
         match (maxVar[e]?).join with
         | some v => allocated ≤ v
         | none => false

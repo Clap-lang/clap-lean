@@ -3,6 +3,7 @@ import Clap.SoundComplete.Gates.Rows
 namespace Clap.SoundComplete
 
 open HashConsM ConstraintSystem
+open EvalSt (stepOutputs)
 
 variable {p : ℕ} {σ σ' : HashConsSt p} {s s' : ℕ} {e o : ExprRef} {rows : Array ExprRef}
 
@@ -53,7 +54,7 @@ theorem isZero_sound [Fact p.Prime]
     (hrun : (ConstraintSystem.isZero #[] s e).run σ = ((o, rows, s'), σ'))
     (Γ : VarStore p) (val : ExprRef → ZMod p) : GateSound Γ σ σ' s (.isZero e) val rows := by
   intro hop hrows
-  have he := hop e (by simp [WitnessGenerator.gateArgs])
+  have he := hop e (by simp [Gate.args])
   obtain ⟨-, -, -, new, hnew, hvals⟩ := (spec_isZero #[] s σ he).of_run hrun
   simp only [Array.empty_append] at hnew
   subst hnew
@@ -76,7 +77,7 @@ theorem isZero_complete [Fact p.Prime]
     (hrun : (ConstraintSystem.isZero #[] s e).run σ = ((o, rows, s'), σ'))
     (Γ : VarStore p) (val : ExprRef → ZMod p) : GateComplete Γ σ σ' s (.isZero e) val rows := by
   intro hop _ hslots
-  have he := hop e (by simp [WitnessGenerator.gateArgs])
+  have he := hop e (by simp [Gate.args])
   obtain ⟨-, -, -, new, hnew, hvals⟩ := (spec_isZero #[] s σ he).of_run hrun
   simp only [Array.empty_append] at hnew
   subst hnew
@@ -102,14 +103,14 @@ theorem spec_isZero_numAlloc (cs : Array ExprRef) (n : ℕ) (e : ExprRef) (σ : 
 /-- extends the heap and takes two slots, and its rows read the operand and them. -/
 theorem isZero_valid (hrun : (ConstraintSystem.isZero #[] s e).run σ = ((o, rows, s'), σ')) :
     MonotonicExt σ σ' ∧ s' = s + ConstraintSystem.gateSlots (.isZero e) ∧
-      ((∀ x ∈ WitnessGenerator.gateArgs (.isZero e), x < σ.size) →
+      ((∀ x ∈ Gate.args (.isZero e), x < σ.size) →
         (∀ c ∈ rows, c < σ'.size) ∧ ∀ c ∈ rows, ∀ x ∈ ⦃c, σ'⦄.varSet,
           (s ≤ x ∧ x < s + ConstraintSystem.gateSlots (.isZero e)) ∨
-            ∃ a ∈ WitnessGenerator.gateArgs (.isZero e), x ∈ ⦃a, σ⦄.varSet) := by
+            ∃ a ∈ Gate.args (.isZero e), x ∈ ⦃a, σ⦄.varSet) := by
   obtain ⟨hx, hs⟩ := (spec_isZero_numAlloc #[] s e σ).of_run hrun
   refine ⟨hx, hs, fun hrefs ↦ ?_⟩
   have he : VarsIn σ e (GateVars σ s (.isZero e)) := varsIn_operand
-    (by simp [WitnessGenerator.gateArgs]) (hrefs e (by simp [WitnessGenerator.gateArgs]))
+    (by simp [Gate.args]) (hrefs e (by simp [Gate.args]))
   obtain ⟨-, new, hnew, hrows⟩ := (spec_isZero_vars #[] s σ he
     (slot_mem_gateVars le_rfl (by simp [gateSlots, isZero.numAllocStep]))
     (slot_mem_gateVars (by omega) (by simp [gateSlots, isZero.numAllocStep]))).of_run hrun
@@ -128,11 +129,11 @@ theorem isZero_frame (hrun : (ConstraintSystem.isZero #[] s e).run σ = ((o, row
 
 /-- From a cache that holds the operand's value, the witness generator writes the honest witness. -/
 theorem isZero_witness [Fact p.Prime] {cache : ValueCache p} {val : ExprRef → ZMod p}
-    (hc : ∀ x ∈ WitnessGenerator.gateArgs (.isZero e), cache[x]? = some (some (val x)))
+    (hc : ∀ x ∈ Gate.args (.isZero e), cache[x]? = some (some (val x)))
     (trace : Array (ZMod p)) :
     WitnessGenerator.isZeroUnsafe cache trace e = trace ++ gateWitness (.isZero e) val := by
   simp only [WitnessGenerator.isZeroUnsafe, gateWitness_isZero,
-    get!_of_getElem? (hc e (by simp [WitnessGenerator.gateArgs])), beq_iff_eq]
+    get!_of_getElem? (hc e (by simp [Gate.args])), beq_iff_eq]
   rfl
 
 end Clap.SoundComplete

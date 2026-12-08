@@ -352,16 +352,6 @@ variable {p pc numAlloc : ℕ} {σ : HashConsSt p} {constraints constraints1 con
          {varStore : VarStore p} {circuit : Circuit} {e! : ExprRef} {gate : Gate}
          {st : EvalSt p}
 
-@[ext, grind ext]
-lemma ext {p : ℕ} {r1 r2 : EvalSt p}
-  (h_numAlloc : r1.numAlloc = r2.numAlloc)
-  (h_varStore : r1.varStore = r2.varStore)
-  (h_constraints : r1.constraints = r2.constraints)
-:
-  r1 = r2
-:= by
-  grind [cases EvalSt]
-
 lemma evalInOrder_numAlloc_independent_of_constraints
 :
   (circuit.evalInOrder σ ⟨numAlloc, varStore, constraints1⟩).numAlloc =

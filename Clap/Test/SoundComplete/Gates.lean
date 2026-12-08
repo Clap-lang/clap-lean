@@ -5,6 +5,7 @@ import Clap.Test.SoundComplete.Mirror
 namespace Clap.Test.SoundComplete.Gates
 
 open Clap.SoundComplete Clap.Test.SoundComplete HashConsM ConstraintSystem
+open EvalSt (stepConstraint)
 
 variable {p : ℕ}
 

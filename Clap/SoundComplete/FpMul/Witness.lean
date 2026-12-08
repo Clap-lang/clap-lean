@@ -5,6 +5,7 @@ import Clap.SoundComplete.Gates.Witness
 namespace Clap.SoundComplete
 
 open WitnessGenerator (runStep)
+open EvalSt (stepConstraint)
 
 variable {p : ℕ} {σ σ' σw : HashConsSt p} {trace : Array (ZMod p)} {cache : ValueCache p}
   {done i w k s' : ℕ} {a b p' r : Vector ExprRef k} {rows : Array ExprRef} {Γ : VarStore p}
@@ -14,7 +15,7 @@ variable {p : ℕ} {σ σ' σw : HashConsSt p} {trace : Array (ZMod p)} {cache :
 holds the new trace. -/
 theorem runStep_fpmul_rows [Fact p.Prime]
     (hrun : (ConstraintSystem.fpMul #[] trace.size w k a b p').run σ = ((r, rows, s'), σ'))
-    (hc : ∀ e ∈ WitnessGenerator.gateArgs (.fpmul w k a b p'),
+    (hc : ∀ e ∈ Gate.args (.fpmul w k a b p'),
       (stepCache σw trace cache done (.fpmul w k a b p'))[e]? = some (some (val e)))
     (hop : OperandsEval Γ σ (.fpmul w k a b p') val)
     (hstep : stepConstraint (.fpmul w k a b p') val)

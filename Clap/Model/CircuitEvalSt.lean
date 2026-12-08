@@ -659,6 +659,207 @@ lemma exists_varStore_step_eq_insertMany
 
 end step
 
+@[ext, grind ext]
+lemma ext {p : ℕ} {r1 r2 : EvalSt p}
+  (h_numAlloc : r1.numAlloc = r2.numAlloc)
+  (h_varStore : r1.varStore = r2.varStore)
+  (h_constraints : r1.constraints = r2.constraints)
+:
+  r1 = r2
+:= by
+  grind [cases EvalSt]
+
+lemma assertAllocated_eq_addConstraint {k} {es : Vector (Expr p) k} :
+  st.assertAllocated es = st.addConstraint (∀ e ∈ es, e ∈ st) := rfl
+
+section stepValues
+
+/-! The step's constraint and outputs as functions of its operands' values. -/
+
+/-- The number that limbs of `w` bits stand for. -/
+abbrev limbsVal (w : ℕ) {k : ℕ} (v : Vector (ZMod p) k) : ℕ :=
+  ∑ i : Fin k, v[i].val * (2 ^ w) ^ i.val
+
+/-- What fpmul's step asserts on the values of its limbs. -/
+def FpmulHolds (w k : ℕ) (av bv pv : Vector (ZMod p) k) : Prop :=
+  (∀ x ∈ av, x.val < 2 ^ w) ∧ (∀ x ∈ bv, x.val < 2 ^ w) ∧ (∀ x ∈ pv, x.val < 2 ^ w) ∧
+    0 < limbsVal w pv ∧ limbsVal w av * limbsVal w bv < limbsVal w pv * (2 ^ w) ^ k ∧
+    2 ^ (2 * w + Nat.clog 2 (2 * k - 1) + 4) ≤ p
+
+/-- What the step of `g` asserts besides allocatedness, on the values of its operands. -/
+def stepConstraint : Gate → (ExprRef → ZMod p) → Prop
+  | .eq0 e, val => val e = 0
+  | .share _, _ => True
+  | .isZero _, _ => True
+  | .num2bits w e, val => (val e).val < 2 ^ w ∧ 2 ^ w ≤ p
+  | .fpmul w k a b p', val => FpmulHolds w k (a.map val) (b.map val) (p'.map val)
+
+/-- The values the step of `g` allocates. -/
+def stepOutputs : (g : Gate) → (ExprRef → ZMod p) → Vector (ZMod p) g.numAllocStep
+  | .eq0 _, _ => #v[]
+  | .share e, val => #v[val e]
+  | .isZero e, val => #v[if val e = 0 then 1 else 0]
+  | .num2bits w e, val => num2bitsLsbPureV w (val e)
+  | .fpmul w k a b p', val => fpMulPureV w k (a.map val) (b.map val) (p'.map val)
+
+/-- The step's constraint reads `val` only at the operands. -/
+theorem stepConstraint_congr {g : Gate} {val val' : ExprRef → ZMod p}
+    (h : ∀ e ∈ Gate.args g, val e = val' e) :
+    stepConstraint g val = stepConstraint g val' := by
+  cases g with
+  | eq0 e => simp only [stepConstraint, h e (by simp [Gate.args])]
+  | share e => rfl
+  | isZero e => rfl
+  | num2bits w e => simp only [stepConstraint, h e (by simp [Gate.args])]
+  | fpmul w k a b p' =>
+    have hm : ∀ v : Vector ExprRef k, (∀ e ∈ v, e ∈ Gate.args
+        (.fpmul w k a b p')) → v.map val = v.map val' := fun v hv ↦
+      Vector.map_congr_left fun e he ↦ h e (hv e he)
+    simp only [stepConstraint, hm a fun e he ↦ by simp [Gate.args, he],
+      hm b fun e he ↦ by simp [Gate.args, he],
+      hm p' fun e he ↦ by simp [Gate.args, he]]
+
+/-- The step's outputs read `val` only at the operands. -/
+theorem stepOutputs_congr {g : Gate} {val val' : ExprRef → ZMod p}
+    (h : ∀ e ∈ Gate.args g, val e = val' e) :
+    stepOutputs g val = stepOutputs g val' := by
+  cases g with
+  | eq0 e => rfl
+  | share e => simp only [stepOutputs, h e (by simp [Gate.args])]
+  | isZero e => simp only [stepOutputs, h e (by simp [Gate.args])]
+  | num2bits w e => simp only [stepOutputs, h e (by simp [Gate.args])]
+  | fpmul w k a b p' =>
+    have hm : ∀ v : Vector ExprRef k, (∀ e ∈ v, e ∈ Gate.args
+        (.fpmul w k a b p')) → v.map val = v.map val' := fun v hv ↦
+      Vector.map_congr_left fun e he ↦ h e (hv e he)
+    simp only [stepOutputs, hm a fun e he ↦ by simp [Gate.args, he],
+      hm b fun e he ↦ by simp [Gate.args, he],
+      hm p' fun e he ↦ by simp [Gate.args, he]]
+
+theorem alloc_nil {st : EvalSt p} : st.alloc (#v[] : Vector (ZMod p) 0) = st := by
+  refine ext (by simp) ?_ rfl
+  rw [varStore_alloc]
+  have : ((Vector.range 0).map (· + st.numAlloc)).zip (#v[] : Vector (ZMod p) 0) = #v[] :=
+    Vector.ext fun i hi ↦ absurd hi (Nat.not_lt_zero i)
+  rw [this]
+  grind
+
+/-- With these operand values, the step of `g` adds `stepConstraint` and allocates `stepOutputs`. -/
+theorem step_eq {st : EvalSt p} {σ : HashConsSt p} {g : Gate} {val : ExprRef → ZMod p}
+    (hv : ∀ e ∈ Gate.args g, [st.varStore, σ|e] = some (val e)) :
+    st.step g σ = (st.addConstraint (stepConstraint g val)).alloc (stepOutputs g val) := by
+  have hget : ∀ e ∈ Gate.args g, st[Expr.mk e σ]? = some (val e) := hv
+  have hmem : ∀ e ∈ Gate.args g, Expr.mk e σ ∈ st := fun e he ↦ by
+    show ([st.varStore, σ|e]).isSome
+    rw [hv e he]
+    rfl
+  cases g with
+  | eq0 e =>
+    have h := hget e (by simp [Gate.args])
+    show st.addConstraint (st[Expr.mk e σ]? = some 0) = (st.addConstraint (val e = 0)).alloc #v[]
+    rw [alloc_nil, h, Option.some_inj]
+  | share e =>
+    have h := hget e (by simp [Gate.args])
+    have hm := hmem e (by simp [Gate.args])
+    show (st.assertAllocated #v[⟨e, σ⟩]).alloc #v[(st[Expr.mk e σ]?).getD 0] =
+      (st.addConstraint True).alloc #v[val e]
+    rw [h, assertAllocated_eq_addConstraint]
+    congr 2
+    exact propext ⟨fun _ ↦ trivial, fun _ x hx ↦ by simp at hx; subst hx; exact hm⟩
+  | isZero e =>
+    have h := hget e (by simp [Gate.args])
+    have hm := hmem e (by simp [Gate.args])
+    show (st.assertAllocated #v[⟨e, σ⟩]).alloc #v[if st[Expr.mk e σ]? = some 0 then 1 else 0] =
+      (st.addConstraint True).alloc #v[if val e = 0 then 1 else 0]
+    rw [h, assertAllocated_eq_addConstraint]
+    simp only [Option.some_inj]
+    congr 2
+    exact propext ⟨fun _ ↦ trivial, fun _ x hx ↦ by simp at hx; subst hx; exact hm⟩
+  | num2bits w e =>
+    have h := hget e (by simp [Gate.args])
+    have hm := hmem e (by simp [Gate.args])
+    show (((st.assertAllocated #v[⟨e, σ⟩]).addConstraint
+      (((st[Expr.mk e σ]?).getD 0).val < 2 ^ w)).addConstraint
+      (2 ^ w ≤ p)).alloc (num2bitsLsbPureV w ((st[Expr.mk e σ]?).getD 0)) =
+      (st.addConstraint ((val e).val < 2 ^ w ∧ 2 ^ w ≤ p)).alloc (num2bitsLsbPureV w (val e))
+    rw [h]
+    congr 1
+    refine ext rfl rfl (propext ?_)
+    simp only [constraints_addConstraint, constraints_assertAllocated,
+      Option.getD_some]
+    constructor
+    · rintro ⟨⟨⟨hc, _⟩, h1⟩, h2⟩
+      exact ⟨hc, h1, h2⟩
+    · rintro ⟨hc, h1, h2⟩
+      exact ⟨⟨⟨hc, fun x hx ↦ by simp at hx; subst hx; exact hm⟩, h1⟩, h2⟩
+  | fpmul w k a b p' =>
+    obtain ⟨n, Γ, C⟩ := st
+    have hmap : ∀ v : Vector ExprRef k, (∀ e ∈ v, e ∈ Gate.args
+        (.fpmul w k a b p')) → v.map (fun e ↦ ([Γ, σ|e]).getD 0) = v.map val := fun v hvv ↦
+      Vector.map_congr_left fun e he ↦ by
+        show ([Γ, σ|e]).getD 0 = val e
+        rw [show [Γ, σ|e] = some (val e) from hv e (hvv e he)]
+        rfl
+    rw [step_fpmul, stepFpmul_mk]
+    simp only [hmap a fun e he ↦ by simp [Gate.args, he],
+      hmap b fun e he ↦ by simp [Gate.args, he],
+      hmap p' fun e he ↦ by simp [Gate.args, he]]
+    refine ext rfl rfl (propext ?_)
+    simp only [constraints_alloc, constraints_addConstraint, stepConstraint,
+      FpmulHolds]
+    constructor
+    · rintro ⟨hc, _, h⟩
+      exact ⟨hc, h⟩
+    · rintro ⟨hc, h⟩
+      refine ⟨hc, fun e he ↦ ?_, h⟩
+      have := hmem e (by simpa [Gate.args, or_assoc] using he)
+      exact this
+
+/-- The step's constraints are the earlier ones, its operands' allocatedness and
+`stepConstraint`. -/
+theorem constraints_step_iff {st : EvalSt p} {σ : HashConsSt p} {g : Gate} :
+    (st.step g σ).constraints ↔ st.constraints ∧
+      (∀ e ∈ Gate.args g, ([st.varStore, σ|e]).isSome) ∧
+      stepConstraint g (fun e ↦ ([st.varStore, σ|e]).getD 0) := by
+  by_cases hall : ∀ e ∈ Gate.args g, ([st.varStore, σ|e]).isSome
+  · have hv : ∀ e ∈ Gate.args g,
+        [st.varStore, σ|e] = some (([st.varStore, σ|e]).getD 0) := fun e he ↦ by
+      obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (hall e he)
+      rw [hx]
+      rfl
+    rw [step_eq hv, constraints_alloc, constraints_addConstraint]
+    exact ⟨fun ⟨h₁, h₂⟩ ↦ ⟨h₁, hall, h₂⟩, fun ⟨h₁, _, h₂⟩ ↦ ⟨h₁, h₂⟩⟩
+  · refine iff_of_false (fun h ↦ hall ?_) (fun h ↦ hall h.2.1)
+    intro e he
+    cases g with
+    | eq0 e' =>
+      simp only [Gate.args, List.mem_singleton] at he
+      subst he
+      rw [step_eq0, constraints_stepEq0] at h
+      show ([st.varStore, σ|e]).isSome
+      rw [show [st.varStore, σ|e] = some 0 from h.2]
+      rfl
+    | share e' =>
+      simp only [Gate.args, List.mem_singleton] at he
+      subst he
+      rw [step_share, constraints_stepShare] at h
+      exact h.2
+    | isZero e' =>
+      simp only [Gate.args, List.mem_singleton] at he
+      subst he
+      rw [step_isZero, constraints_stepIsZero] at h
+      exact h.2
+    | num2bits w e' =>
+      simp only [Gate.args, List.mem_singleton] at he
+      subst he
+      rw [step_num2bits, constraints_stepNum2bits] at h
+      exact h.2.1
+    | fpmul w k a b p' =>
+      rw [step_fpmul, constraints_stepFpmul] at h
+      exact h.2.1 e (by simpa [Gate.args, or_assoc] using he)
+
+end stepValues
+
 variable {σ : HashConsSt p} {gate : Gate}
 
 lemma step_unconstrained :
@@ -692,9 +893,6 @@ lemma alloc_eq_mk {k} {vals : Vector _ k} :
   ⟨st.numAlloc + k,
    st.varStore.insertMany (((Vector.range k).map (· + st.numAlloc)).zip vals),
    st.constraints⟩ := rfl
-
-lemma assertAllocated_eq_addConstraint {k} {es : Vector (Expr p) k} :
-  st.assertAllocated es = st.addConstraint (∀ e ∈ es, e ∈ st) := rfl
 
 end EvalSt
 
