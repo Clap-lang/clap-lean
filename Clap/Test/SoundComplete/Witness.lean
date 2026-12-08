@@ -35,7 +35,8 @@ def staleHonest : Array (ZMod 65537) :=
 
 -- The step writes the honest trace, and the R1CS accepts it.
 example : (staleWg.run? ⟨#[3, 5], rfl⟩).toOption == some staleHonest := by native_decide
-example : (compileWithWitness staleProgram #[] #[3, 5]).toOption.isSome = true := by native_decide
+example : (compileWithWitness staleProgram #[] #[3, 5] >>= fun (r, w) ↦
+    checkOutput r w).toOption.isSome = true := by native_decide
 -- The old step read `0 - v` as 0, so its isZero inverse and flag and its running flag were wrong.
 example : (staleWg.run?Ref ⟨#[3, 5], rfl⟩).toOption.map (firstMismatch · staleHonest) ==
     some (some 31) := by native_decide

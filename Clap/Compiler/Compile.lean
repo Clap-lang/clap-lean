@@ -289,7 +289,7 @@ namespace Clap
 open ConstraintSystem
 
 /-- One run of the program on `numInputs` input slots. circuit and heap, and the constraint system `toCs` -/
-private def runProgram {p : Nat} [Fact (Nat.Prime p)] (prog : ClapM p Unit) (numInputs : Nat) :
+def runProgram {p : Nat} [Fact (Nat.Prime p)] (prog : ClapM p Unit) (numInputs : Nat) :
     Circuit × HashConsSt p × ConstraintSystem p :=
   let (((_, circuit), _), σ) := prog.run numInputs {}
   (circuit, σ, circuit.toCs σ numInputs)
@@ -306,7 +306,7 @@ private def renderError {p : Nat} [Fact (Nat.Prime p)] (cs : ConstraintSystem p)
 
 /-- The rows before the rows passes, and the R1CS after the passes with where its rows come from,
 or the message. -/
-private def lowerWithPasses {p : Nat} [Fact (Nat.Prime p)] (passes : Opt.Passes)
+def lowerWithPasses {p : Nat} [Fact (Nat.Prime p)] (passes : Opt.Passes)
     (trace : Unit → Trace) (circuit : Circuit) (cs : ConstraintSystem p)
     (numPublic numPrivate numVars : Nat) :
     Except String (Array (NormalQuadratic p) × R1CSv1 × Opt.RowsOrigin) :=
@@ -347,12 +347,6 @@ def compileWithWitness {p : Nat} [Fact (Nat.Prime p)] (prog : ClapM p Unit) [Has
   let witness ← (compiled.toWtns values).mapError fun _ ↦
     s!"the witness generator made {values.size} trace values, but the circuit has {numVars} \
       witness slots"
-  let internal (what : String) (e : String) : String := s!"internal error, invalid {what}: {e}"
-  compiled.r1cs.validate.mapError (internal "r1cs")
-  witness.validate.mapError (internal "witness")
-  let h := compiled.r1cs.header
-  unless witness.prime == h.prime && witness.n8 == h.fieldElemSize && witness.nVars == h.nWires && witness.elements[0]? == some 1 do
-    throw "internal error: the witness header does not match the r1cs header"
   let full (i : Nat) : ZMod p := if i = 0 then 1 else values[i - 1]?.getD 0
   if let some (i, a, b, c) := firstFailingQuadratic base full then
     let n := compiled.r1cs.constraints.size
@@ -360,10 +354,19 @@ def compileWithWitness {p : Nat} [Fact (Nat.Prime p)] (prog : ClapM p Unit) [Has
         some (Opt.foldRange 0 n none fun found j ↦ found <|> if rowsOrigin.row j == i then some j else none)
       else none
     throw (renderRowFailure cs circuit (trace ()) i a b c after)
-  if let some (row, _) := firstFailingRow compiled.r1cs witness.elements then
-    throw s!"internal error, the passes' row {row} rejects the generated witness, which every \
-      lowered row accepts (assertion {rowsOrigin.row row})"
   return (compiled.r1cs, witness)
+
+/-- Checks that the R1CS and witness files are valid and that the witness satisfies every row. -/
+def checkOutput (r1cs : R1CSv1) (witness : Witness) : Except String Unit := do
+  let internal (what : String) (e : String) : String := s!"internal error, invalid {what}: {e}"
+  r1cs.validate.mapError (internal "r1cs")
+  witness.validate.mapError (internal "witness")
+  let h := r1cs.header
+  unless witness.prime == h.prime && witness.n8 == h.fieldElemSize && witness.nVars == h.nWires && witness.elements[0]? == some 1 do
+    throw "internal error: the witness header does not match the r1cs header"
+  if let some (row, _) := firstFailingRow r1cs witness.elements then
+    throw s!"internal error, the passes' row {row} rejects the generated witness, which every \
+      lowered row accepts"
 
 /-- `compileWithWitness`, then write `base.r1cs`, `base.wtns` and `base.sym` (the symbol file
 `snarkjs r1cs print` loads; wire `i + 1` is named `main.v{i}`, trace slot `i` as in compile
@@ -371,7 +374,11 @@ errors). Returns 0. If compilation or a check fails returns 1. -/
 def writeR1CS {p : Nat} [Fact (Nat.Prime p)] (prog : ClapM p Unit) [HasTrace prog]
     (publicInputs privateInputs : Array (ZMod p)) (base : System.FilePath)
     (passes : Opt.Passes := {}) : IO UInt32 := do
-  match compileWithWitness prog publicInputs privateInputs passes with
+  let checked := do
+    let (r1cs, witness) ← compileWithWitness prog publicInputs privateInputs passes
+    checkOutput r1cs witness
+    return (r1cs, witness)
+  match checked with
   | .error message =>
     IO.eprintln message
     return 1

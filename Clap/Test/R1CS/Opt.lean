@@ -123,11 +123,19 @@ example : compiledMessage plainCubicProgram onlyCfold == compiledMessage plainCu
 example : compiledMessage dotProgram onlyCfold == compiledMessage dotProgram {} := by native_decide
 example : compiledMessage sharedProgram onlyCfold == "ok" := by native_decide
 
+/-- `compileWithWitness`, then the checks `writeR1CS` runs on its output. -/
+def checkedWith {p : ℕ} [Fact (Nat.Prime p)] (program : ClapM p Unit) [HasTrace program]
+    (pub prv : Array (ZMod p)) (passes : Passes) :
+    Except String (Serialize.R1CSv1 × Serialize.Witness) := do
+  let (r1cs, w) ← compileWithWitness program pub prv passes
+  checkOutput r1cs w
+  return (r1cs, w)
+
 /-- R1CS rows and witness of `program` on `inputs`, or the message. -/
 def compiledWith (program : ClapM 7 Unit) [HasTrace program] (passes : Passes)
     (inputs : Array (ZMod 7) := #[2, 3, 4]) :
     String × Option (Array Serialize.Constraint × Array Nat) :=
-  match compileWithWitness program inputs #[] passes with
+  match checkedWith program inputs #[] passes with
   | .ok (r1cs, w) => ("ok", some (r1cs.constraints, w.elements))
   | .error message => (message, none)
 
@@ -179,14 +187,14 @@ def compacted : Passes := { rowsPasses with compact := true }
 /-- Rows, wires, labels and witness of `program` on `inputs` with `passes`. -/
 def outputOf {p : ℕ} [Fact (Nat.Prime p)] (program : ClapM p Unit) [HasTrace program]
     (inputs : Array (ZMod p)) (passes : Passes) : Option (ℕ × ℕ × List ℕ × List ℕ) :=
-  (compileWithWitness program inputs #[] passes).toOption.map fun (r, w) ↦
+  (checkedWith program inputs #[] passes).toOption.map fun (r, w) ↦
     (r.constraints.size, r.header.nWires.toNat, r.wireToLabelMap.toList.map (·.toNat),
       w.elements.toList)
 
 /-- The wires the rows of `program` mention with `passes`. -/
 def wiresIn (program : ClapM 7 Unit) [HasTrace program] (inputs : Array (ZMod 7))
     (passes : Passes) : List ℕ :=
-  match compileWithWitness program inputs #[] passes with
+  match checkedWith program inputs #[] passes with
   | .ok (r, _) => (r.constraints.toList.flatMap fun c ↦
       (c.termsA ++ c.termsB ++ c.termsC).toList.map (·.1.toNat)).eraseDups
   | .error _ => []
@@ -522,8 +530,8 @@ example : [(compiledWith chainProgram compacted #[2, 3, 2]).1,
     (compiledWith isZeroProgram compacted #[2, 2, 0]).1,
     (compiledWith isZeroSharedProgram compacted #[0, 3, 0]).1] == ["ok", "ok", "ok"] := by
   native_decide
-example : [(compileWithWitness fpmulProgram (fpmulInputs 3) #[5] {}).toOption,
-    (compileWithWitness fpmulProgram (fpmulInputs 3) #[5] compacted).toOption].map
+example : [(checkedWith fpmulProgram (fpmulInputs 3) #[5] {}).toOption,
+    (checkedWith fpmulProgram (fpmulInputs 3) #[5] compacted).toOption].map
     (·.map fun (r, w) ↦ (r.constraints.size, w.elements.size)) ==
       [some (97, 93), some (76, 72)] := by
   native_decide
