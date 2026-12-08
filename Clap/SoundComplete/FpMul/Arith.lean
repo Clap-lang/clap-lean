@@ -58,6 +58,37 @@ theorem natToLimbsV_limbsSum [NeZero p] {w k : ℕ} (r : Fin k → ZMod p)
   intro i
   simp [natToLimbsV, natToLimbs_limbsSum r hr]
 
+/-- The limbs of a number below `(2 ^ w) ^ k` are below `2 ^ w` and stand for it when
+`2 ^ w ≤ p`. -/
+theorem natToLimbsV_spec {w : ℕ} (hw : 2 ^ w ≤ p) : ∀ {k n : ℕ}, n < (2 ^ w) ^ k →
+    (∀ i : Fin k, (natToLimbsV p w k n)[i].val < 2 ^ w) ∧
+      limbsSum w (fun i : Fin k ↦ (natToLimbsV p w k n)[i]) = n
+  | 0, n, h => by
+    refine ⟨fun i ↦ i.elim0, ?_⟩
+    simp only [pow_zero, Nat.lt_one_iff] at h
+    simp [limbsSum, h]
+  | k + 1, n, h => by
+    have hpos : 0 < 2 ^ w := by positivity
+    have hd : n / 2 ^ w < (2 ^ w) ^ k :=
+      (Nat.div_lt_iff_lt_mul hpos).mpr (by rw [← pow_succ]; exact h)
+    obtain ⟨ih1, ih2⟩ := natToLimbsV_spec hw hd
+    have h0 : (natToLimbsV p w (k + 1) n)[(0 : Fin (k + 1))] = ((n % 2 ^ w : ℕ) : ZMod p) := rfl
+    have hs : ∀ i : Fin k,
+        (natToLimbsV p w (k + 1) n)[i.succ] = (natToLimbsV p w k (n / 2 ^ w))[i] := fun i ↦ rfl
+    have hv0 : ((n % 2 ^ w : ℕ) : ZMod p).val = n % 2 ^ w :=
+      ZMod.val_natCast_of_lt ((Nat.mod_lt _ hpos).trans_le hw)
+    refine ⟨fun i ↦ ?_, ?_⟩
+    · induction i using Fin.cases with
+      | zero =>
+        rw [h0, hv0]
+        exact Nat.mod_lt _ hpos
+      | succ i =>
+        rw [hs]
+        exact ih1 i
+    · rw [limbsSum_succ]
+      simp only [h0, hs, hv0, ih2]
+      exact Nat.mod_add_div n (2 ^ w)
+
 /-- A limb `x` below `2 ^ w` with `x - y + 2 ^ w - 1` below `2 ^ w` is at most `y` when
 `2 ^ (w + 1) ≤ p`. -/
 theorem val_le_of_sub_add_lt [NeZero p] {w : ℕ} (hp : 2 ^ (w + 1) ≤ p) {x y : ZMod p}
@@ -407,5 +438,257 @@ theorem mul_eq_of_rows [NeZero p] {w k : ℕ} (hp : 2 ^ (2 * w + Nat.clog 2 (2 *
     push_cast [limbsSum]
     linear_combination heval
   exact Nat.cast_injective h
+
+/-! ### The honest carries -/
+
+/-- The integer carry out of limb `i` of the coefficients `F` in base `B`, which is
+`-∑_{j>i} Fⱼ·B^(j-i-1)`. -/
+def carryInt (B : ℤ) (n : ℕ) (F : ℕ → ℤ) (i : ℕ) : ℤ :=
+  -∑ j ∈ Finset.range (n - 1 - i), F (i + 1 + j) * B ^ j
+
+/-- The carry out of the last limb is zero. -/
+theorem carryInt_last (B : ℤ) (n : ℕ) (F : ℕ → ℤ) : carryInt B n F (n - 1) = 0 := by
+  simp [carryInt]
+
+/-- When `∑ Fⱼ·Bʲ = 0` the first carry times `B` is the first coefficient. -/
+theorem mul_carryInt_zero {B : ℤ} {n : ℕ} {F : ℕ → ℤ} (hn : 0 < n)
+    (hsum : ∑ j ∈ Finset.range n, F j * B ^ j = 0) : B * carryInt B n F 0 = F 0 := by
+  obtain ⟨m, rfl⟩ : ∃ m, n = m + 1 := ⟨n - 1, by omega⟩
+  rw [Finset.sum_range_succ'] at hsum
+  have h : ∑ j ∈ Finset.range m, F (j + 1) * B ^ (j + 1) =
+      B * ∑ j ∈ Finset.range m, F (0 + 1 + j) * B ^ j := by
+    rw [Finset.mul_sum]
+    exact Finset.sum_congr rfl fun j _ ↦ by rw [Nat.zero_add, Nat.add_comm 1 j, pow_succ]; ring
+  simp only [carryInt, Nat.add_sub_cancel, Nat.sub_zero, pow_zero, mul_one] at hsum ⊢
+  linarith
+
+/-- Each later carry times `B` is its coefficient plus the carry before it. -/
+theorem mul_carryInt_succ {B : ℤ} {n : ℕ} {F : ℕ → ℤ} {i : ℕ} (hi : i + 1 < n) :
+    B * carryInt B n F (i + 1) = F (i + 1) + carryInt B n F i := by
+  have h : ∑ j ∈ Finset.range (n - 1 - (i + 1)), F (i + 1 + (j + 1)) * B ^ (j + 1) =
+      B * ∑ j ∈ Finset.range (n - 1 - (i + 1)), F (i + 1 + 1 + j) * B ^ j := by
+    rw [Finset.mul_sum]
+    exact Finset.sum_congr rfl fun j _ ↦ by
+      rw [show i + 1 + (j + 1) = i + 1 + 1 + j by omega, pow_succ]
+      ring
+  unfold carryInt
+  rw [show n - 1 - i = n - 1 - (i + 1) + 1 by omega, Finset.sum_range_succ', h]
+  simp only [Nat.add_zero, pow_zero, mul_one]
+  ring
+
+/-- Carries of coefficients at most `(B - 1)·M` in size with `∑ Fⱼ·Bʲ = 0` are at most `M` in
+size. -/
+theorem abs_carryInt_le {B M : ℤ} {n : ℕ} {F : ℕ → ℤ} (hB : 0 < B) (hM : 0 ≤ M) (hn : 0 < n)
+    (hsum : ∑ j ∈ Finset.range n, F j * B ^ j = 0) (hF : ∀ j < n, |F j| ≤ (B - 1) * M) :
+    ∀ i, |carryInt B n F i| ≤ M
+  | 0 => by
+    have h0 := hF 0 hn
+    rw [← mul_carryInt_zero hn hsum, abs_mul, abs_of_pos hB] at h0
+    nlinarith [abs_nonneg (carryInt B n F 0)]
+  | i + 1 => by
+    by_cases hi : i + 1 < n
+    · have ih := abs_carryInt_le hB hM hn hsum hF i
+      have h2 : B * |carryInt B n F (i + 1)| ≤ B * M :=
+        calc B * |carryInt B n F (i + 1)| = |B * carryInt B n F (i + 1)| := by
+              rw [abs_mul, abs_of_pos hB]
+          _ = |F (i + 1) + carryInt B n F i| := by rw [mul_carryInt_succ hi]
+          _ ≤ |F (i + 1)| + |carryInt B n F i| := abs_add_le _ _
+          _ ≤ (B - 1) * M + M := add_le_add (hF (i + 1) hi) ih
+          _ = B * M := by ring
+      exact le_of_mul_le_mul_left h2 hB
+    · have h0 : carryInt B n F (i + 1) = 0 := by
+        simp [carryInt, show n - 1 - (i + 1) = 0 by omega]
+      rw [h0, abs_zero]
+      exact hM
+
+/-- `2 ^ w` is not zero in `ZMod p` when `2 ^ w < p`. -/
+theorem zmod_two_pow_ne_zero {w : ℕ} (h : 2 ^ w < p) : (2 : ZMod p) ^ w ≠ 0 := by
+  intro h0
+  have hv := congrArg ZMod.val h0
+  have hc : (2 : ZMod p) ^ w = ((2 ^ w : ℕ) : ZMod p) := by norm_cast
+  rw [ZMod.val_zero, hc, ZMod.val_natCast_of_lt h] at hv
+  exact absurd hv (by positivity)
+
+section HonestCarries
+
+variable [Fact p.Prime]
+
+/-- Carries that satisfy the carry rows over a lift of `t` to integers with `∑ Fⱼ·2^(wj) = 0` and
+small coefficients satisfy the range checks and the overflow row. -/
+theorem carry_rows_of_lift {n w : ℕ} (hn : 0 < n) (hp : 2 ^ (w + Nat.clog 2 n + 2) ≤ p)
+    (F : ℕ → ℤ) (hsum : ∑ j ∈ Finset.range n, F j * (2 ^ w : ℤ) ^ j = 0)
+    (hF : ∀ j < n, |F j| ≤ (2 ^ w - 1) * (n * (2 ^ w - 1) + 1)) (t c : ℕ → ZMod p)
+    (ht : ∀ j < n, t j = F j)
+    (heq : ∀ i < n - 1, (if i = 0 then t i else t i + c (i - 1)) = 2 ^ w * c i) :
+    (∀ i < n - 1, (c i + (n : ZMod p) * 2 ^ (w + 1)).val < 2 ^ (w + Nat.clog 2 n + 2)) ∧
+      t (n - 1) + (if n = 1 then 0 else c (n - 2)) = 0 := by
+  have hW1 : 1 ≤ 2 ^ (w + Nat.clog 2 n + 2) := Nat.one_le_two_pow
+  haveI : NeZero p := ⟨by omega⟩
+  have hwp : 2 ^ w < p :=
+    lt_of_lt_of_le (Nat.pow_lt_pow_right (by norm_num) (by omega)) hp
+  have h2 := zmod_two_pow_ne_zero hwp
+  have hX : (1 : ℤ) ≤ 2 ^ w := by exact_mod_cast Nat.one_le_two_pow
+  have hn1 : (1 : ℤ) ≤ n := by exact_mod_cast hn
+  have hM : (0 : ℤ) ≤ n * (2 ^ w - 1) + 1 := by nlinarith
+  have hbound := abs_carryInt_le (by positivity) hM hn hsum (by simpa using hF)
+  have hc : ∀ i < n - 1, c i = (carryInt (2 ^ w) n F i : ZMod p) := by
+    intro i
+    induction i with
+    | zero =>
+      intro hi
+      have h := heq 0 hi
+      rw [if_pos rfl, ht 0 hn, ← mul_carryInt_zero hn hsum] at h
+      push_cast at h
+      exact (mul_left_cancel₀ h2 h).symm
+    | succ i ih =>
+      intro hi
+      have h := heq (i + 1) hi
+      rw [if_neg (Nat.succ_ne_zero i), Nat.add_sub_cancel, ht (i + 1) (by omega), ih (by omega),
+        ← Int.cast_add, ← mul_carryInt_succ (by omega)] at h
+      push_cast at h
+      exact (mul_left_cancel₀ h2 h).symm
+  refine ⟨fun i hi ↦ ?_, ?_⟩
+  · have hb := abs_le.mp (hbound i)
+    have hclog : (n : ℤ) ≤ 2 ^ Nat.clog 2 n := by exact_mod_cast Nat.le_pow_clog (by norm_num) n
+    have hnX : (n : ℤ) * 2 ^ w ≤ 2 ^ Nat.clog 2 n * 2 ^ w :=
+      mul_le_mul_of_nonneg_right hclog (by positivity)
+    have hnX1 : (1 : ℤ) ≤ n * 2 ^ w := one_le_mul_of_one_le_of_one_le hn1 hX
+    have hpow : (2 : ℤ) ^ (w + Nat.clog 2 n + 2) = 2 ^ Nat.clog 2 n * 2 ^ w * 4 := by ring
+    have hpow1 : (2 : ℤ) ^ (w + 1) = 2 * 2 ^ w := by ring
+    set v : ℤ := carryInt (2 ^ w) n F i + n * 2 ^ (w + 1) with hv
+    have hcast : c i + (n : ZMod p) * 2 ^ (w + 1) = ((v : ℤ) : ZMod p) := by
+      rw [hc i hi, hv]
+      push_cast
+      ring
+    have hv0 : 0 ≤ v := by rw [hv, hpow1]; nlinarith
+    have hvW : v < 2 ^ (w + Nat.clog 2 n + 2) := by rw [hv, hpow1, hpow]; nlinarith
+    have hvp : v < p := lt_of_lt_of_le hvW (by exact_mod_cast hp)
+    have hval := ZMod.val_intCast (n := p) v
+    rw [Int.emod_eq_of_lt hv0 (by exact_mod_cast hvp)] at hval
+    rw [hcast]
+    have : (((v : ZMod p).val : ℕ) : ℤ) < (2 : ℤ) ^ (w + Nat.clog 2 n + 2) := by
+      rw [hval]
+      exact hvW
+    exact_mod_cast this
+  · rcases Nat.lt_or_ge n 2 with hn2 | hn2
+    · obtain rfl : n = 1 := by omega
+      have h := mul_carryInt_zero hn hsum
+      rw [show carryInt (2 ^ w) 1 F 0 = 0 from carryInt_last _ 1 F, mul_zero] at h
+      rw [if_pos rfl, add_zero, ht 0 hn, ← h, Int.cast_zero]
+    · have h := mul_carryInt_succ (B := (2 : ℤ) ^ w) (n := n) (F := F) (i := n - 2) (by omega)
+      rw [show n - 2 + 1 = n - 1 by omega, carryInt_last, mul_zero] at h
+      rw [if_neg (show n ≠ 1 by omega), hc (n - 2) (by omega), ht (n - 1) (by omega),
+        ← Int.cast_add, ← h, Int.cast_zero]
+
+/-- On limbs below `2 ^ w` with `A·B = P·Q + R`, carries that satisfy the carry rows over the rows'
+polynomial `t` satisfy the range checks and the overflow row. -/
+theorem carry_rows_of_divMod {w k : ℕ} (hp : 2 ^ (2 * w + Nat.clog 2 (2 * k - 1) + 4) ≤ p)
+    (hk : 0 < k) (a b p' q r : Fin k → ZMod p) (ha : ∀ i, (a i).val < 2 ^ w)
+    (hb : ∀ i, (b i).val < 2 ^ w) (hp' : ∀ i, (p' i).val < 2 ^ w)
+    (hq : ∀ i, (q i).val < 2 ^ w) (hr : ∀ i, (r i).val < 2 ^ w)
+    (hdiv : limbsSum w a * limbsSum w b = limbsSum w p' * limbsSum w q + limbsSum w r)
+    (t c : ℕ → ZMod p)
+    (ht : vpoly (fun j : Fin (2 * k - 1) ↦ t j) =
+      vpoly a * vpoly b - vpoly p' * vpoly q - vpoly r)
+    (heq : ∀ i < 2 * k - 1 - 1, (if i = 0 then t i else t i + c (i - 1)) = 2 ^ w * c i) :
+    (∀ i < 2 * k - 1 - 1, (c i + ((2 * k - 1 : ℕ) : ZMod p) * 2 ^ (w + 1)).val <
+        2 ^ (w + Nat.clog 2 (2 * k - 1) + 2)) ∧
+      t (2 * k - 1 - 1) + (if 2 * k - 1 = 1 then 0 else c (2 * k - 1 - 2)) = 0 := by
+  have hpos : 1 ≤ 2 ^ (2 * w + Nat.clog 2 (2 * k - 1) + 4) := Nat.one_le_two_pow
+  haveI : NeZero p := ⟨by omega⟩
+  let L : (Fin k → ZMod p) → Fin k → ℤ := fun v i ↦ ((v i).val : ℤ)
+  set F : ℤ[X] := vpoly (L a) * vpoly (L b) - vpoly (L p') * vpoly (L q) - vpoly (L r) with hF
+  have hmap : F.map (Int.castRingHom (ZMod p)) = vpoly (fun j : Fin (2 * k - 1) ↦ t j) := by
+    rw [ht, hF]
+    simp [map_vpoly, L]
+  have ht' : ∀ j < 2 * k - 1, t j = ((F.coeff j : ℤ) : ZMod p) := by
+    intro j hj
+    have hj' := congrArg (fun P ↦ P.coeff j) hmap
+    simp only [coeff_map, coeff_vpoly, dif_pos hj, eq_intCast] at hj'
+    exact hj'.symm
+  have hdeg : F.natDegree < 2 * k - 1 := by
+    by_cases hF0 : F = 0
+    · rw [hF0, natDegree_zero]
+      omega
+    · exact (natDegree_lt_iff_degree_lt hF0).mpr (degree_rows_lt _ _ _ _ _)
+  have hsum : ∑ j ∈ Finset.range (2 * k - 1), F.coeff j * (2 ^ w : ℤ) ^ j = 0 := by
+    rw [← eval_eq_sum_range' hdeg]
+    simp only [hF, eval_sub, eval_mul, eval_vpoly, L]
+    have h : ((limbsSum w a * limbsSum w b : ℕ) : ℤ) =
+        ((limbsSum w p' * limbsSum w q + limbsSum w r : ℕ) : ℤ) := by rw [hdiv]
+    push_cast [limbsSum] at h
+    linear_combination h
+  have hX : (1 : ℤ) ≤ 2 ^ w := by exact_mod_cast Nat.one_le_two_pow
+  have hM : (0 : ℤ) ≤ 2 ^ w - 1 := by linarith
+  have hle : ∀ v : Fin k → ZMod p, (∀ i, (v i).val < 2 ^ w) →
+      ∀ i, 0 ≤ L v i ∧ L v i ≤ 2 ^ w - 1 := fun v hv i ↦ by
+    have : ((v i).val : ℤ) < 2 ^ w := by exact_mod_cast hv i
+    exact ⟨Int.natCast_nonneg _, by simp only [L]; linarith⟩
+  have hbound : ∀ j < 2 * k - 1,
+      |F.coeff j| ≤ (2 ^ w - 1) * (((2 * k - 1 : ℕ) : ℤ) * (2 ^ w - 1) + 1) := by
+    intro j hj
+    obtain ⟨h1, h2⟩ := coeff_mul_vpoly_le hM (L a) (L b) (hle a ha) (hle b hb) j
+    obtain ⟨h3, h4⟩ := coeff_mul_vpoly_le hM (L p') (L q) (hle p' hp') (hle q hq) j
+    have h5 : 0 ≤ (vpoly (L r)).coeff j ∧ (vpoly (L r)).coeff j ≤ 2 ^ w - 1 := by
+      rw [coeff_vpoly]
+      split_ifs
+      · exact hle r hr _
+      · exact ⟨le_rfl, hM⟩
+    have hj1 : (j : ℤ) + 1 ≤ ((2 * k - 1 : ℕ) : ℤ) := by exact_mod_cast hj
+    have hjM := mul_le_mul_of_nonneg_right hj1 (mul_nonneg hM hM)
+    rw [hF, coeff_sub, coeff_sub, abs_le]
+    constructor <;> nlinarith
+  exact carry_rows_of_lift (by omega)
+    ((Nat.pow_le_pow_right (by norm_num) (by omega)).trans hp) (fun j ↦ F.coeff j) hsum hbound t c
+    ht' heq
+
+end HonestCarries
+
+/-! ### The honest check_lt flags -/
+
+/-- From the top limb, check_lt's flag `1`, or `0` with `R < P`, keeps that invariant, and the
+limb's input is below `2 ^ w`. -/
+theorem ltFlag_step {w k : ℕ} (hw : 2 ^ w ≤ p) {r p' : Fin (k + 1) → ZMod p}
+    (hp' : ∀ i, (p' i).val < 2 ^ w) {L z : ZMod p}
+    (hL : L = 1 ∨ L = 0 ∧ limbsSum w r < limbsSum w p')
+    (hz : z = if r (Fin.last k) - p' (Fin.last k) = 0 then 1 else 0) :
+    ((1 - L) * (r (Fin.last k) - p' (Fin.last k) + (2 ^ w - 1))).val < 2 ^ w ∧
+      (L + (1 - z) - L * (1 - z) = 1 ∨ L + (1 - z) - L * (1 - z) = 0 ∧
+        limbsSum w (fun i ↦ r i.castSucc) < limbsSum w (fun i ↦ p' i.castSucc)) := by
+  have hpos : 1 ≤ 2 ^ w := Nat.one_le_two_pow
+  haveI : NeZero p := ⟨by omega⟩
+  rcases hL with rfl | ⟨rfl, hlt⟩
+  · refine ⟨?_, Or.inl (by ring)⟩
+    rw [sub_self, zero_mul, ZMod.val_zero]
+    omega
+  · rw [limbsSum_castSucc, limbsSum_castSucc] at hlt
+    have hP := limbsSum_lt (fun i ↦ p' i.castSucc) fun i ↦ hp' i.castSucc
+    have hy := hp' (Fin.last k)
+    have hxy : (r (Fin.last k)).val ≤ (p' (Fin.last k)).val := by
+      refine Nat.not_lt.mp fun h ↦ ?_
+      have := Nat.mul_le_mul_right ((2 ^ w) ^ k) (Nat.succ_le_of_lt h)
+      rw [Nat.succ_mul] at this
+      omega
+    have hcast : r (Fin.last k) - p' (Fin.last k) + (2 ^ w - 1) =
+        (((r (Fin.last k)).val + (2 ^ w - 1) - (p' (Fin.last k)).val : ℕ) : ZMod p) := by
+      push_cast [Nat.cast_sub (show (p' (Fin.last k)).val ≤ (r (Fin.last k)).val + (2 ^ w - 1) by
+        omega), Nat.cast_sub hpos, ZMod.natCast_zmod_val]
+      ring
+    refine ⟨?_, ?_⟩
+    · rw [sub_zero, one_mul, hcast, ZMod.val_natCast_of_lt (by omega)]
+      omega
+    · subst hz
+      by_cases heq : r (Fin.last k) - p' (Fin.last k) = 0
+      · rw [if_pos heq]
+        refine Or.inr ⟨by ring, ?_⟩
+        rw [sub_eq_zero.mp heq] at hlt
+        omega
+      · rw [if_neg heq]
+        exact Or.inl (by ring)
+
+/-- After the last limb, check_lt's invariant leaves the flag `1`. -/
+theorem ltFlag_base {w : ℕ} {r p' : Fin 0 → ZMod p} {L : ZMod p}
+    (hL : L = 1 ∨ L = 0 ∧ limbsSum w r < limbsSum w p') : L = 1 := by
+  simpa [limbsSum] using hL
 
 end Clap.SoundComplete

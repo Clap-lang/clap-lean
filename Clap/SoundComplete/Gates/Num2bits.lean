@@ -336,8 +336,8 @@ theorem spec_num2bits_numAlloc (cs : Array ExprRef) (n w : ℕ) (e : ExprRef) (�
 
 /-! ### The gate theorems -/
 
-/-- If the operand has value `val e` and the rows hold then `val e < 2 ^ w ≤ p` and the slots from
-`s` hold its bits, which holds vacuously when `2 ^ w > p` gives the false row `1`. -/
+/-- If the operand has value `val e` and the rows hold then `(val e).val < 2 ^ w ≤ p` and the slots
+from `s` hold its bits, which holds vacuously when `2 ^ w > p` gives the false row `1`. -/
 theorem num2bits_sound [Fact p.Prime]
     (hrun : (ConstraintSystem.num2bits #[] s w e).run σ = ((bits, rows, s'), σ'))
     (Γ : VarStore p) (val : ExprRef → ZMod p) : GateSound Γ σ σ' s (.num2bits w e) val rows := by
@@ -352,8 +352,8 @@ theorem num2bits_sound [Fact p.Prime]
   simp only [Gate.numAllocStep] at ht
   simpa [outputOffset, stepOutputs] using hslots t ht
 
-/-- If the operand has value `val e < 2 ^ w ≤ p` and the slots from `s` hold its bits then the rows
-hold. -/
+/-- If the operand has value `val e` with `(val e).val < 2 ^ w ≤ p` and the slots from `s` hold its
+bits then the rows hold. -/
 theorem num2bits_complete [Fact p.Prime]
     (hrun : (ConstraintSystem.num2bits #[] s w e).run σ = ((bits, rows, s'), σ'))
     (Γ : VarStore p) (val : ExprRef → ZMod p) : GateComplete Γ σ σ' s (.num2bits w e) val rows := by

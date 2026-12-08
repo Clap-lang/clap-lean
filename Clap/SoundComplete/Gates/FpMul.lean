@@ -1,4 +1,4 @@
-import Clap.SoundComplete.FpMul.Sound
+import Clap.SoundComplete.FpMul.Complete
 
 namespace Clap.SoundComplete
 
@@ -42,7 +42,21 @@ theorem fpMul_complete [Fact p.Prime]
     (hrun : (ConstraintSystem.fpMul #[] s w k a b p').run σ = ((r, rows, s'), σ'))
     (Γ : VarStore p) (val : ExprRef → ZMod p) :
     GateComplete Γ σ σ' s (.fpmul w k a b p') val rows := by
-  sorry
+  intro hop hstep hslots
+  have hF : FpmulHolds w k (a.map val) (b.map val) (p'.map val) := hstep
+  have hlimb : ∀ (v : Vector ExprRef k), (∀ e ∈ v, e ∈ WitnessGenerator.gateArgs
+      (.fpmul w k a b p')) → ∀ i : Fin k, HasVal Γ σ v[i] (some (v.map val)[i]) := fun v hv i ↦ by
+    simpa using hop _ (hv _ (Vector.getElem_mem _))
+  have ha := hlimb a fun e he ↦ by simp [WitnessGenerator.gateArgs, he]
+  have hb := hlimb b fun e he ↦ by simp [WitnessGenerator.gateArgs, he]
+  have hp := hlimb p' fun e he ↦ by simp [WitnessGenerator.gateArgs, he]
+  obtain ⟨-, -, new, hnew, hvals⟩ := (spec_fpMul (Γ := Γ) #[] s w k a b p' σ ha hb hp).of_run hrun
+  simp only [Array.empty_append] at hnew
+  subst hnew
+  rw [if_pos hF.2.2.2.2.2] at hvals
+  rw [gateWitness_fpmul_block] at hslots
+  intro c hc
+  exact (forall₂_zero_iff hvals).mpr (fpMulVals_complete hF hslots) c (Array.mem_def.mp hc)
 
 /-- extends the heap and takes its slots, and its rows read the limbs and the slots. -/
 theorem fpMul_valid (hrun : (ConstraintSystem.fpMul #[] s w k a b p').run σ = ((r, rows, s'), σ')) :

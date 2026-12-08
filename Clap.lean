@@ -21,6 +21,9 @@ import Clap.SoundComplete.Gates.IsZero
 import Clap.SoundComplete.Gates.Num2bits
 import Clap.SoundComplete.Gates.FpMul
 import Clap.SoundComplete.Gates.Witness
+import Clap.SoundComplete.FpMul.Honest
+import Clap.SoundComplete.FpMul.Computes
+import Clap.SoundComplete.FpMul.Witness
 import Clap.Test.SoundComplete.Mirror
 import Clap.Test.SoundComplete.Gates
 import Clap.Test.SoundComplete.FpMul

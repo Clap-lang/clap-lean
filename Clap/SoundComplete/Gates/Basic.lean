@@ -26,10 +26,10 @@ variable {Γ : VarStore p}
 /-- The cache never grows past the heap. -/
 theorem size_evalWithCache_le {cache : ValueCache p} {e : Expr p} (h : cache.size ≤ e.σ.size) :
     (Expr.evalWithCache Γ cache e).size ≤ e.σ.size := by
-  fun_induction Expr.evalWithCache Γ cache e
-  · exact h
-  · exact h
-  · rename_i cache _ expr hsome _ ih
+  fun_induction Expr.evalWithCache Γ cache e with
+  | case1 => exact h
+  | case2 => exact h
+  | case3 cache _ expr hsome _ ih =>
     apply ih
     have : cache.size < e.σ.size := by
       have := Array.getElem?_eq_some_iff.mp hsome
@@ -42,10 +42,10 @@ theorem getElem_evalWithCache {cache : ValueCache p} {e : Expr p}
     (h : ∀ r (hr : r < cache.size), cache[r] = Expr.evalRec Γ ⦃r, e.σ⦄) :
     ∀ r (hr : r < (Expr.evalWithCache Γ cache e).size),
       (Expr.evalWithCache Γ cache e)[r] = Expr.evalRec Γ ⦃r, e.σ⦄ := by
-  fun_induction Expr.evalWithCache Γ cache e
-  · exact h
-  · exact h
-  · rename_i cache _ expr hsome _ ih
+  fun_induction Expr.evalWithCache Γ cache e with
+  | case1 => exact h
+  | case2 => exact h
+  | case3 cache _ expr hsome _ ih =>
     apply ih
     intro r hr
     rw [Array.size_push] at hr
@@ -130,10 +130,6 @@ theorem slotsHold_append {Γ : VarStore p} {s : ℕ} {vs vs' : Array (ZMod p)} :
       have := h' (j - vs.size) (by simp at hj; omega)
       rwa [show s + vs.size + (j - vs.size) = s + j by omega] at this
 
-theorem mem_gateArgs_iff {g : Gate} {e : ExprRef} :
-    e ∈ WitnessGenerator.gateArgs g ↔ e ∈ g.exprs := by
-  cases g <;> simp [WitnessGenerator.gateArgs, Gate.exprs]
-
 /-- The number that limbs of `w` bits stand for. -/
 abbrev limbsVal (w : ℕ) {k : ℕ} (v : Vector (ZMod p) k) : ℕ :=
   ∑ i : Fin k, v[i].val * (2 ^ w) ^ i.val
@@ -165,6 +161,40 @@ def StepHolds (Γ : VarStore p) (s : ℕ) (g : Gate) (val : ExprRef → ZMod p) 
   stepConstraint g val ∧ ∀ t (ht : t < g.numAllocStep),
     Γ[s + outputOffset g + t]? = some (stepOutputs g val)[t]
 
+/-- The step's constraint reads `val` only at the operands. -/
+theorem stepConstraint_congr {g : Gate} {val val' : ExprRef → ZMod p}
+    (h : ∀ e ∈ WitnessGenerator.gateArgs g, val e = val' e) :
+    stepConstraint g val = stepConstraint g val' := by
+  cases g with
+  | eq0 e => simp only [stepConstraint, h e (by simp [WitnessGenerator.gateArgs])]
+  | share e => rfl
+  | isZero e => rfl
+  | num2bits w e => simp only [stepConstraint, h e (by simp [WitnessGenerator.gateArgs])]
+  | fpmul w k a b p' =>
+    have hm : ∀ v : Vector ExprRef k, (∀ e ∈ v, e ∈ WitnessGenerator.gateArgs
+        (.fpmul w k a b p')) → v.map val = v.map val' := fun v hv ↦
+      Vector.map_congr_left fun e he ↦ h e (hv e he)
+    simp only [stepConstraint, hm a fun e he ↦ by simp [WitnessGenerator.gateArgs, he],
+      hm b fun e he ↦ by simp [WitnessGenerator.gateArgs, he],
+      hm p' fun e he ↦ by simp [WitnessGenerator.gateArgs, he]]
+
+/-- The step's outputs read `val` only at the operands. -/
+theorem stepOutputs_congr {g : Gate} {val val' : ExprRef → ZMod p}
+    (h : ∀ e ∈ WitnessGenerator.gateArgs g, val e = val' e) :
+    stepOutputs g val = stepOutputs g val' := by
+  cases g with
+  | eq0 e => rfl
+  | share e => simp only [stepOutputs, h e (by simp [WitnessGenerator.gateArgs])]
+  | isZero e => simp only [stepOutputs, h e (by simp [WitnessGenerator.gateArgs])]
+  | num2bits w e => simp only [stepOutputs, h e (by simp [WitnessGenerator.gateArgs])]
+  | fpmul w k a b p' =>
+    have hm : ∀ v : Vector ExprRef k, (∀ e ∈ v, e ∈ WitnessGenerator.gateArgs
+        (.fpmul w k a b p')) → v.map val = v.map val' := fun v hv ↦
+      Vector.map_congr_left fun e he ↦ h e (hv e he)
+    simp only [stepOutputs, hm a fun e he ↦ by simp [WitnessGenerator.gateArgs, he],
+      hm b fun e he ↦ by simp [WitnessGenerator.gateArgs, he],
+      hm p' fun e he ↦ by simp [WitnessGenerator.gateArgs, he]]
+
 /-- The end of the nodes `runStep` fills for `g`. -/
 def argsEnd (g : Gate) : ℕ :=
   match (WitnessGenerator.gateArgs g).max? with
@@ -190,17 +220,8 @@ def GateComplete [Fact p.Prime] (Γ : VarStore p) (σ σ' : HashConsSt p) (s : �
     (val : ExprRef → ZMod p) (rows : Array ExprRef) : Prop :=
   OperandsEval Γ σ g val → stepConstraint g val → SlotsHold Γ s (gateWitness g val) → RowsHold Γ σ' rows
 
-/-- Two model states with the same counter, store and constraints are equal. -/
-theorem evalSt_ext {a b : EvalSt p} (h₁ : a.numAlloc = b.numAlloc) (h₂ : a.varStore = b.varStore)
-    (h₃ : a.constraints ↔ b.constraints) : a = b := by
-  obtain ⟨n, Γ, C⟩ := a
-  obtain ⟨n', Γ', C'⟩ := b
-  simp only at h₁ h₂ h₃
-  subst h₁ h₂
-  rw [propext h₃]
-
 theorem alloc_nil {st : EvalSt p} : st.alloc (#v[] : Vector (ZMod p) 0) = st := by
-  refine evalSt_ext (by simp) ?_ Iff.rfl
+  refine EvalSt.ext (by simp) ?_ rfl
   rw [EvalSt.varStore_alloc]
   have : ((Vector.range 0).map (· + st.numAlloc)).zip (#v[] : Vector (ZMod p) 0) = #v[] :=
     Vector.ext fun i hi ↦ absurd hi (Nat.not_lt_zero i)
@@ -247,7 +268,7 @@ theorem step_eq {st : EvalSt p} {σ : HashConsSt p} {g : Gate} {val : ExprRef �
       (st.addConstraint ((val e).val < 2 ^ w ∧ 2 ^ w ≤ p)).alloc (num2bitsLsbPureV w (val e))
     rw [h]
     congr 1
-    refine evalSt_ext rfl rfl ?_
+    refine EvalSt.ext rfl rfl (propext ?_)
     simp only [EvalSt.constraints_addConstraint, EvalSt.constraints_assertAllocated,
       Option.getD_some]
     constructor
@@ -256,20 +277,18 @@ theorem step_eq {st : EvalSt p} {σ : HashConsSt p} {g : Gate} {val : ExprRef �
     · rintro ⟨hc, h1, h2⟩
       exact ⟨⟨⟨hc, fun x hx ↦ by simp at hx; subst hx; exact hm⟩, h1⟩, h2⟩
   | fpmul w k a b p' =>
-    have hmap : ∀ v : Vector ExprRef k, (∀ i (hi : i < k), v[i] ∈ WitnessGenerator.gateArgs
-        (.fpmul w k a b p')) → v.map (fun e ↦ ([st.varStore, σ|e]).getD 0) = v.map val :=
-      fun v hvv ↦ Vector.ext fun i hi ↦ by
-        simp only [Vector.getElem_map]
-        rw [hv _ (hvv i hi)]
-        rfl
-    have ha := hmap a fun i hi ↦ by simp [WitnessGenerator.gateArgs, Vector.getElem_mem]
-    have hb := hmap b fun i hi ↦ by simp [WitnessGenerator.gateArgs, Vector.getElem_mem]
-    have hp := hmap p' fun i hi ↦ by simp [WitnessGenerator.gateArgs, Vector.getElem_mem]
     obtain ⟨n, Γ, C⟩ := st
+    have hmap : ∀ v : Vector ExprRef k, (∀ e ∈ v, e ∈ WitnessGenerator.gateArgs
+        (.fpmul w k a b p')) → v.map (fun e ↦ ([Γ, σ|e]).getD 0) = v.map val := fun v hvv ↦
+      Vector.map_congr_left fun e he ↦ by
+        show ([Γ, σ|e]).getD 0 = val e
+        rw [show [Γ, σ|e] = some (val e) from hv e (hvv e he)]
+        rfl
     rw [EvalSt.step_fpmul, EvalSt.stepFpmul_mk]
-    simp only [] at ha hb hp ⊢
-    rw [ha, hb, hp]
-    refine evalSt_ext rfl rfl ?_
+    simp only [hmap a fun e he ↦ by simp [WitnessGenerator.gateArgs, he],
+      hmap b fun e he ↦ by simp [WitnessGenerator.gateArgs, he],
+      hmap p' fun e he ↦ by simp [WitnessGenerator.gateArgs, he]]
+    refine EvalSt.ext rfl rfl (propext ?_)
     simp only [EvalSt.constraints_alloc, EvalSt.constraints_addConstraint, stepConstraint,
       FpmulHolds]
     constructor
@@ -300,41 +319,28 @@ theorem constraints_step_iff {st : EvalSt p} {σ : HashConsSt p} {g : Gate} :
     | eq0 e' =>
       simp only [WitnessGenerator.gateArgs, List.mem_singleton] at he
       subst he
-      have := (EvalSt.constraints_stepEq0 (st := st) (σ := σ) (e! := e) ▸ h).2
+      rw [EvalSt.step_eq0, EvalSt.constraints_stepEq0] at h
       show ([st.varStore, σ|e]).isSome
-      rw [show [st.varStore, σ|e] = some 0 from this]
+      rw [show [st.varStore, σ|e] = some 0 from h.2]
       rfl
     | share e' =>
       simp only [WitnessGenerator.gateArgs, List.mem_singleton] at he
       subst he
-      exact (EvalSt.constraints_stepShare ▸ h).2
+      rw [EvalSt.step_share, EvalSt.constraints_stepShare] at h
+      exact h.2
     | isZero e' =>
       simp only [WitnessGenerator.gateArgs, List.mem_singleton] at he
       subst he
-      exact (EvalSt.constraints_stepIsZero ▸ h).2
+      rw [EvalSt.step_isZero, EvalSt.constraints_stepIsZero] at h
+      exact h.2
     | num2bits w e' =>
       simp only [WitnessGenerator.gateArgs, List.mem_singleton] at he
       subst he
-      exact (EvalSt.constraints_stepNum2bits ▸ h).2.1
+      rw [EvalSt.step_num2bits, EvalSt.constraints_stepNum2bits] at h
+      exact h.2.1
     | fpmul w k a b p' =>
-      have := (EvalSt.constraints_stepFpmul ▸ h).2.1
-      exact this e (by simpa [WitnessGenerator.gateArgs, or_assoc] using he)
-
-theorem outputOffset_add_numAllocStep_le (g : Gate) :
-    outputOffset g + g.numAllocStep ≤ gateSlots g := by
-  cases g with
-  | fpmul w k a b p' =>
-    simp only [outputOffset, Gate.numAllocStep, gateSlots, fpMul.numAllocStep,
-      num2bits.numAllocStep, isZero.numAllocStep]
-    split
-    · subst_vars; simp
-    · obtain ⟨j, rfl⟩ : ∃ j, k = j + 1 := ⟨k - 1, by omega⟩
-      have h1 : 2 * (j + 1) - 1 = 2 * j + 1 := by omega
-      have h2 : 8 * (j + 1) - 4 = 8 * j + 4 := by omega
-      rw [h1, h2]
-      nlinarith [Nat.zero_le ((2 * (j + 1) - 2) * (w + Nat.clog 2 (2 * j + 1) + 2))]
-  | _ => simp [outputOffset, gateSlots, eq0.numAllocStep, share.numAllocStep,
-      isZero.numAllocStep, num2bits.numAllocStep]
+      rw [EvalSt.step_fpmul, EvalSt.constraints_stepFpmul] at h
+      exact h.2.1 e (by simpa [WitnessGenerator.gateArgs, or_assoc] using he)
 
 /-! ### Reading the cache -/
 
@@ -504,8 +510,8 @@ theorem fpMul_rest_output [Fact p.Prime] {k n : ℕ} (X : Array (ZMod p)) (w : �
   rw [← Array.append_empty (xs := X ++ r.toArray), bits_append]
   simp only [Array.append_assoc]
   rw [Array.getElem?_append_right (by omega), Nat.add_sub_cancel_left,
-    Array.getElem?_append_left (by simp; omega)]
-  simp [ht]
+    Array.getElem?_append_left (by simp; omega), Vector.getElem?_toArray,
+    Vector.getElem?_eq_getElem ht]
 
 /-- The fpmul witness holds its output limbs after its first `3kw + (2k - 1) + k(1 + w)` slots.
 -/

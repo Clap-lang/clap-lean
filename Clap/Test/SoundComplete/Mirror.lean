@@ -112,7 +112,8 @@ theorem operandsEvalB_iff {Γ : VarStore p} {σ : HashConsSt p} {g : Gate} {val 
     rw [getElem!_pos _ i hi]
     exact h _ (List.mem_toArray.mp (Array.getElem_mem hi))
 
-instance (g : Gate) (val : ExprRef → ZMod p) : Decidable (stepConstraint g val) := by
+local instance instDecidableStepConstraint (g : Gate) (val : ExprRef → ZMod p) :
+    Decidable (stepConstraint g val) := by
   cases g <;> simp only [stepConstraint, FpmulHolds] <;> infer_instance
 
 /-- `StepHolds`. -/

@@ -560,18 +560,6 @@ end Values
 
 /-! ### Growth of the heap -/
 
-/-- isZero extends the heap and moves the counter by two, with no hypothesis. -/
-theorem spec_isZero_numAlloc (cs : Array ExprRef) (n : ℕ) (e : ExprRef) (σ : HashConsSt p) :
-    MonotonicSpec (isZero cs n e) σ fun _ res ↦ res.2.2 = n + 2 := by
-  unfold isZero
-  exact (MonotonicSpec.of_wellFormed wellFormed_mkVar).bind fun _ _ _ _ ↦
-    (MonotonicSpec.of_wellFormed wellFormed_mkVar).bind fun _ _ _ _ ↦
-    (MonotonicSpec.of_wellFormed wellFormed_mkConstant).bind fun _ _ _ _ ↦
-    (MonotonicSpec.of_wellFormed wellFormed_mkMul).bind fun _ _ _ _ ↦
-    (MonotonicSpec.of_wellFormed wellFormed_mkSub).bind fun _ _ _ _ ↦
-    (MonotonicSpec.of_wellFormed wellFormed_mkSub).bind fun _ _ _ _ ↦
-    (MonotonicSpec.of_wellFormed wellFormed_mkMul).bind fun _ _ _ _ ↦ .pure rfl
-
 /-- `allocUnchecked` extends the heap. -/
 theorem wellFormed_allocUnchecked {n m : ℕ} {σ : HashConsSt p} :
     (allocUnchecked (p := p) n m).wellFormed σ := by

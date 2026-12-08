@@ -8,9 +8,10 @@ open Clap.SoundComplete Clap.Test.SoundComplete HashConsM ConstraintSystem
 
 variable {p : ℕ}
 
-private instance : Fact (Nat.Prime 5) := ⟨by norm_num⟩
-private instance : Fact (Nat.Prime 7) := ⟨by norm_num⟩
-private instance : Fact (Nat.Prime 13) := ⟨by norm_num⟩
+local instance instFactPrime5 : Fact (Nat.Prime 5) := ⟨by norm_num⟩
+local instance instFactPrime13 : Fact (Nat.Prime 13) := ⟨by norm_num⟩
+
+attribute [local instance] instDecidableStepConstraint
 
 /-- The rows and heap of `g`'s builder, run from `σ` with its slots from `s`. -/
 def build (g : Gate) (s : ℕ) (σ : HashConsSt p) : Array ExprRef × HashConsSt p :=
@@ -98,7 +99,8 @@ example : (run (p := 7) (.share 0) 1 0 (varHeap 7)).1 = true := by native_decide
 example : (run (p := 7) (.isZero 0) 2 0 (varHeap 7)).1 = true := by native_decide
 example : (run (p := 7) (.num2bits 2 0) 2 0 (varHeap 7)).1 = true := by native_decide
 
--- The second of two copies on one heap reuses the first one's nodes, with the first slots free.
+-- The second of two copies on one heap, with the first one's slots free. isZero and num2bits
+-- reuse the first one's constants, and share reuses none of its nodes.
 example : runTwice (p := 3) (.share 0) 3 1 (varHeap 3) = (true, 12, 12) := by native_decide
 example : runTwice (p := 3) (.isZero 0) 5 1 (varHeap 3) = (true, 80, 48) := by native_decide
 example : runTwice (p := 3) (.num2bits 1 0) 3 1 (varHeap 3) = (true, 8, 8) := by native_decide

@@ -12,8 +12,6 @@ open WitnessGenerator (fpMulUnsafe)
 
 variable {p : ℕ}
 
-private instance : Fact (Nat.Prime 65537) := ⟨by norm_num⟩
-
 /-! ### A node the old fpmul step read from a stale cache entry -/
 
 /-- `v` is the share's output, made before the share, and `0 - v` comes before the share's

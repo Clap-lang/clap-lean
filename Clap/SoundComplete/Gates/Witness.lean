@@ -51,11 +51,19 @@ theorem gateWitness_of_cache {cache : ValueCache p} {g : Gate} {val : ExprRef �
     (hc : ∀ e ∈ gateArgs g, cache[e]? = some (some (val e))) (trace : Array (ZMod p)) :
     WitnessGenerator.gateWitness cache trace g = trace ++ gateWitness g val := by
   cases g with
-  | eq0 e => exact eq0_witness cache trace val
+  | eq0 e => exact eq0_witness hc trace
   | share e => exact share_witness hc trace
   | isZero e => exact isZero_witness hc trace
   | num2bits w e => exact num2bits_witness hc trace
   | fpmul w k a b p' => exact fpMul_witness hc trace
+
+/-- The witness reads `val` only at the operands. -/
+theorem gateWitness_congr {g : Gate} {val val' : ExprRef → ZMod p}
+    (h : ∀ e ∈ gateArgs g, val e = val' e) : gateWitness g val = gateWitness g val' := by
+  have hc : ∀ e ∈ gateArgs g, (valCache val (argsEnd g))[e]? = some (some (val' e)) :=
+    fun e he ↦ by rw [getElem?_valCache_argsEnd he, h e he]
+  show WitnessGenerator.gateWitness (valCache val (argsEnd g)) #[] g = gateWitness g val'
+  rw [gateWitness_of_cache hc, Array.empty_append]
 
 /-- When its cache holds the operand values, `runStep` appends the gate's witness and keeps
 the heap. -/

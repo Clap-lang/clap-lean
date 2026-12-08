@@ -87,6 +87,18 @@ theorem isZero_complete [Fact p.Prime]
   refine (forall₂_zero_iff hvals).mpr ?_ c (Array.mem_def.mp hc)
   by_cases hx : val e = 0 <;> simp [isZeroVals, hi, ho, hx]
 
+/-- isZero extends the heap and moves the counter by two, with no hypothesis. -/
+theorem spec_isZero_numAlloc (cs : Array ExprRef) (n : ℕ) (e : ExprRef) (σ : HashConsSt p) :
+    MonotonicSpec (isZero cs n e) σ fun _ res ↦ res.2.2 = n + 2 := by
+  unfold isZero
+  exact (MonotonicSpec.of_wellFormed wellFormed_mkVar).bind fun _ _ _ _ ↦
+    (MonotonicSpec.of_wellFormed wellFormed_mkVar).bind fun _ _ _ _ ↦
+    (MonotonicSpec.of_wellFormed wellFormed_mkConstant).bind fun _ _ _ _ ↦
+    (MonotonicSpec.of_wellFormed wellFormed_mkMul).bind fun _ _ _ _ ↦
+    (MonotonicSpec.of_wellFormed wellFormed_mkSub).bind fun _ _ _ _ ↦
+    (MonotonicSpec.of_wellFormed wellFormed_mkSub).bind fun _ _ _ _ ↦
+    (MonotonicSpec.of_wellFormed wellFormed_mkMul).bind fun _ _ _ _ ↦ .pure rfl
+
 /-- extends the heap and takes two slots, and its rows read the operand and them. -/
 theorem isZero_valid (hrun : (ConstraintSystem.isZero #[] s e).run σ = ((o, rows, s'), σ')) :
     MonotonicExt σ σ' ∧ s' = s + ConstraintSystem.gateSlots (.isZero e) ∧
@@ -94,16 +106,7 @@ theorem isZero_valid (hrun : (ConstraintSystem.isZero #[] s e).run σ = ((o, row
         (∀ c ∈ rows, c < σ'.size) ∧ ∀ c ∈ rows, ∀ x ∈ ⦃c, σ'⦄.varSet,
           (s ≤ x ∧ x < s + ConstraintSystem.gateSlots (.isZero e)) ∨
             ∃ a ∈ WitnessGenerator.gateArgs (.isZero e), x ∈ ⦃a, σ⦄.varSet) := by
-  have hext : MonotonicSpec (ConstraintSystem.isZero #[] s e) σ fun _ res ↦ res.2.2 = s + 2 := by
-    unfold ConstraintSystem.isZero
-    exact (MonotonicSpec.of_wellFormed wellFormed_mkVar).bind fun _ _ _ _ ↦
-      (MonotonicSpec.of_wellFormed wellFormed_mkVar).bind fun _ _ _ _ ↦
-      (MonotonicSpec.of_wellFormed wellFormed_mkConstant).bind fun _ _ _ _ ↦
-      (MonotonicSpec.of_wellFormed wellFormed_mkMul).bind fun _ _ _ _ ↦
-      (MonotonicSpec.of_wellFormed wellFormed_mkSub).bind fun _ _ _ _ ↦
-      (MonotonicSpec.of_wellFormed wellFormed_mkSub).bind fun _ _ _ _ ↦
-      (MonotonicSpec.of_wellFormed wellFormed_mkMul).bind fun _ _ _ _ ↦ .pure rfl
-  obtain ⟨hx, hs⟩ := hext.of_run hrun
+  obtain ⟨hx, hs⟩ := (spec_isZero_numAlloc #[] s e σ).of_run hrun
   refine ⟨hx, hs, fun hrefs ↦ ?_⟩
   have he : VarsIn σ e (GateVars σ s (.isZero e)) := varsIn_operand
     (by simp [WitnessGenerator.gateArgs]) (hrefs e (by simp [WitnessGenerator.gateArgs]))

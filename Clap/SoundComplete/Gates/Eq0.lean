@@ -55,8 +55,9 @@ theorem eq0_frame (hrun : (ConstraintSystem.eq0 #[] s e).run σ = ((rows, s'), �
   rw [eq0_run, Array.push_eq_append]
 
 /-- The witness generator writes nothing for eq0. -/
-theorem eq0_witness [Fact p.Prime] (cache : ValueCache p) (trace : Array (ZMod p))
-    (val : ExprRef → ZMod p) :
+theorem eq0_witness [Fact p.Prime] {cache : ValueCache p} {val : ExprRef → ZMod p}
+    (_hc : ∀ x ∈ WitnessGenerator.gateArgs (.eq0 e), cache[x]? = some (some (val x)))
+    (trace : Array (ZMod p)) :
     WitnessGenerator.eq0 cache trace e = trace ++ gateWitness (.eq0 e) val := by
   rw [gateWitness_eq0, Array.append_empty]
   rfl
