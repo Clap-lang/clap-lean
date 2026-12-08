@@ -24,10 +24,13 @@ import Clap.SoundComplete.Gates.Witness
 import Clap.SoundComplete.FpMul.Honest
 import Clap.SoundComplete.FpMul.Computes
 import Clap.SoundComplete.FpMul.Witness
+import Clap.SoundComplete.Compile
 import Clap.Test.SoundComplete.Mirror
 import Clap.Test.SoundComplete.Gates
 import Clap.Test.SoundComplete.FpMul
 import Clap.Test.SoundComplete.Witness
+import Clap.Test.SoundComplete.R1CS
+import Clap.Test.SoundComplete.Compile
 import Clap.Compiler.toR1CS
 import Clap.Compiler.Compile
 import Clap.Compiler.Opt
