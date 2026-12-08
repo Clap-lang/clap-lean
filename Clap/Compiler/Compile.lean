@@ -255,8 +255,8 @@ def maxVariables (σ : HashConsSt p) : Array (Option Nat) :=
         | none, some b => some b
         | none, none => none
 
-/-- The first gate that reads a ClapM variable that is neither an input nor an output of an
-earlier gate and the operand that reads it. -/
+/-- The first gate that reads a ref past the heap or a ClapM variable that is neither an input nor
+an output of an earlier gate and the operand that reads it. -/
 def firstUnallocatedRead (circuit : Circuit) (σ : HashConsSt p) (numInputs : Nat) :
     Option (Nat × ExprRef) :=
   let maxVar := maxVariables σ
@@ -265,17 +265,20 @@ def firstUnallocatedRead (circuit : Circuit) (σ : HashConsSt p) (numInputs : Na
     | some _ => (found, allocated)
     | none =>
       let bad := (Gate.args gate).find? fun e ↦
-        match (maxVar[e]?).join with
-        | some v => allocated ≤ v
-        | none => false
+        match maxVar[e]? with
+        | none => true
+        | some (some v) => allocated ≤ v
+        | some none => false
       (bad.map (g, ·), allocated + gate.numAllocStep)).1
 
 /-- Why the program is rejected with the line that emitted the gate. -/
-def renderUnallocated (cs : ConstraintSystem p) (circuit : Circuit) (trace : Trace) (g : Nat)
-    (operand : ExprRef) : String :=
+def renderUnallocated (cs : ConstraintSystem p) (σ : HashConsSt p) (circuit : Circuit)
+    (trace : Trace) (g : Nat) (operand : ExprRef) : String :=
   let kind := (circuit[g]?.map gateName).getD "?"
-  let head := s!"gate {g} ({kind}) reads e{operand} := {renderExpr cs.σ operand}, which mentions \
-    a variable that is neither an input nor an output of an earlier gate"
+  let head := if operand < σ.size then
+      s!"gate {g} ({kind}) reads e{operand} := {renderExpr cs.σ operand}, which mentions \
+        a variable that is neither an input nor an output of an earlier gate"
+    else s!"gate {g} ({kind}) reads e{operand}, which is not in the expression heap"
   let frame := (trace.stackOfGate g).bind fun s ↦ (frameLines (trace.frames s)).map (·.2)
   "\n".intercalate (head :: (frame.getD #[]).toList)
 
@@ -285,11 +288,16 @@ namespace Clap
 
 open ConstraintSystem
 
-/-- One run of the traced program on `numInputs` input slots. trace, circuit and heap, and the constraint system `toCs` -/
-private def runTraced {p : Nat} [Fact (Nat.Prime p)] (prog : ClapM p Unit) [HasTrace prog]
-    (numInputs : Nat) : Trace × Circuit × HashConsSt p × ConstraintSystem p :=
-  let ((((_, trace), circuit), _), σ) := (HasTrace.traced prog).run numInputs {}
-  (trace, circuit, σ, circuit.toCs σ numInputs)
+/-- One run of the program on `numInputs` input slots. circuit and heap, and the constraint system `toCs` -/
+private def runProgram {p : Nat} [Fact (Nat.Prime p)] (prog : ClapM p Unit) (numInputs : Nat) :
+    Circuit × HashConsSt p × ConstraintSystem p :=
+  let (((_, circuit), _), σ) := prog.run numInputs {}
+  (circuit, σ, circuit.toCs σ numInputs)
+
+/-- The trace of one run of the traced copy, which only error messages read. -/
+private def traceOf {p : Nat} (prog : ClapM p Unit) [HasTrace prog] (numInputs : Nat) : Trace :=
+  let ((((_, trace), _), _), _) := (HasTrace.traced prog).run numInputs {}
+  trace
 
 private def renderError {p : Nat} [Fact (Nat.Prime p)] (cs : ConstraintSystem p)
     (circuit : Circuit) (trace : Trace) (node : ExprRef → ExprRef) (e : CompileError) : String :=
@@ -298,8 +306,9 @@ private def renderError {p : Nat} [Fact (Nat.Prime p)] (cs : ConstraintSystem p)
 
 /-- The rows before the rows passes, and the R1CS after the passes with where its rows come from,
 or the message. -/
-private def lowerWithPasses {p : Nat} [Fact (Nat.Prime p)] (passes : Opt.Passes) (trace : Trace)
-    (circuit : Circuit) (cs : ConstraintSystem p) (numPublic numPrivate numVars : Nat) :
+private def lowerWithPasses {p : Nat} [Fact (Nat.Prime p)] (passes : Opt.Passes)
+    (trace : Unit → Trace) (circuit : Circuit) (cs : ConstraintSystem p)
+    (numPublic numPrivate numVars : Nat) :
     Except String (Array (NormalQuadratic p) × R1CSv1 × Opt.RowsOrigin) :=
   let (opt, node) := Opt.runCs passes cs
   (do
@@ -307,16 +316,17 @@ private def lowerWithPasses {p : Nat} [Fact (Nat.Prime p)] (passes : Opt.Passes)
     let wires := numVars + 1
     let (out, origin) := Opt.runRows passes circuit cs.σ ⟨wires, numPublic + numPrivate, base⟩
     return (base, ← rowsToR1CS out.rows numPublic numPrivate out.numWires origin.wire wires, origin)
-  ).mapError (renderError cs circuit trace node)
+  ).mapError fun e ↦ renderError cs circuit (trace ()) node e
 
 /-- Compile a ClapM program to R1CS. The program's input slots are `numPublic` public inputs, then
 `numPrivate` private ones, so the wires are `[ONE, public…, private…, internal…]`. -/
 def compile {p : Nat} [Fact (Nat.Prime p)] (prog : ClapM p Unit) [HasTrace prog]
     (numPublic numPrivate : Nat) (passes : Opt.Passes := {}) : Except String R1CSv1 := do
   let numInputs := numPublic + numPrivate
-  let (trace, circuit, σ, cs) := runTraced prog numInputs
+  let (circuit, σ, cs) := runProgram prog numInputs
+  let trace (_ : Unit) := traceOf prog numInputs
   if let some (g, e) := firstUnallocatedRead circuit σ numInputs then
-    throw (renderUnallocated cs circuit trace g e)
+    throw (renderUnallocated cs σ circuit (trace ()) g e)
   (·.2.1) <$>
     lowerWithPasses passes trace circuit cs numPublic numPrivate (circuit.numVars numInputs)
 
@@ -325,9 +335,10 @@ def compileWithWitness {p : Nat} [Fact (Nat.Prime p)] (prog : ClapM p Unit) [Has
     (publicInputs privateInputs : Array (ZMod p)) (passes : Opt.Passes := {}) :
     Except String (R1CSv1 × Witness) := do
   let inputs := publicInputs ++ privateInputs
-  let (trace, circuit, σ, cs) := runTraced prog inputs.size
+  let (circuit, σ, cs) := runProgram prog inputs.size
+  let trace (_ : Unit) := traceOf prog inputs.size
   if let some (g, e) := firstUnallocatedRead circuit σ inputs.size then
-    throw (renderUnallocated cs circuit trace g e)
+    throw (renderUnallocated cs σ circuit (trace ()) g e)
   let numVars := circuit.numVars inputs.size
   let (base, r1cs, rowsOrigin) ←
     lowerWithPasses passes trace circuit cs publicInputs.size privateInputs.size numVars
@@ -348,7 +359,7 @@ def compileWithWitness {p : Nat} [Fact (Nat.Prime p)] (prog : ClapM p Unit) [Has
     let after := if n != base.size then
         some (Opt.foldRange 0 n none fun found j ↦ found <|> if rowsOrigin.row j == i then some j else none)
       else none
-    throw (renderRowFailure cs circuit trace i a b c after)
+    throw (renderRowFailure cs circuit (trace ()) i a b c after)
   if let some (row, _) := firstFailingRow compiled.r1cs witness.elements then
     throw s!"internal error, the passes' row {row} rejects the generated witness, which every \
       lowered row accepts (assertion {rowsOrigin.row row})"

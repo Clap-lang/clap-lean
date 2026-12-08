@@ -439,8 +439,9 @@ example : witnessError wideBitsProgram #[0,0,0] #[] == lines ([
 
 /-! ### Reads of variables that are not allocated yet
 
-`compile` and `compileWithWitness` reject a gate that reads a variable that is neither an input nor
-an output of an earlier gate, before the passes. These programs have one input. -/
+`compile` and `compileWithWitness` reject a gate that reads a ref past the heap or a variable that
+is neither an input nor an output of an earlier gate, before the passes. These programs have one
+input. -/
 
 private def inp (i : ℕ) : ClapM 7 (BoundRef 7) := liftM (mkVar (p := 7) i)
 private def lit7 (k : ZMod 7) : ClapM 7 (BoundRef 7) := liftM (mkConstant (p := 7) k)
@@ -493,6 +494,37 @@ example : rejectsRead readsLaterSlot 3 (unallocatedMessage 0 "eq0" "e3 := v1 - 2
 -- Gate 1 of the circuit, which the witness generator alone counts as gate 0.
 example : rejectsRead wgGateNumber 1 (unallocatedMessage 1 "share" "e4 := v0 + v2"
     (wgGateLine + 5) "wgGateNumber" "let s ← share (← x + later)") := by native_decide
+
+-- The eq0 reads e2, past the heap. `toCs` puts the share's row node there.
+def pastHeapLine : Nat := currentLine%
+clap def readsPastHeap : ClapM 7 Unit := do
+  let x ← inp 0
+  discard (share x)
+  eq0 2
+
+/-- The message for gate `g` that reads `operand` past the heap, emitted at `line` in `decl`. -/
+def pastHeapMessage (g : Nat) (gate operand : String) (line : Nat) (decl text : String) : String :=
+  lines ([s!"gate {g} ({gate}) reads {operand}, which is not in the expression heap"] ++
+    framed line 2 decl text [])
+
+-- Without the check the R1CS accepted every x, and the model no input.
+example : rejectsRead readsPastHeap 3 (pastHeapMessage 1 "eq0" "e2" (pastHeapLine + 4)
+    "readsPastHeap" "eq0 2") := by native_decide
+
+/-! ### The traced copy renders messages only
+
+`compile` builds from the program itself and runs the traced copy only to locate a message. -/
+
+-- A copy that builds another circuit leaves the R1CS alone.
+def linearCopy : ClapM 7 Unit := linearProgram
+instance : HasTrace linearCopy := ⟨monadLift productProgram⟩
+example : (compile linearCopy 3 0).toOption == (compile linearProgram 3 0).toOption := by
+  native_decide
+
+-- A message takes its source lines from the copy.
+def cubicCopy : ClapM 7 Unit := plainCubicProgram
+instance : HasTrace cubicCopy := ⟨cubicProgram.traced⟩
+example : compiledMessage cubicCopy == compiledMessage cubicProgram := by native_decide
 
 /-! ### Variables to trace slots -/
 
