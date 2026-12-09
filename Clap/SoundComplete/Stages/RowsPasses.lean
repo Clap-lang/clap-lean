@@ -1,5 +1,6 @@
 import Clap.SoundComplete.Stages.Lowering
 import Clap.SoundComplete.Stages.Compact
+import Clap.SoundComplete.Stages.Duplicates
 
 /-! S6, the rows passes. Each pass is a record with a back map for soundness and the wire map for
 completeness, and the records compose along `runRows`. -/
@@ -53,7 +54,8 @@ theorem unionFind_pass [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n
 /-- `duplicates` is a rows pass for every witness, with the identity as its back map. -/
 theorem duplicates_pass [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF) :
     RowsPass (fun _ ↦ True) Opt.Duplicates.run (fun _ w ↦ w) rows := by
-  sorry
+  exact ⟨Opt.Duplicates.sound, fun w _ ↦ Opt.Duplicates.complete w, fun _ _ _ ↦ rfl, rfl,
+    fun _ _ ↦ rfl, fun _ h ↦ h, Opt.Duplicates.wf hwf⟩
 
 /-- `freeRows` is a rows pass for every witness, with `extend` as its back map. -/
 theorem freeRows_pass [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF) :
