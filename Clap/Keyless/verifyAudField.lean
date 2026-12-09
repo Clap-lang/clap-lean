@@ -1,11 +1,7 @@
 import Clap.Lang.Core.FB.not
 import Clap.Lang.Data.HashToField.hashBytesToField
 import Clap.Keyless.Input
-import Clap.Lang.Poseidon.Poseidon
 import Clap.Lang.Core.FB.assertBool
-import Clap.Lang.Core.FB.not
-import Clap.Lang.Core.F.conditionalSwap
-import Clap.Keyless.Input
 import Clap.Keyless.assertFieldName
 import Clap.Keyless.muxFString
 import Clap.Lang.Data.JWT.enforceNotNested
@@ -13,7 +9,6 @@ import Clap.Lang.Data.JWT.parseJWTFieldWithQuotedValue
 import Clap.Lang.Core.FB.conditionallyAssert
 import Clap.RandomOracle.HashFn
 import Clap.Keyless.verifyQuotedField
-
 import Clap.Lang.Data.FString.isSubstring
 
 open Clap Lang FString FArray Primes Poseidon RandomOracle

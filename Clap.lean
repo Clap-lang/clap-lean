@@ -16,6 +16,11 @@ import Clap.Keyless.verifyTimestamp
 import Clap.Keyless.verifyEvField
 import Clap.Keyless.verifyExtraField
 import Clap.Keyless.verifyPublicInputsHash
+-- import Clap.Sha.ch
+-- import Clap.Sha.kPlus1Div8
+-- import Clap.Sha.maj
+import Clap.Sha.hashToRSALimbs
+import Clap.Sha.sha256VerifiedDigest
 import Clap.Examples.PoseidonProgram
 import Clap.Examples.RangeCheckedLessThan
 import Clap.Test.Backend
