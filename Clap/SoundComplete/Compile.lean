@@ -55,7 +55,7 @@ theorem sound_core [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n nPu
   have hvb : (circuit.toCs σ n).VarsBelow (traceOfWires (back w) (circuit.numVars n)).size := by
     rw [size_traceOfWires]
     exact toCs_varsBelow hr
-  refine (toCs_sound hr (size_traceOfWires _ _) (fun i hi ↦ ?_) ((runCs_sat passes hvb).mp hcs')).1
+  refine (toCs_sound hr (fun i hi ↦ ?_) ((runCs_sat passes hvb).mp hcs')).1
   have hiv : i < circuit.numVars n := Nat.lt_of_lt_of_le hi (Nat.le_add_right _ _)
   have hb := hbi w (i + 1) (show i + 1 ≤ nPub + nPrv by omega)
   simp [traceOfWires, hiv, hb]
@@ -176,7 +176,7 @@ theorem model_of_compileWithWitness [Fact p.Prime] {prog : ClapM p Unit} [HasTra
           (prog.getHashConsState (pub ++ prv).size {}) (pub ++ prv)).size := by
     rw [hT]
     exact toCs_varsBelow hr
-  exact (toCs_sound hr (x := (pub ++ prv).toVector) hT (fun i hi ↦ by
+  exact (toCs_sound hr (x := (pub ++ prv).toVector) (fun i hi ↦ by
     rw [honestTrace_inputs _ _ _ hi]
     simp) ((runCs_sat passes hvb).mp hcs')).1
 
