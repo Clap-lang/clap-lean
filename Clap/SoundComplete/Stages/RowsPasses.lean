@@ -67,7 +67,19 @@ theorem compact_pass [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF) :
 /-- `foldRange` is a fold over `lo, …, hi - 1`. -/
 theorem _root_.Clap.Opt.foldRange_eq {β : Type u} (lo hi : ℕ) (init : β) (f : β → ℕ → β) :
     Opt.foldRange lo hi init f = (List.range' lo (hi - lo)).foldl f init := by
-  sorry
+  have key : ∀ n i acc, hi - i = n →
+      Opt.foldRange.go hi f i acc = (List.range' i (hi - i)).foldl f acc := by
+    intro n
+    induction n with
+    | zero =>
+      intro i acc hn
+      rw [Opt.foldRange.go, if_neg (by omega), hn]
+      rfl
+    | succ n ih =>
+      intro i acc hn
+      rw [Opt.foldRange.go, if_pos (by omega), ih (i + 1) _ (by omega), hn, List.range'_succ,
+        List.foldl_cons, show hi - (i + 1) = n by omega]
+  exact key _ lo init rfl
 
 /-! ### The passes in order -/
 

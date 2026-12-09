@@ -18,7 +18,10 @@ theorem cfold_sat [Fact p.Prime] {cs : ConstraintSystem p} {T : Array (ZMod p)}
 /-- `mapLoop` is `map`. -/
 theorem _root_.Clap.Opt.mapLoop_eq {α : Type u} {β : Type v} (as : Array α) (f : α → β) :
     Opt.mapLoop as f = as.map f := by
-  sorry
+  have h := Opt.foldIdx_induction (as := as) (init := (.emptyWithCapacity as.size : Array β))
+    (f := fun out a _ ↦ out.push (f a)) (fun i out ↦ out.toList = (as.toList.take i).map f)
+    (by simp) fun i hi out hout ↦ by simp [hout, List.take_add_one, hi]
+  rw [Opt.mapLoop, ← Array.toList_inj, h, List.take_of_length_le (by simp), Array.toList_map]
 
 /-- The passes on the constraint system keep its satisfaction on traces that cover its slots. -/
 theorem runCs_sat [Fact p.Prime] (passes : Opt.Passes) {cs : ConstraintSystem p}

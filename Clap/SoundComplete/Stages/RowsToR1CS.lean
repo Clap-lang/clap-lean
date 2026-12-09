@@ -50,7 +50,30 @@ theorem firstFailingRow_eq_none_iff [Fact p.Prime] {r : R1CSv1} {wt : Witness}
 /-- `arrayOfFn` is `Array.ofFn`. -/
 theorem _root_.Clap.Serialize.arrayOfFn_eq {α : Type} (n : ℕ) (f : ℕ → α) :
     Serialize.arrayOfFn n f = Array.ofFn fun i : Fin n ↦ f i := by
-  sorry
+  have key : ∀ m i (acc : Array α), n - i = m → i ≤ n → acc.size = i →
+      (∀ j (hj : j < acc.size), acc[j] = f j) →
+      (arrayOfFn.go n f i acc).size = n ∧
+        ∀ j (hj : j < (arrayOfFn.go n f i acc).size), (arrayOfFn.go n f i acc)[j] = f j := by
+    intro m
+    induction m with
+    | zero =>
+      intro i acc hm hi hs he
+      rw [arrayOfFn.go, if_neg (by omega)]
+      exact ⟨by omega, he⟩
+    | succ m ih =>
+      intro i acc hm hi hs he
+      rw [arrayOfFn.go, if_pos (by omega)]
+      refine ih (i + 1) _ (by omega) (by omega) (by simp [hs]) fun j hj ↦ ?_
+      rw [Array.getElem_push]
+      split
+      · exact he j _
+      · rw [Array.size_push] at hj
+        congr
+        omega
+  obtain ⟨hs, he⟩ := key _ 0 (.emptyWithCapacity n) rfl (Nat.zero_le _) (by simp) (by simp)
+  exact Array.ext (by rw [arrayOfFn, hs, Array.size_ofFn]) fun j h1 _ ↦ by
+    rw [Array.getElem_ofFn]
+    exact he j h1
 
 /-- ONE is 1 in the witness when label 0 is ONE. -/
 theorem toWtns_one [Fact p.Prime] {r : R1CSv1} {numVars numWires : ℕ} {label : ℕ → ℕ}
