@@ -1,4 +1,5 @@
 import Clap.SoundComplete.Stages.Lowering
+import Clap.SoundComplete.Stages.Compact
 
 /-! S6, the rows passes. Each pass is a record with a back map for soundness and the wire map for
 completeness, and the records compose along `runRows`. -/
@@ -62,7 +63,9 @@ theorem freeRows_pass [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF) :
 /-- `compact` is a rows pass for every witness, with `embed` as its back map. -/
 theorem compact_pass [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF) :
     RowsPass (fun _ ↦ True) Opt.Compact.run Opt.Compact.embed rows := by
-  sorry
+  exact ⟨Opt.Compact.sound hwf, fun w _ ↦ Opt.Compact.complete hwf w,
+    Opt.Compact.back_inputs hwf.1, rfl, Opt.Compact.wire_inputs hwf.1, Opt.Compact.wire_lt,
+    Opt.Compact.wf hwf⟩
 
 /-- `foldRange` is a fold over `lo, …, hi - 1`. -/
 theorem _root_.Clap.Opt.foldRange_eq {β : Type u} (lo hi : ℕ) (init : β) (f : β → ℕ → β) :
