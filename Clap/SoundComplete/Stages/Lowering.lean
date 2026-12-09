@@ -1,4 +1,5 @@
 import Clap.SoundComplete.Stages.Cfold
+import Clap.SoundComplete.Stages.LoweringShapes
 
 /-! S5, the lowering. The rows hold under `w` exactly when the system holds on the trace that `w`
 gives the slots. -/
@@ -39,18 +40,77 @@ theorem lowerRows_sat [Fact p.Prime] {cs : ConstraintSystem p} {nPub nPrv numVar
     (w : ℕ → ZMod p) :
     Opt.Rows.Sat ⟨numVars + 1, nPub + nPrv, rows⟩ w ↔
       w 0 = 1 ∧ cs.Sat (traceOfWires w numVars) := by
-  sorry
+  obtain ⟨-, -, st, hlow, hs, rfl⟩ := lowerRows_ok h
+  unfold Opt.Rows.Sat ConstraintSystem.Sat
+  refine and_congr_right fun hρ ↦ ?_
+  have hΓ : ∀ i < numVars, (traceStore (traceOfWires w numVars))[i]? = some (w (i + 1)) := by
+    intro i hi
+    rw [getElem?_traceStore]
+    simp only [traceOfWires, Array.size_ofFn, hi, getElem?_pos, Array.getElem_ofFn]
+  obtain ⟨hsize, hok⟩ := lowerAssertions_ok numVars hρ hΓ cs.eq0s 0 {} st hlow hs clean_empty
+    (fun ref f h ↦ by simp at h) rfl (fun j row h ↦ by simp at h) (Nat.zero_le _)
+  constructor
+  · intro hall e he
+    obtain ⟨j, hj⟩ := Array.mem_iff_getElem?.mp he
+    have hj' : j < st.rows.size := by
+      have := (Array.getElem?_eq_some_iff.mp hj).1
+      omega
+    obtain ⟨ref, v, href, hv, hiff⟩ := hok j st.rows[j] (Array.getElem?_eq_getElem hj')
+    rw [hj, Option.some.injEq] at href
+    subst href
+    rw [eval_eq_evalRec (wellFormed_mem_varStore_of_evalRec_eq_some hv).1, hv,
+      hiff.mp (hall _ (Array.getElem_mem hj'))]
+  · intro hall q hq
+    obtain ⟨j, hj⟩ := Array.mem_iff_getElem?.mp hq
+    obtain ⟨ref, v, href, hv, hiff⟩ := hok j q hj
+    have := hall ref (Array.mem_of_getElem? href)
+    rw [eval_eq_evalRec (wellFormed_mem_varStore_of_evalRec_eq_some hv).1, hv] at this
+    exact hiff.mpr (Option.some.inj this)
 
 /-- The lowered rows are well formed and their wires fit 32 bits. -/
 theorem lowerRows_wf [Fact p.Prime] {cs : ConstraintSystem p} {nPub nPrv numVars : ℕ}
     {rows : Array (NormalQuadratic p)} (h : lowerRows cs nPub nPrv numVars = .ok rows) :
     Opt.Rows.WF ⟨numVars + 1, nPub + nPrv, rows⟩ ∧ numVars + 1 < UInt32.size := by
-  sorry
+  obtain ⟨hin, h32, st, hlow, hs, rfl⟩ := lowerRows_ok h
+  have hshaped := lowerAssertions_shaped numVars cs.eq0s 0 {} st hlow hs clean_empty
+    (fun ref f h ↦ by simp at h) (fun j row h ↦ by simp at h)
+  have hcan : ∀ a : Coefficients p, ShapedCoeffs numVars a → CanonicalOver (numVars + 1) a :=
+    fun a ha ↦ ⟨ha.1, fun t ht ↦ ⟨Nat.lt_succ_of_le (ha.2 t ht).2, (ha.2 t ht).1⟩⟩
+  refine ⟨⟨by dsimp only; omega, fun q hq ↦ ?_⟩, h32⟩
+  obtain ⟨j, hj⟩ := Array.mem_iff_getElem?.mp hq
+  obtain ⟨hA, hB, hC⟩ := hshaped j q hj
+  exact ⟨hcan _ hA, hcan _ hB, hcan _ hC⟩
 
 /-- The row check finds nothing exactly when every row holds. -/
 theorem firstFailingQuadratic_eq_none_iff [Fact p.Prime] {rows : Array (NormalQuadratic p)}
     {w : ℕ → ZMod p} : firstFailingQuadratic rows w = none ↔ ∀ q ∈ rows, q.Holds w := by
-  sorry
+  unfold firstFailingQuadratic
+  refine (Opt.foldIdx_induction (P := fun k (acc : Option (ℕ × ℕ × ℕ × ℕ)) ↦
+      (acc = none ↔ ∀ j (hj : j < rows.size), j < k → rows[j].Holds w)) ?_ ?_).trans ?_
+  · exact ⟨fun _ j _ h ↦ absurd h (Nat.not_lt_zero j), fun _ ↦ rfl⟩
+  · intro i hi acc hP
+    dsimp only
+    split
+    · rename_i hsome
+      obtain ⟨x, rfl⟩ := Option.isSome_iff_exists.mp hsome
+      refine ⟨nofun, fun hall ↦ nomatch hP.mpr fun j hj hji ↦ hall j hj (by omega)⟩
+    · rename_i hsome
+      obtain rfl : acc = none := Option.not_isSome_iff_eq_none.mp hsome
+      have hprev := hP.mp rfl
+      split
+      · rename_i hab
+        refine ⟨fun _ j hj hji ↦ ?_, fun _ ↦ rfl⟩
+        rcases Nat.lt_succ_iff_lt_or_eq.mp hji with hji | rfl
+        · exact hprev j hj hji
+        · exact beq_iff_eq.mp hab
+      · rename_i hab
+        exact ⟨nofun, fun hall ↦ absurd (beq_iff_eq.mpr (hall i hi (Nat.lt_succ_self i))) hab⟩
+  · constructor
+    · intro hall q hq
+      obtain ⟨j, hj, rfl⟩ := Array.mem_iff_getElem.mp hq
+      exact hall j hj hj
+    · intro hall j hj _
+      exact hall _ (Array.getElem_mem hj)
 
 theorem size_traceOfWires (w : ℕ → ZMod p) (m : ℕ) : (traceOfWires w m).size = m := by
   simp [traceOfWires]
