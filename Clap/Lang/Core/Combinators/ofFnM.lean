@@ -60,6 +60,46 @@ lemma convertsM_ofFnM
       simpa [← h_vals] using h_push
     . trivial
 
+/-- A bit vector built position by position, each position reading a context `x` (e.g. the
+gadget's inputs) that converts in every state the position is run in. -/
+lemma FArray.convertsM_ofFnM
+  {k} {α}
+  {C : Conversion p α}
+  {x : α}
+  {x_val : C.IdealT}
+  {f : Fin k → ClapM p (FB p)}
+  {g : Fin k → Bool}
+  {state : ClapMState p}
+  (h_x : Converts C state x x_val)
+  (h_f : ∀ (i : Fin k) (state' : ClapMState p), Converts C state' x x_val →
+          ConvertsM FB.conversion (f i) state' (g i) True)
+:
+  ConvertsM FArray.conversion (Vector.ofFnM f) state (Vector.ofFn g) True
+:= by
+  induction' k with k h_k generalizing state
+  . rw [Vector.ofFnM_zero]
+    apply convertsM_pure
+    . have h : Vector.ofFn g = #v[] := by ext i hi; omega
+      rw [h]
+      exact FArray.converts_empty
+    . trivial
+  . rw [Vector.ofFnM_succ]
+    have h_ih := h_k (f := fun i ↦ f i.castSucc) (g := fun i ↦ g i.castSucc) h_x
+      (fun i state' h ↦ h_f i.castSucc state' h)
+    step h_ih as base
+    step (h_f (Fin.last k) base_state h_x) as last
+    apply convertsM_pure
+    . have h_vals : Vector.ofFn g = (Vector.ofFn fun i : Fin k ↦ g i.castSucc).push (g (Fin.last k)) := by
+        ext i hi
+        rw [Vector.getElem_push]
+        split
+        . simp
+        . have : i = k := by omega
+          subst this; simp [Fin.last]
+      rw [h_vals]
+      exact FArray.converts_push h_base h_last
+    . trivial
+
 end ofFnM
 
 end Clap.Lang
