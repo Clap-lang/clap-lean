@@ -4,6 +4,7 @@ import Clap.SoundComplete.Stages.Duplicates
 import Clap.SoundComplete.Stages.FreeRows
 import Clap.SoundComplete.Stages.UnionFindSound
 import Clap.SoundComplete.Stages.UnionFindComplete
+import Clap.SoundComplete.Stages.UnionFindKeys
 
 /-! S6, the rows passes. Each pass is a record with a back map for soundness and the wire map for
 completeness, and the records compose along `runRows`. -/
