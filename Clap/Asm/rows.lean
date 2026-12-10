@@ -24,6 +24,13 @@ lemma constraintsHold_ofFn {f : Fin m → OhMyGodAnotherExpr p n k} :
 
 end ConstraintsHold
 
+lemma getElem_append₃ {α : Type} {w i : ℕ} {a b c : Vector α w} (hi : i < w) :
+  (a ++ b ++ c)[i]'(by grind) = a[i] ∧
+  (a ++ b ++ c)[w + i]'(by grind) = b[i] ∧
+  (a ++ b ++ c)[w + w + i]'(by grind) = c[i] := by
+  refine ⟨?_, ?_, ?_⟩ <;> simp [Vector.getElem_append, hi]
+  grind
+
 @[grind .]
 lemma ofNat_ne_zero_of_lt {n : ℕ} [n.AtLeastTwo] (hn : n < p) : (OfNat.ofNat n : ZMod p) ≠ 0 := by
   have h_pos : 0 < n := by have := Nat.AtLeastTwo.one_lt (n := n); omega

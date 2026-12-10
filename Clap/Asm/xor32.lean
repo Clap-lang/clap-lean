@@ -1,4 +1,4 @@
-import Clap.Asm.Rows
+import Clap.Asm.rows
 import Clap.Lang.Data.FArray.asm
 import Clap.Lang.Data.Widths
 

@@ -1,4 +1,4 @@
-import Clap.Asm.Rows
+import Clap.Asm.rows
 import Clap.Lang.Data.FArray.asm
 import Clap.Lang.Data.Widths
 import Clap.Model.WitnessGenerator.toWg
@@ -160,11 +160,11 @@ lemma convertsM
       (a_val[i] && b_val[i]) ^^ (a_val[i] && c_val[i]) ^^ (b_val[i] && c_val[i])) =
     maj32Bits (a_val ++ b_val ++ c_val) := by
     ext i hi
+    obtain ⟨ha, hb, hc⟩ := getElem_append₃ (a := a_val) (b := b_val) (c := c_val) hi
+    simp only [Nat.reduceAdd] at hc
     simp only [maj32Bits, Vector.getElem_ofFn]
-    repeat rw [Vector.getElem_append]
-    simp only [show i < 64 by omega, show 32 + i < 64 by omega, dite_true]
-    rw [Vector.getElem_append, Vector.getElem_append]
-    simp [hi]
+    rw [ha, hb, hc]
+    rfl
   rw [h_eq]
   exact FArray.asm.convertsM (spec := maj32Spec p) maj32Bits
     maj32Spec.outputs_bitsToZMod maj32Spec.inputProp_bitsToZMod
