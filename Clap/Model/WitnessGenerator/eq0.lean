@@ -4,8 +4,8 @@ namespace Clap
 
 namespace WitnessGenerator
 
-def eq0 {p : ℕ} (_cache : ValueCache p) (trace : Array (ZMod p)) (_expr : ExprRef) : Array (ZMod p) :=
-  trace
+def eq0 {p : ℕ} (_cache : ValueCache p) (trace : Array (ZMod p)) (_expr : ExprRef) :
+  Array (ZMod p) := trace
 
 namespace eq0
 

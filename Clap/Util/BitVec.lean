@@ -428,3 +428,9 @@ lemma bits2num_of_num2bitsLsbPure_eq {w : ℕ} {v : ZMod p} : v.val < 2 ^ w → 
     exact ZMod.val_lt v
 
 end Clap
+
+def BitVec.toBits {w : ℕ} (x : BitVec w) : Vector Bool w := Vector.ofFn (x[·])
+
+@[simp]
+lemma BitVec.getElem_toBits {w i : ℕ} {x : BitVec w} (hi : i < w) : x.toBits[i] = x[i] := by
+  simp [BitVec.toBits]

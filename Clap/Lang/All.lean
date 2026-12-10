@@ -15,6 +15,7 @@ import Clap.Lang.Core.FB.and
 import Clap.Lang.Core.FB.assert
 import Clap.Lang.Core.FB.assertBool
 import Clap.Lang.Core.FB.assert_eq
+import Clap.Lang.Core.FB.ch
 import Clap.Lang.Core.FB.conditionallyAssert
 import Clap.Lang.Core.FB.eq
 import Clap.Lang.Core.FB.eqBool
@@ -34,6 +35,7 @@ import Clap.Lang.Data.F8.isWhitespace
 import Clap.Lang.Data.FArray.and
 import Clap.Lang.Data.FArray.arraySelector
 import Clap.Lang.Data.FArray.arraySelectorComplex
+import Clap.Lang.Data.FArray.asm
 import Clap.Lang.Data.FArray.assert_eq
 import Clap.Lang.Data.FArray.bits2num
 import Clap.Lang.Data.FArray.default
@@ -41,8 +43,10 @@ import Clap.Lang.Data.FArray.eq
 import Clap.Lang.Data.FArray.leftArraySelector
 import Clap.Lang.Data.FArray.ofBitVec
 import Clap.Lang.Data.FArray.OneHotRaw
+import Clap.Lang.Data.FArray.rotr
 import Clap.Lang.Data.FArray.rightArraySelector
 import Clap.Lang.Data.FArray.selectArrayValue
+import Clap.Lang.Data.FArray.shr
 import Clap.Lang.Data.FArray.singleOneArray
 import Clap.Lang.Data.FArray.sum
 import Clap.Lang.Data.FArray.xor

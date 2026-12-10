@@ -1,24 +1,9 @@
 import Clap.Model.Convert.Specialised
 
-/-!
-# Vectors of convertible values
-
-`Conversion.vector C k` converts a `Vector β k` whose elements each convert under `C`, laid out
-one after another. It is the nested conversion that `FArray.conversion` cannot express on its
-own, such as a vector of bytes held as bits. Its ideal value is the vector of the elements' ideal
-values. Up to flattening singleton lists, it is the layout `FVec.conversion` (a vector of `F`) and
-`FArray.conversion` (a vector of `FB`) already use.
-
-`convertsM_mapM_constraints` in `Clap/Lang/Core/Combinators/mapM.lean` produces it, and
-`FArray.converts_flatten` turns a vector of bit vectors back into one bit vector. There is no
-element-projection lemma yet.
--/
-
 namespace Clap
 
 variable {p : ℕ}
 
-/-- `Converts` for a layout that is two others laid end to end. -/
 lemma converts_append_of_eq
   {α₁ α₂ α₃ : Type}
   {C₁ : Conversion p α₁}
@@ -29,8 +14,8 @@ lemma converts_append_of_eq
   {v₁ : C₁.IdealT} {v₂ : C₂.IdealT} {v₃ : C₃.IdealT}
   (h₁ : Converts C₁ state x₁ v₁)
   (h₂ : Converts C₂ state x₂ v₂)
-  (h_ptr : C₃.toExprs x₃ = C₁.toExprs x₁ ++ C₂.toExprs x₂)
-  (h_val : C₃.conversion v₃ = C₁.conversion v₁ ++ C₂.conversion v₂)
+  (h₃ : C₃.toExprs x₃ = C₁.toExprs x₁ ++ C₂.toExprs x₂)
+  (h₄ : C₃.conversion v₃ = C₁.conversion v₁ ++ C₂.conversion v₂)
 :
   Converts C₃ state x₃ v₃
 := by
@@ -38,17 +23,17 @@ lemma converts_append_of_eq
   obtain ⟨len₂, varSet₂, wf₂, val₂⟩ := h₂
   constructor
   · intro ⟨i, h_i⟩
-    simp only [Fin.getElem_fin, h_ptr, List.getElem_append]
+    simp only [Fin.getElem_fin, h₃, List.getElem_append]
     split
     · exact varSet₁ ⟨i, by grind⟩
     · exact varSet₂ ⟨i - (C₁.toExprs x₁).length, by grind⟩
   · intro ⟨i, h_i⟩
-    simp only [Fin.getElem_fin, h_ptr, List.getElem_append]
+    simp only [Fin.getElem_fin, h₃, List.getElem_append]
     split
     · exact wf₁ ⟨i, by grind⟩
     · exact wf₂ ⟨i - (C₁.toExprs x₁).length, by grind⟩
   · intro ⟨i, h_i⟩
-    simp only [Fin.getElem_fin, h_ptr, h_val, List.getElem_append]
+    simp only [Fin.getElem_fin, h₃, h₄, List.getElem_append]
     split
     · rw [dif_pos (by grind)]
       exact val₁ ⟨i, by grind⟩
@@ -57,7 +42,6 @@ lemma converts_append_of_eq
       exact val₂ ⟨i - (C₁.toExprs x₁).length, by grind⟩
   · grind
 
-/-- A vector of values that each convert under `C`, laid out one after another. -/
 abbrev Conversion.vector {β : Type} (C : Conversion p β) (k : ℕ) : Conversion p (Vector β k) where
   IdealT := Vector C.IdealT k
   toExprs xs := (xs.toList.map C.toExprs).flatten
@@ -77,11 +61,26 @@ lemma converts_push
   {x : β}
   {vs : Vector C.IdealT k}
   {v : C.IdealT}
-  (h_xs : Converts (C.vector k) state xs vs)
-  (h_x : Converts C state x v)
-:
-  Converts (C.vector (k + 1)) state (xs.push x) (vs.push v)
-:= converts_append_of_eq h_xs h_x (by simp [Vector.toList_push]) (by simp [Vector.toList_push])
+  (h₁ : Converts (C.vector k) state xs vs)
+  (h₂ : Converts C state x v) :
+  Converts (C.vector (k + 1)) state (xs.push x) (vs.push v) :=
+  converts_append_of_eq h₁ h₂ (by simp [Vector.toList_push]) (by simp [Vector.toList_push])
+
+lemma converts_of_forall
+  {k}
+  {xs : Vector β k}
+  {vs : Vector C.IdealT k}
+  (h : ∀ i : Fin k, Converts C state xs[i] vs[i]) :
+  Converts (C.vector k) state xs vs := by
+  induction k with
+  | zero =>
+    obtain rfl : xs = #v[] := by grind
+    obtain rfl : vs = #v[] := by grind
+    exact converts_empty
+  | succ k ih =>
+    have h_push := converts_push (ih (xs := xs.pop) (vs := vs.pop)
+      (fun i ↦ by simpa using h i.castSucc)) (h (Fin.last k))
+    convert h_push using 1 <;> (ext i hi; rw [Vector.getElem_push]; split <;> simp; grind)
 
 end Conversion.vector
 
@@ -91,17 +90,53 @@ namespace Clap.Lang.FArray
 
 variable {p : ℕ}
 
-/-- A vector of bit vectors converts, flattened, to its bits flattened. -/
 lemma converts_flatten
   {k w}
   {state : ClapMState p}
   {exprs : Vector (FArray p w) k}
   {vals : Vector (Vector Bool w) k}
-  (h : Converts (Conversion.vector FArray.conversion k) state exprs vals)
-:
-  Converts FArray.conversion state exprs.flatten vals.flatten
-:= converts_cast h
+  (h : Converts (Conversion.vector FArray.conversion k) state exprs vals) :
+  Converts FArray.conversion state exprs.flatten vals.flatten := converts_cast h
     (by simp [Vector.flatten, Vector.toList, Function.comp_def])
     (by simp [Vector.flatten, Vector.toList, Function.comp_def])
+
+lemma converts_vector_getElem
+  {k w}
+  {state : ClapMState p}
+  {exprs : Vector (FArray p w) k}
+  {vals : Vector (Vector Bool w) k}
+  {i : ℕ}
+  (h₁ : Converts (Conversion.vector FArray.conversion k) state exprs vals)
+  (h₂ : i < k) :
+  Converts FArray.conversion state exprs[i] vals[i] := by
+  have h_flat := converts_flatten h₁
+  rw [converts_iff_FB_converts] at h_flat ⊢
+  intro ⟨j, hj⟩
+  have h_div : (i * w + j) / w = i := by
+    rw [Nat.add_comm, Nat.add_mul_div_right _ _ (by omega), Nat.div_eq_of_lt hj, Nat.zero_add]
+  have h_mod : (i * w + j) % w = j := by
+    rw [Nat.add_comm, Nat.add_mul_mod_self_right, Nat.mod_eq_of_lt hj]
+  have := h_flat ⟨i * w + j, by nlinarith⟩
+  simp only [Fin.getElem_fin, Vector.getElem_flatten, h_div, h_mod] at this
+  exact this
+
+lemma converts_vector_set
+  {k w}
+  {state : ClapMState p}
+  {exprs : Vector (FArray p w) k}
+  {vals : Vector (Vector Bool w) k}
+  {x : FArray p w}
+  {v : Vector Bool w}
+  {i : ℕ}
+  (h₁ : Converts (Conversion.vector FArray.conversion k) state exprs vals)
+  (h₂ : Converts FArray.conversion state x v)
+  (h₃ : i < k) :
+  Converts (Conversion.vector FArray.conversion k) state (exprs.set i x) (vals.set i v) :=
+  Conversion.vector.converts_of_forall fun ⟨j, hj⟩ ↦ by
+  by_cases h_ji : j = i
+  · subst h_ji
+    simpa using h₂
+  · simp only [Fin.getElem_fin, Vector.getElem_set_ne _ _ (Ne.symm h_ji)]
+    exact converts_vector_getElem h₁ hj
 
 end Clap.Lang.FArray
