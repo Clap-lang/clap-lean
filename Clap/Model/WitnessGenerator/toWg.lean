@@ -26,7 +26,10 @@ def trace_capacity : Gate → ℕ
   | .fpmul w k .. => fpMul.trace_capacity k w
   | .asm _ spec _ => asm.trace_capacity spec.toGateSpec
 
-def run [Fact (Nat.Prime p)] (wg : WitnessGenerator p) (inputs : Vector (ZMod p) wg.numInputs) : Array (ZMod p) :=
+def run [Fact (Nat.Prime p)]
+  (wg : WitnessGenerator p)
+  (inputs : Vector (ZMod p) wg.numInputs) : Array (ZMod p) :=
+
   let max := (wg.circuit.map (λ gate => match gate with
     | .eq0 _e => 0
     | .share e => e
@@ -35,9 +38,11 @@ def run [Fact (Nat.Prime p)] (wg : WitnessGenerator p) (inputs : Vector (ZMod p)
     | .fpmul _ k a b p' => if h : k = 0 then 0 else (a ++ b ++ p').toList.max (by simpa)
     | .asm _ _ inputs => inputs.toList.max?.getD 0
   )).max?.getD 0
+  
   let cache : ValueCache p := Expr.evalWithCache (.ofArray (inputs.toArray.zipIdx.map Prod.swap)) #[] ⦃max, wg.σ⦄
   
-  (·.2) <| (wg.circuit.foldlM (λ ((cache, trace) : ValueCache p × _) gate => do match gate with
+  (·.2) <| (wg.circuit.foldlM (λ ((cache, trace) : ValueCache p × _) gate ↦ do
+    match gate with
     | Gate.eq0 expr => return (cache, eq0 cache trace expr)
     | Gate.share expr => return (cache, share cache trace expr)
     | Gate.isZero expr => return (cache, isZeroUnsafe cache trace expr)

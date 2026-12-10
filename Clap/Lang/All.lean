@@ -34,6 +34,7 @@ import Clap.Lang.Data.F8.isWhitespace
 import Clap.Lang.Data.FArray.and
 import Clap.Lang.Data.FArray.arraySelector
 import Clap.Lang.Data.FArray.arraySelectorComplex
+import Clap.Lang.Data.FArray.asm
 import Clap.Lang.Data.FArray.assert_eq
 import Clap.Lang.Data.FArray.bits2num
 import Clap.Lang.Data.FArray.default

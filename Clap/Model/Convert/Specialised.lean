@@ -100,6 +100,8 @@ abbrev conversion {k} : Conversion p (FArray p k) where
 
 end FArray
 
+def bitsToZMod {n : ℕ} (bits : Vector Bool n) : Vector (ZMod p) n :=
+  bits.map fun b ↦ if b then 1 else 0
 
 namespace FList
 
