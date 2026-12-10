@@ -4,7 +4,7 @@ import Clap.SoundComplete.Stages.Duplicates
 import Clap.SoundComplete.Stages.FreeRows
 import Clap.SoundComplete.Stages.UnionFindSound
 import Clap.SoundComplete.Stages.UnionFindComplete
-import Clap.SoundComplete.Stages.UnionFindKeys
+import Clap.SoundComplete.Stages.UnionFindGates
 
 /-! S6, the rows passes. Each pass is a record with a back map for soundness and the wire map for
 completeness, and the records compose along `runRows`. -/
@@ -69,7 +69,8 @@ theorem unionFind_gateSweep [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt 
     (hr : circuit.ReadsAllocated σ n) {w : ℕ → ZMod p} (hh : Honest circuit σ n w)
     (θ : Opt.UnionFind.Subst p) (hθ : Opt.UnionFind.Fixes w θ.forms) :
     Opt.UnionFind.Fixes w (Opt.UnionFind.gateSweep circuit (circuit.toCs σ n).σ n θ).1.forms := by
-  sorry
+  obtain ⟨x, hx, rfl⟩ := hh
+  exact fixes_gateSweep_honest hr hx hθ
 
 /-- `unionFind` on the heap of `toCs` is complete for the honest witnesses of the circuit. -/
 theorem unionFind_complete [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n : ℕ}
