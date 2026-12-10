@@ -34,6 +34,7 @@ import Clap.Lang.Data.F8.isWhitespace
 import Clap.Lang.Data.FArray.and
 import Clap.Lang.Data.FArray.arraySelector
 import Clap.Lang.Data.FArray.arraySelectorComplex
+import Clap.Lang.Data.FArray.asm
 import Clap.Lang.Data.FArray.assert_eq
 import Clap.Lang.Data.FArray.bits2num
 import Clap.Lang.Data.FArray.default
@@ -82,6 +83,7 @@ import Clap.Lang.Data.Packing.chunksToFieldElem
 import Clap.Lang.Data.Packing.chunksToFieldElems
 import Clap.Lang.Data.Packing.num2BigEndianBits
 import Clap.Lang.Data.Widths
+import Clap.Lang.Gate.asm
 import Clap.Lang.Gate.eq0
 import Clap.Lang.Gate.isZero
 import Clap.Lang.Gate.num2bits
