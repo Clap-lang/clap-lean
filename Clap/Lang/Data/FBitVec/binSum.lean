@@ -78,8 +78,7 @@ section examples
 /-! Smoke tests, run end to end through `Circuit.toWg` / `Circuit.toCs`
 
 Bit vectors are LSB-first, so `(1 : BitVec 3)` is the old `#v[1,0,0]` and `(2 : BitVec 4)` is
-the old `#v[0,1,0,0]`. A small prime with a real `norm_num` primality proof keeps the test off
-the `sorry`'d primality of `Primes.goldilocks` and `Primes.bn254`. -/
+the old `#v[0,1,0,0]`. -/
 
 private abbrev q : ℕ := 47
 

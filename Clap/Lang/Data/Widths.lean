@@ -210,8 +210,7 @@ section examples
 /-! Smoke test for `F32.add`, run end to end through `Circuit.toWg` / `Circuit.toCs`.
 
 The modulus must exceed `2^33` so the 33-bit `binSum` cannot wrap the field. `8589934609` has a
-cheap `norm_num` primality proof, which keeps the test off the `sorry`'d primality of
-`Primes.goldilocks` and `Primes.bn254` (`Clap/Util/Primes.lean`). -/
+cheap `norm_num` primality proof. -/
 
 private abbrev q : ℕ := 8589934609
 

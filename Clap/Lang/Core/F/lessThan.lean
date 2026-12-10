@@ -260,8 +260,7 @@ These are also the regression test for `lessEqThan` / `greaterEqThan`, whose old
 on `lessEqThan`.
 
 `q` must exceed `2^(w+1)`, so `2^9 = 512` for the `w = 8` vectors. `1031` has a cheap `norm_num`
-primality proof, which keeps the test off the `sorry`'d primality of `Primes.goldilocks` and
-`Primes.bn254` (`Clap/Util/Primes.lean`). -/
+primality proof. -/
 
 private abbrev q : ℕ := 1031
 
