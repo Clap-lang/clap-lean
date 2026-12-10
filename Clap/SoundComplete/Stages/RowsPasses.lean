@@ -2,6 +2,7 @@ import Clap.SoundComplete.Stages.Lowering
 import Clap.SoundComplete.Stages.Compact
 import Clap.SoundComplete.Stages.Duplicates
 import Clap.SoundComplete.Stages.FreeRows
+import Clap.SoundComplete.Stages.UnionFindSound
 
 /-! S6, the rows passes. Each pass is a record with a back map for soundness and the wire map for
 completeness, and the records compose along `runRows`. -/
@@ -19,15 +20,11 @@ def Honest [Fact p.Prime] (circuit : Circuit) (σ : HashConsSt p) (n : ℕ) (w :
     Prop :=
   ∃ x : Vector (ZMod p) n, w = fullWires (honestTrace circuit σ x.toArray)
 
-/-- `pass` on `rows` is sound through `back`, complete for the `good` witnesses, keeps the inputs
-and gives well formed rows. -/
-structure RowsPass [Fact p.Prime] (good : (ℕ → ZMod p) → Prop)
-    (pass : Opt.Rows p → Opt.Rows p × Opt.RowsOrigin)
+/-- `pass` on `rows` is sound through `back`, keeps the inputs and gives well formed rows. -/
+structure RowsPassSound [Fact p.Prime] (pass : Opt.Rows p → Opt.Rows p × Opt.RowsOrigin)
     (back : Opt.Rows p → (ℕ → ZMod p) → ℕ → ZMod p) (rows : Opt.Rows p) : Prop where
   /-- A witness of the output gives one of the input through the back map. -/
   sound : ∀ w, (pass rows).1.Sat w → rows.Sat (back rows w)
-  /-- A good witness of the input gives one of the output through the wire map. -/
-  complete : ∀ w, good w → rows.Sat w → (pass rows).1.Sat (w ∘ (pass rows).2.wire)
   /-- The back map keeps ONE and the inputs. -/
   back_inputs : ∀ w, ∀ i ≤ rows.numInputs, back rows w i = w i
   /-- The pass keeps the number of inputs. -/
@@ -39,10 +36,39 @@ structure RowsPass [Fact p.Prime] (good : (ℕ → ZMod p) → Prop)
   /-- The output is well formed. -/
   wf : (pass rows).1.WF
 
+/-- `pass` on `rows` is sound through `back`, complete for the `good` witnesses, keeps the inputs
+and gives well formed rows. -/
+structure RowsPass [Fact p.Prime] (good : (ℕ → ZMod p) → Prop)
+    (pass : Opt.Rows p → Opt.Rows p × Opt.RowsOrigin)
+    (back : Opt.Rows p → (ℕ → ZMod p) → ℕ → ZMod p) (rows : Opt.Rows p) : Prop
+    extends RowsPassSound pass back rows where
+  /-- A good witness of the input gives one of the output through the wire map. -/
+  complete : ∀ w, good w → rows.Sat w → (pass rows).1.Sat (w ∘ (pass rows).2.wire)
+
 /-- The back map of `unionFind`, each wire the value of its form. -/
 def unionFindBack [Fact p.Prime] (circuit : Circuit) (σ : HashConsSt p) (rows : Opt.Rows p)
     (w : ℕ → ZMod p) (i : ℕ) : ZMod p :=
   evalCoeffs w ((Opt.UnionFind.build circuit σ rows).apply i)
+
+/-- `unionFind` on rows over the layout of the circuit is sound, with `unionFindBack` as its back
+map. -/
+theorem unionFind_sound [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n : ℕ}
+    {rows : Opt.Rows p} (hwf : rows.WF) (hin : rows.numInputs = n)
+    (hw : rows.numWires = circuit.numVars n + 1) :
+    RowsPassSound (Opt.UnionFind.run circuit (circuit.toCs σ n).σ)
+      (unionFindBack circuit (circuit.toCs σ n).σ) rows := by
+  subst hin
+  exact ⟨Opt.UnionFind.sound hwf hw, Opt.UnionFind.back_inputs hwf hw, rfl, fun _ _ ↦ rfl,
+    fun _ h ↦ h, Opt.UnionFind.wf hwf hw⟩
+
+/-- `unionFind` on the heap of `toCs` is complete for the honest witnesses of the circuit. -/
+theorem unionFind_complete [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n : ℕ}
+    (hr : circuit.ReadsAllocated σ n) {rows : Opt.Rows p} (hwf : rows.WF)
+    (hin : rows.numInputs = n) (hw : rows.numWires = circuit.numVars n + 1) :
+    ∀ w, Honest circuit σ n w → rows.Sat w →
+      (Opt.UnionFind.run circuit (circuit.toCs σ n).σ rows).1.Sat
+        (w ∘ (Opt.UnionFind.run circuit (circuit.toCs σ n).σ rows).2.wire) := by
+  sorry
 
 /-- `unionFind` on the heap of `toCs` is a rows pass for the honest witnesses of the circuit. -/
 theorem unionFind_pass [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n : ℕ}
@@ -50,26 +76,26 @@ theorem unionFind_pass [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n
     (hin : rows.numInputs = n) (hw : rows.numWires = circuit.numVars n + 1) :
     RowsPass (Honest circuit σ n) (Opt.UnionFind.run circuit (circuit.toCs σ n).σ)
       (unionFindBack circuit (circuit.toCs σ n).σ) rows := by
-  sorry
+  exact ⟨unionFind_sound hwf hin hw, unionFind_complete hr hwf hin hw⟩
 
 /-- `duplicates` is a rows pass for every witness, with the identity as its back map. -/
 theorem duplicates_pass [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF) :
     RowsPass (fun _ ↦ True) Opt.Duplicates.run (fun _ w ↦ w) rows := by
-  exact ⟨Opt.Duplicates.sound, fun w _ ↦ Opt.Duplicates.complete w, fun _ _ _ ↦ rfl, rfl,
-    fun _ _ ↦ rfl, fun _ h ↦ h, Opt.Duplicates.wf hwf⟩
+  exact ⟨⟨Opt.Duplicates.sound, fun _ _ _ ↦ rfl, rfl, fun _ _ ↦ rfl, fun _ h ↦ h,
+    Opt.Duplicates.wf hwf⟩, fun w _ ↦ Opt.Duplicates.complete w⟩
 
 /-- `freeRows` is a rows pass for every witness, with `extend` as its back map. -/
 theorem freeRows_pass [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF) :
     RowsPass (fun _ ↦ True) Opt.FreeRows.run Opt.FreeRows.extend rows := by
-  exact ⟨Opt.FreeRows.sound hwf, fun w _ ↦ Opt.FreeRows.complete w, Opt.FreeRows.back_inputs hwf,
-    rfl, fun _ _ ↦ rfl, fun _ h ↦ h, Opt.FreeRows.wf hwf⟩
+  exact ⟨⟨Opt.FreeRows.sound hwf, Opt.FreeRows.back_inputs hwf, rfl, fun _ _ ↦ rfl, fun _ h ↦ h,
+    Opt.FreeRows.wf hwf⟩, fun w _ ↦ Opt.FreeRows.complete w⟩
 
 /-- `compact` is a rows pass for every witness, with `embed` as its back map. -/
 theorem compact_pass [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF) :
     RowsPass (fun _ ↦ True) Opt.Compact.run Opt.Compact.embed rows := by
-  exact ⟨Opt.Compact.sound hwf, fun w _ ↦ Opt.Compact.complete hwf w,
-    Opt.Compact.back_inputs hwf.1, rfl, Opt.Compact.wire_inputs hwf.1, Opt.Compact.wire_lt,
-    Opt.Compact.wf hwf⟩
+  exact ⟨⟨Opt.Compact.sound hwf, Opt.Compact.back_inputs hwf.1, rfl,
+    Opt.Compact.wire_inputs hwf.1, Opt.Compact.wire_lt, Opt.Compact.wf hwf⟩,
+    fun w _ ↦ Opt.Compact.complete hwf w⟩
 
 /-- `foldRange` is a fold over `lo, …, hi - 1`. -/
 theorem _root_.Clap.Opt.foldRange_eq {β : Type u} (lo hi : ℕ) (init : β) (f : β → ℕ → β) :
@@ -90,14 +116,13 @@ theorem _root_.Clap.Opt.foldRange_eq {β : Type u} (lo hi : ℕ) (init : β) (f 
 
 /-! ### The passes in order -/
 
-/-- `out` comes from `rows` through rows passes that keep the inputs and the canonical form. -/
-structure Reached [Fact p.Prime] (good : (ℕ → ZMod p) → Prop) (rows : Opt.Rows p)
-    (out : Opt.Rows p × Opt.RowsOrigin) : Prop where
+/-- `out` comes from `rows` through sound rows passes that keep the inputs and the canonical
+form. -/
+structure ReachedSound [Fact p.Prime] (rows : Opt.Rows p) (out : Opt.Rows p × Opt.RowsOrigin) :
+    Prop where
   /-- A witness of the output gives one of the input that agrees on ONE and the inputs. -/
   sound : ∃ back : (ℕ → ZMod p) → ℕ → ZMod p,
     (∀ w, out.1.Sat w → rows.Sat (back w)) ∧ ∀ w, ∀ i ≤ rows.numInputs, back w i = w i
-  /-- A good witness of the input gives one of the output through the wire map. -/
-  complete : ∀ w, good w → rows.Sat w → out.1.Sat (w ∘ out.2.wire)
   /-- The passes keep the number of inputs. -/
   numInputs : out.1.numInputs = rows.numInputs
   /-- The wire map keeps ONE and the inputs. -/
@@ -107,15 +132,44 @@ structure Reached [Fact p.Prime] (good : (ℕ → ZMod p) → Prop) (rows : Opt.
   /-- The output is well formed. -/
   wf : out.1.WF
 
+/-- `out` comes from `rows` through rows passes that keep the inputs and the canonical form. -/
+structure Reached [Fact p.Prime] (good : (ℕ → ZMod p) → Prop) (rows : Opt.Rows p)
+    (out : Opt.Rows p × Opt.RowsOrigin) : Prop extends ReachedSound rows out where
+  /-- A good witness of the input gives one of the output through the wire map. -/
+  complete : ∀ w, good w → rows.Sat w → out.1.Sat (w ∘ out.2.wire)
+
 /-- No pass. -/
-theorem Reached.id [Fact p.Prime] {good : (ℕ → ZMod p) → Prop} {rows : Opt.Rows p}
-    (hwf : rows.WF) : Reached good rows (rows, .id) where
+theorem ReachedSound.id [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF) :
+    ReachedSound rows (rows, .id) where
   sound := ⟨fun w ↦ w, fun _ h ↦ h, fun _ _ _ ↦ rfl⟩
-  complete := fun _ _ h ↦ h
   numInputs := rfl
   wire_inputs := fun _ _ ↦ rfl
   wire_lt := fun _ h ↦ h
   wf := hwf
+
+/-- One more sound pass. -/
+theorem ReachedSound.step [Fact p.Prime] {rows : Opt.Rows p} {acc : Opt.Rows p × Opt.RowsOrigin}
+    {pass : Opt.Rows p → Opt.Rows p × Opt.RowsOrigin}
+    {back : Opt.Rows p → (ℕ → ZMod p) → ℕ → ZMod p} (h : ReachedSound rows acc)
+    (hp : RowsPassSound pass back acc.1) :
+    ReachedSound rows ((pass acc.1).1, acc.2.andThen (pass acc.1).2) where
+  sound := by
+    obtain ⟨b, hb, hbi⟩ := h.sound
+    refine ⟨fun w ↦ b (back acc.1 w), fun w hw ↦ hb _ (hp.sound w hw), fun w i hi ↦ ?_⟩
+    show b (back acc.1 w) i = w i
+    rw [hbi _ i hi, hp.back_inputs w i (by rw [h.numInputs]; exact hi)]
+  numInputs := hp.numInputs.trans h.numInputs
+  wire_inputs := fun j hj ↦ by
+    show acc.2.wire ((pass acc.1).2.wire j) = j
+    rw [hp.wire_inputs j (by rw [h.numInputs]; exact hj), h.wire_inputs j hj]
+  wire_lt := fun j hj ↦ h.wire_lt _ (hp.wire_lt j hj)
+  wf := hp.wf
+
+/-- No pass. -/
+theorem Reached.id [Fact p.Prime] {good : (ℕ → ZMod p) → Prop} {rows : Opt.Rows p}
+    (hwf : rows.WF) : Reached good rows (rows, .id) where
+  toReachedSound := ReachedSound.id hwf
+  complete := fun _ _ h ↦ h
 
 /-- One more pass, which is complete for the witnesses that the good ones give. -/
 theorem Reached.step [Fact p.Prime] {good good' : (ℕ → ZMod p) → Prop} {rows : Opt.Rows p}
@@ -123,18 +177,8 @@ theorem Reached.step [Fact p.Prime] {good good' : (ℕ → ZMod p) → Prop} {ro
     {back : Opt.Rows p → (ℕ → ZMod p) → ℕ → ZMod p} (h : Reached good rows acc)
     (hp : RowsPass good' pass back acc.1) (hg : ∀ w, good w → good' (w ∘ acc.2.wire)) :
     Reached good rows ((pass acc.1).1, acc.2.andThen (pass acc.1).2) where
-  sound := by
-    obtain ⟨b, hb, hbi⟩ := h.sound
-    refine ⟨fun w ↦ b (back acc.1 w), fun w hw ↦ hb _ (hp.sound w hw), fun w i hi ↦ ?_⟩
-    show b (back acc.1 w) i = w i
-    rw [hbi _ i hi, hp.back_inputs w i (by rw [h.numInputs]; exact hi)]
+  toReachedSound := h.toReachedSound.step hp.toRowsPassSound
   complete := fun w hw hs ↦ hp.complete (w ∘ acc.2.wire) (hg w hw) (h.complete w hw hs)
-  numInputs := hp.numInputs.trans h.numInputs
-  wire_inputs := fun j hj ↦ by
-    show acc.2.wire ((pass acc.1).2.wire j) = j
-    rw [hp.wire_inputs j (by rw [h.numInputs]; exact hj), h.wire_inputs j hj]
-  wire_lt := fun j hj ↦ h.wire_lt _ (hp.wire_lt j hj)
-  wf := hp.wf
 
 /-- One step of `runRows`, a copy of its local `step`. -/
 def rowsStep (on : Bool) (pass : Opt.Rows p → Opt.Rows p × Opt.RowsOrigin)
@@ -154,6 +198,18 @@ theorem runRows_eq [Fact p.Prime] (passes : Opt.Passes) (circuit : Circuit) (σ 
           (rowsStep passes.unionFind (Opt.UnionFind.run circuit σ) (rows, .id)))) :=
   rfl
 
+/-- A step of `runRows` with a pass that is sound whenever it runs. -/
+theorem ReachedSound.rowsStep [Fact p.Prime] {rows : Opt.Rows p}
+    {acc : Opt.Rows p × Opt.RowsOrigin} {on : Bool}
+    {pass : Opt.Rows p → Opt.Rows p × Opt.RowsOrigin}
+    {back : Opt.Rows p → (ℕ → ZMod p) → ℕ → ZMod p} (h : ReachedSound rows acc)
+    (hp : on = true → RowsPassSound pass back acc.1) :
+    ReachedSound rows (rowsStep on pass acc) := by
+  obtain ⟨r, o⟩ := acc
+  cases on with
+  | false => exact h
+  | true => exact h.step (hp rfl)
+
 /-- A step of `runRows` with a pass that is a rows pass whenever it runs. -/
 theorem Reached.rowsStep [Fact p.Prime] {good good' : (ℕ → ZMod p) → Prop} {rows : Opt.Rows p}
     {acc : Opt.Rows p × Opt.RowsOrigin} {on : Bool}
@@ -165,6 +221,19 @@ theorem Reached.rowsStep [Fact p.Prime] {good good' : (ℕ → ZMod p) → Prop}
   cases on with
   | false => exact h
   | true => exact h.step (hp rfl) hg
+
+/-- The rows passes of `compile`, on rows over the layout of the circuit, are sound and keep the
+inputs and the canonical form. -/
+theorem runRows_sound [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n : ℕ}
+    (passes : Opt.Passes) {rows : Opt.Rows p} (hwf : rows.WF) (hin : rows.numInputs = n)
+    (hw : rows.numWires = circuit.numVars n + 1) :
+    ReachedSound rows (Opt.runRows passes circuit (circuit.toCs σ n).σ rows) := by
+  rw [runRows_eq]
+  have h₀ : ReachedSound rows (rows, .id) := ReachedSound.id hwf
+  have h₁ := h₀.rowsStep (on := passes.unionFind) fun _ ↦ unionFind_sound (σ := σ) hwf hin hw
+  have h₂ := h₁.rowsStep (on := passes.duplicates) fun _ ↦ (duplicates_pass h₁.wf).toRowsPassSound
+  have h₃ := h₂.rowsStep (on := passes.freeRows) fun _ ↦ (freeRows_pass h₂.wf).toRowsPassSound
+  exact h₃.rowsStep (on := passes.compact) fun _ ↦ (compact_pass h₃.wf).toRowsPassSound
 
 /-- The rows passes of `compile`, on rows over the layout of the circuit, keep the inputs and the
 canonical form, and are complete for the honest witnesses. -/

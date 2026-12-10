@@ -47,7 +47,7 @@ theorem sound_core [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n nPu
     {w : ℕ → ZMod p} (hw : r.Sat w) :
     [traceStore (Vector.ofFn fun i : Fin n ↦ w (i + 1)).toArray, σ, n|circuit]ₑ.constraints := by
   obtain ⟨hlow, hpass, hr1cs⟩ := hl
-  have hreach := runRows_reached hr passes (lowerRows_wf hlow).1 hn rfl
+  have hreach := runRows_sound (σ := σ) passes (lowerRows_wf hlow).1 hn rfl
   rw [hpass] at hreach
   obtain ⟨back, hback, hbi⟩ := hreach.sound
   have hbase := hback w ⟨hw.1, ((rowsToR1CS_sat hr1cs w).mp hw).2⟩

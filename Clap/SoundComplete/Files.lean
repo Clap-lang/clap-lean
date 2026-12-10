@@ -43,10 +43,9 @@ theorem fileWitness_layout {r : R1CSv1} {wt : Witness} (hr : r.WF) (hw : wt.WF) 
 /-- The R1CS that `compile` gives is well formed. -/
 theorem compile_wf [Fact p.Prime] {prog : ClapM p Unit} [HasTrace prog] {nPub nPrv : ℕ}
     {passes : Opt.Passes} {r : R1CSv1} (hc : compile prog nPub nPrv passes = .ok r) : r.WF := by
-  obtain ⟨hf, base, out, hlow, hpass, hr1cs⟩ := (compile_eq_ok_iff (runProgram_eq prog _)).mp hc
-  have hr := firstUnallocatedRead_eq_none_iff.mp hf
+  obtain ⟨-, base, out, hlow, hpass, hr1cs⟩ := (compile_eq_ok_iff (runProgram_eq prog _)).mp hc
   obtain ⟨hwf, h32⟩ := lowerRows_wf hlow
-  have hreach := runRows_reached hr passes hwf rfl rfl
+  have hreach := runRows_sound (σ := prog.getHashConsState (nPub + nPrv) {}) passes hwf rfl rfl
   rw [hpass] at hreach
   obtain ⟨hin, hrows⟩ := hreach.wf
   rw [hreach.numInputs] at hin
