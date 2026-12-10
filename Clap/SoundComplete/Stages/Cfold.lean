@@ -1,4 +1,5 @@
 import Clap.SoundComplete.Stages.ToCs
+import Clap.SoundComplete.Stages.CfoldLemmas
 
 /-! S4, `cfold`. Folding keeps the value of every assertion on traces that cover its slots. -/
 
@@ -13,7 +14,7 @@ variable {p : ℕ}
 /-- When the assertions read slots of `T`, folding keeps the system's satisfaction on `T`. -/
 theorem cfold_sat [Fact p.Prime] {cs : ConstraintSystem p} {T : Array (ZMod p)}
     (h : cs.VarsBelow T.size) : (Opt.Cfold.run cs).1.Sat T ↔ cs.Sat T := by
-  sorry
+  exact Opt.Cfold.run_sat h
 
 /-- `mapLoop` is `map`. -/
 theorem _root_.Clap.Opt.mapLoop_eq {α : Type u} {β : Type v} (as : Array α) (f : α → β) :
