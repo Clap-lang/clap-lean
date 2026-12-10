@@ -3,6 +3,7 @@ import Clap.SoundComplete.Stages.Compact
 import Clap.SoundComplete.Stages.Duplicates
 import Clap.SoundComplete.Stages.FreeRows
 import Clap.SoundComplete.Stages.UnionFindSound
+import Clap.SoundComplete.Stages.UnionFindComplete
 
 /-! S6, the rows passes. Each pass is a record with a back map for soundness and the wire map for
 completeness, and the records compose along `runRows`. -/
@@ -15,10 +16,11 @@ universe u
 
 variable {p : ℕ}
 
-/-- `w` is ONE then the honest trace on some inputs. -/
+/-- `w` is ONE then the honest trace on some inputs that the model accepts. -/
 def Honest [Fact p.Prime] (circuit : Circuit) (σ : HashConsSt p) (n : ℕ) (w : ℕ → ZMod p) :
     Prop :=
-  ∃ x : Vector (ZMod p) n, w = fullWires (honestTrace circuit σ x.toArray)
+  ∃ x : Vector (ZMod p) n, [traceStore x.toArray, σ, n|circuit]ₑ.constraints ∧
+    w = fullWires (honestTrace circuit σ x.toArray)
 
 /-- `pass` on `rows` is sound through `back`, keeps the inputs and gives well formed rows. -/
 structure RowsPassSound [Fact p.Prime] (pass : Opt.Rows p → Opt.Rows p × Opt.RowsOrigin)
@@ -61,14 +63,22 @@ theorem unionFind_sound [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {
   exact ⟨Opt.UnionFind.sound hwf hw, Opt.UnionFind.back_inputs hwf hw, rfl, fun _ _ ↦ rfl,
     fun _ h ↦ h, Opt.UnionFind.wf hwf hw⟩
 
+/-- The gate sweep keeps each form worth its wire on the honest witnesses of the circuit. -/
+theorem unionFind_gateSweep [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n : ℕ}
+    (hr : circuit.ReadsAllocated σ n) {w : ℕ → ZMod p} (hh : Honest circuit σ n w)
+    (θ : Opt.UnionFind.Subst p) (hθ : Opt.UnionFind.Fixes w θ.forms) :
+    Opt.UnionFind.Fixes w (Opt.UnionFind.gateSweep circuit (circuit.toCs σ n).σ n θ).1.forms := by
+  sorry
+
 /-- `unionFind` on the heap of `toCs` is complete for the honest witnesses of the circuit. -/
 theorem unionFind_complete [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n : ℕ}
-    (hr : circuit.ReadsAllocated σ n) {rows : Opt.Rows p} (hwf : rows.WF)
-    (hin : rows.numInputs = n) (hw : rows.numWires = circuit.numVars n + 1) :
+    (hr : circuit.ReadsAllocated σ n) {rows : Opt.Rows p} (hin : rows.numInputs = n) :
     ∀ w, Honest circuit σ n w → rows.Sat w →
       (Opt.UnionFind.run circuit (circuit.toCs σ n).σ rows).1.Sat
         (w ∘ (Opt.UnionFind.run circuit (circuit.toCs σ n).σ rows).2.wire) := by
-  sorry
+  intro w hh hs
+  subst hin
+  exact Opt.UnionFind.complete (unionFind_gateSweep hr hh) hs
 
 /-- `unionFind` on the heap of `toCs` is a rows pass for the honest witnesses of the circuit. -/
 theorem unionFind_pass [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n : ℕ}
@@ -76,7 +86,7 @@ theorem unionFind_pass [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n
     (hin : rows.numInputs = n) (hw : rows.numWires = circuit.numVars n + 1) :
     RowsPass (Honest circuit σ n) (Opt.UnionFind.run circuit (circuit.toCs σ n).σ)
       (unionFindBack circuit (circuit.toCs σ n).σ) rows := by
-  exact ⟨unionFind_sound hwf hin hw, unionFind_complete hr hwf hin hw⟩
+  exact ⟨unionFind_sound hwf hin hw, unionFind_complete hr hin⟩
 
 /-- `duplicates` is a rows pass for every witness, with the identity as its back map. -/
 theorem duplicates_pass [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF) :

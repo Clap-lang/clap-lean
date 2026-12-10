@@ -258,6 +258,18 @@ def sharedNode : ClapM 7 Unit := do
   let z ← Clap.isZero n
   Clap.eq0 (← s * z)
 
+/-- `num2bits 1 x` and `num2bits 2 x`, whose bits `overlap` shares. -/
+def twoBits : ClapM 7 Unit := do
+  let x ← liftM (mkVar (p := 7) 0)
+  let _ ← Clap.num2bits 1 x
+  let _ ← Clap.num2bits 2 x
+
+/-- `num2bits 0 x` and `num2bits 1 x`, which the model accepts only at x = 0. -/
+def zeroBits : ClapM 7 Unit := do
+  let x ← liftM (mkVar (p := 7) 0)
+  let _ ← Clap.num2bits 0 x
+  let _ ← Clap.num2bits 1 x
+
 /-- `prog` as an allocated program on two inputs. -/
 def tiny (prog : ClapM 7 Unit) : AllocatedProgram 7 := ⟨Unit, fun _ ↦ prog, 2, pure ()⟩
 
@@ -359,7 +371,27 @@ example : (Opt.UnionFind.run exCircuit exCs.σ exRows).1.WF ∧
   ⟨rowsWFB_iff.mp (by native_decide), rowsWFB_iff.mp (by native_decide),
     rowsWFB_iff.mp (by native_decide)⟩
 -- S6, the honest witness of the circuit.
-example : Honest exCircuit exσ 2 (fullWires exT) := ⟨exX, rfl⟩
+example : Honest exCircuit exσ 2 (fullWires exT) := ⟨exX, exModel, rfl⟩
+
+/-- `zeroBits` at x = 1, which the model rejects, with the one row that bit 0 of `num2bits 1 x`
+is 1. -/
+def zb : AllocatedProgram 7 := tiny zeroBits
+def zbCircuit : Circuit := zb.getCircuit.1
+def zbσ : HashConsSt 7 := zb.getCircuit.2
+def zbX : Vector (ZMod 7) 2 := #v[1, 0]
+def zbT : Array (ZMod 7) := honestTrace zbCircuit zbσ zbX.toArray
+def zbRows : Opt.Rows 7 :=
+  ⟨zbCircuit.numVars 2 + 1, 2, #[⟨[(zbCircuit.numVars 2, 1)], [(0, 1)], [(0, 1)]⟩]⟩
+def zbOut : Opt.Rows 7 × Opt.RowsOrigin :=
+  Opt.UnionFind.run zbCircuit (zbCircuit.toCs zbσ 2).σ zbRows
+
+-- D30, the honest trace of an input that the model rejects. The other hypotheses of
+-- `unionFind_pass` hold, and unionFind's output row is 0 = 1.
+example : modelB zbCircuit (traceStore zbX.toArray) zbσ 2 = false ∧
+    readsAllocatedB zbCircuit zbσ 2 = true ∧ rowsWFB zbRows = true ∧
+    rowsSatB zbRows (fullWires zbT) = true ∧
+    rowsSatB zbOut.1 (fullWires zbT ∘ zbOut.2.wire) = false := by
+  native_decide
 
 -- S7, `rowsToR1CS_sat`, `rowsToR1CS_header`, `toWtns_ok` and `firstFailingRow_eq_none_iff`.
 example : rowsToR1CS exOut.1.rows 1 1 exOut.1.numWires exOut.2.wire (exNumVars + 1) = .ok exR ∧
@@ -456,10 +488,11 @@ def check (prog : ClapM 7 Unit) (passes : Opt.Passes) (mutate : R1CSv1 → R1CSv
     ⟨sound, complete, s7 && s25 && s23, sat, accepted⟩
 
 -- Every check passes, with the satisfying wire vectors and the accepted inputs.
-example : [productOne, shareCube, isZeroEq, bitEq, sharedNode].map
+example : [productOne, shareCube, isZeroEq, bitEq, sharedNode, twoBits].map
     (fun prog ↦ ((check prog {}).summary, (check prog Opt.all).summary)) =
     [((true, 6, 6), (true, 6, 6)), ((true, 7, 7), (true, 7, 7)), ((true, 13, 7), (true, 13, 7)),
-      ((true, 4, 4), (true, 4, 4)), ((true, 91, 49), (true, 91, 49))] := by
+      ((true, 4, 4), (true, 4, 4)), ((true, 91, 49), (true, 91, 49)),
+      ((true, 14, 14), (true, 14, 14))] := by
   native_decide
 
 -- An isZero of the product `x · y` needs a share of the product at the isZero.

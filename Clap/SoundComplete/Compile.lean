@@ -91,7 +91,7 @@ theorem complete_core [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n 
   obtain ⟨hlow, hpass, hr1cs⟩ := hl
   have hreach := runRows_reached hr passes (lowerRows_wf hlow).1 hn rfl
   rw [hpass] at hreach
-  have hout := hreach.complete _ ⟨x, rfl⟩ (base_of_model hr hlow hx)
+  have hout := hreach.complete _ ⟨x, hx, rfl⟩ (base_of_model hr hlow hx)
   refine ⟨(rowsToR1CS_sat hr1cs _).mpr ⟨?_, hout.2⟩, fun i ↦ ?_⟩
   · show fullWires _ (out.2.wire 0) = 1
     rw [hreach.wire_inputs 0 (Nat.zero_le _)]
@@ -233,7 +233,7 @@ theorem compile_complete [Fact p.Prime] {ap : AllocatedProgram p} [HasTrace ap.t
     exact hbase.2
   · rw [happ]
     exact hwt
-  · obtain ⟨hsat, hin⟩ := witness_core hn hr hl ⟨x, rfl⟩ hbase hwt
+  · obtain ⟨hsat, hin⟩ := witness_core hn hr hl ⟨x, getConstraints_iff.mp hx, rfl⟩ hbase hwt
     refine ⟨hsat, fun i ↦ ?_⟩
     rw [hin i i.2, honestTrace_inputs _ _ _ (show (i : ℕ) < x.toArray.size by simp)]
     simp
@@ -251,7 +251,8 @@ theorem compileWithWitness_sat [Fact p.Prime] {prog : ClapM p Unit} [HasTrace pr
   have hr := firstUnallocatedRead_eq_none_iff.mp hf
   rw [toWg_run? hr] at hwg
   obtain rfl := (Except.ok.inj hwg).symm
-  obtain ⟨hsat, hin⟩ := witness_core Array.size_append.symm hr hl ⟨(pub ++ prv).toVector, rfl⟩
+  obtain ⟨hsat, hin⟩ := witness_core Array.size_append.symm hr hl
+    ⟨(pub ++ prv).toVector, model_of_compileWithWitness h, rfl⟩
     ⟨by simp [fullWires], firstFailingQuadratic_eq_none_iff.mp hffq⟩ hwt
   refine ⟨hsat, fun i hi ↦ ?_⟩
   rw [hin i hi]
