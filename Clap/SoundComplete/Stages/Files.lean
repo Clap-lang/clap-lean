@@ -334,20 +334,16 @@ theorem forM_modify_append (l : List ByteArray) (acc : ByteArray) :
     simp only [List.forM, StateT.run_bind, StateT.run_modify, pure_bind, ih, List.foldl_cons]
     rfl
 
-/-- A well formed R1CS has its layout as its bytes. -/
-theorem _root_.Clap.Serialize.R1CSv1.toBytes_eq {r : R1CSv1} (hwf : r.WF) :
-    r.toBytes = .ok r.layout := by
+/-- An R1CS has its layout as its bytes. -/
+theorem _root_.Clap.Serialize.R1CSv1.toBytes_eq (r : R1CSv1) : r.toBytes = r.layout := by
   unfold R1CSv1.toBytes
-  rw [R1CSv1.validate_eq_ok_iff.mpr hwf, R1CSv1.encode_eq_forM, forM_modify_append,
-    R1CSv1.chunks_append]
+  rw [R1CSv1.encode_eq_forM, forM_modify_append, R1CSv1.chunks_append]
   rfl
 
-/-- A well formed witness has its layout as its bytes. -/
-theorem _root_.Clap.Serialize.Witness.toBytes_eq {w : Witness} (hwf : w.WF) :
-    w.toBytes = .ok w.layout := by
+/-- A witness has its layout as its bytes. -/
+theorem _root_.Clap.Serialize.Witness.toBytes_eq (w : Witness) : w.toBytes = w.layout := by
   unfold Witness.toBytes
-  rw [Witness.validate_eq_ok_iff.mpr hwf, Witness.encode_eq_forM, forM_modify_append,
-    Witness.chunks_append]
+  rw [Witness.encode_eq_forM, forM_modify_append, Witness.chunks_append]
   rfl
 
 /-! ### The readers -/

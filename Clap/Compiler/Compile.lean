@@ -370,15 +370,11 @@ def checkOutput (r1cs : R1CSv1) (witness : Witness) : Except String Unit := do
 
 /-- `compileWithWitness`, then write `base.r1cs`, `base.wtns` and `base.sym` (the symbol file
 `snarkjs r1cs print` loads; wire `i + 1` is named `main.v{i}`, trace slot `i` as in compile
-errors). Returns 0. If compilation or a check fails returns 1. -/
+errors). Returns 0. If compilation fails returns 1. -/
 def writeR1CS {p : Nat} [Fact (Nat.Prime p)] (prog : ClapM p Unit) [HasTrace prog]
     (publicInputs privateInputs : Array (ZMod p)) (base : System.FilePath)
     (passes : Opt.Passes := {}) : IO UInt32 := do
-  let checked := do
-    let (r1cs, witness) ← compileWithWitness prog publicInputs privateInputs passes
-    checkOutput r1cs witness
-    return (r1cs, witness)
-  match checked with
+  match compileWithWitness prog publicInputs privateInputs passes with
   | .error message =>
     IO.eprintln message
     return 1

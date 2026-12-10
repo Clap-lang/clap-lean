@@ -312,7 +312,7 @@ theorem compile_accepts [Fact p.Prime] {ap : AllocatedProgram p} [HasTrace ap.to
     rw [← hx']
     exact hwx ⟨i, hi'⟩
 
-/-- The guard `writeR1CS` runs passes only on a witness that satisfies an R1CS over `p`. -/
+/-- `checkOutput` passes only on a witness that satisfies an R1CS over `p`. -/
 theorem checkOutput_sat [Fact p.Prime] {r : R1CSv1} {wt : Witness} (hp : r.header.prime = p)
     (h : checkOutput r wt = .ok ()) : r.Sat (wireValue p wt) := by
   obtain ⟨h0, hrow⟩ := checkOutput_ok h

@@ -174,7 +174,7 @@ theorem compileWithWitness_eq_ok_iff [Fact p.Prime] {prog : ClapM p Unit} [HasTr
         exact nomatch hq.symm.trans heq
       · rfl
 
-/-- The guard passes only on a witness that starts with ONE and satisfies every row. -/
+/-- `checkOutput` passes only on a witness that starts with ONE and satisfies every row. -/
 theorem checkOutput_ok {r : R1CSv1} {wt : Witness} (h : checkOutput r wt = .ok ()) :
     wt.elements[0]? = some 1 ∧ firstFailingRow r wt.elements = none := by
   unfold checkOutput at h

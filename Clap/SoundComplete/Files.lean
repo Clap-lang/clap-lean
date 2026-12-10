@@ -66,9 +66,9 @@ theorem compileWithWitness_wf [Fact p.Prime] {prog : ClapM p Unit} [HasTrace pro
       (runProgram_eq prog (pub ++ prv).size)).mp h
   exact ⟨hwf, toWtns_wf hwt hwf (compile_header hc).1⟩
 
-/-! ### The self-checks never fire -/
+/-! ### The checks pass on what the compiler writes -/
 
-/-- The guard that `writeR1CS` runs passes on everything `compileWithWitness` gives. -/
+/-- `checkOutput` passes on everything `compileWithWitness` gives. -/
 theorem compileWithWitness_checkOutput [Fact p.Prime] {prog : ClapM p Unit} [HasTrace prog]
     {pub prv : Array (ZMod p)} {passes : Opt.Passes} {r : R1CSv1} {wt : Witness}
     (h : compileWithWitness prog pub prv passes = .ok (r, wt)) : checkOutput r wt = .ok () := by
@@ -78,13 +78,13 @@ theorem compileWithWitness_checkOutput [Fact p.Prime] {prog : ClapM p Unit} [Has
   simp [checkOutput, R1CSv1.validate_eq_ok_iff.mpr hr, Witness.validate_eq_ok_iff.mpr hw, hp,
     hn8, hnv, h0, hrow, Except.mapError, bind, Except.bind, pure, Except.pure]
 
-/-- The serializer's check passes on the R1CS that `compile` gives. -/
+/-- `validate` passes on the R1CS that `compile` gives. -/
 theorem compile_validate [Fact p.Prime] {prog : ClapM p Unit} [HasTrace prog] {nPub nPrv : ℕ}
     {passes : Opt.Passes} {r : R1CSv1} (hc : compile prog nPub nPrv passes = .ok r) :
     r.validate = .ok () :=
   R1CSv1.validate_eq_ok_iff.mpr (compile_wf hc)
 
-/-- The serializers' checks pass on what `compileWithWitness` gives. -/
+/-- Both `validate`s pass on what `compileWithWitness` gives. -/
 theorem compileWithWitness_validate [Fact p.Prime] {prog : ClapM p Unit} [HasTrace prog]
     {pub prv : Array (ZMod p)} {passes : Opt.Passes} {r : R1CSv1} {wt : Witness}
     (h : compileWithWitness prog pub prv passes = .ok (r, wt)) :
@@ -129,15 +129,15 @@ theorem compile_complete_file [Fact p.Prime] {ap : AllocatedProgram p} [HasTrace
 
 /-! ### The bytes handed to the OS -/
 
-/-- On a well formed R1CS the writer hands `Handle.write` its chunks, in order. -/
-theorem serializeR1CS_bytes {r : R1CSv1} (hwf : r.WF) (path : System.FilePath) :
+/-- The writer hands `Handle.write` the chunks of the R1CS, in order. -/
+theorem serializeR1CS_bytes {r : R1CSv1} (path : System.FilePath) :
     serializeR1CS path r = writeAtomically path fun h ↦ r.chunks.forM h.write := by
-  simp only [serializeR1CS, R1CSv1.validate_eq_ok_iff.mpr hwf, R1CSv1.encode_eq_forM]
+  simp only [serializeR1CS, R1CSv1.encode_eq_forM]
 
-/-- On a well formed witness the writer hands `Handle.write` its chunks, in order. -/
-theorem serializeWitness_bytes {wt : Witness} (hwf : wt.WF) (path : System.FilePath) :
+/-- The writer hands `Handle.write` the chunks of the witness, in order. -/
+theorem serializeWitness_bytes {wt : Witness} (path : System.FilePath) :
     Witness.serializeWitness path wt = writeAtomically path fun h ↦ wt.chunks.forM h.write := by
-  simp only [Witness.serializeWitness, Witness.validate_eq_ok_iff.mpr hwf, Witness.encode_eq_forM]
+  simp only [Witness.serializeWitness, Witness.encode_eq_forM]
 
 /-- When `compileWithWitness` succeeds `writeR1CS` writes the chunks of the R1CS and of the
 witness, then the symbol file, and returns 0. -/
@@ -149,9 +149,7 @@ theorem writeR1CS_eq [Fact p.Prime] {prog : ClapM p Unit} [HasTrace prog]
       writeAtomically (base.addExtension "wtns") fun h ↦ wt.chunks.forM h.write
       serializeSym (base.addExtension "sym") r (s!"main.v{·}")
       return 0) := by
-  obtain ⟨hr, hw, -⟩ := compileWithWitness_wf hcw
-  rw [← serializeR1CS_bytes hr, ← serializeWitness_bytes hw]
-  simp [writeR1CS, hcw, compileWithWitness_checkOutput hcw, bind, Except.bind, pure,
-    Except.pure]
+  rw [← serializeR1CS_bytes, ← serializeWitness_bytes]
+  simp [writeR1CS, hcw]
 
 end Clap.SoundComplete

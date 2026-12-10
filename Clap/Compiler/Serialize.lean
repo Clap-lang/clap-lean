@@ -190,16 +190,14 @@ def encode {m : Type → Type} [Monad m] (r : R1CSv1) (emit : ByteArray → m Un
   emit (sectionHeader 3 (8 * r.wireToLabelMap.size))
   emit (r.wireToLabelMap.foldl pushU64 (.emptyWithCapacity (8 * r.wireToLabelMap.size)))
 
-/-- The file's bytes, or why `r` is invalid. -/
-def toBytes (r : R1CSv1) : Except String ByteArray := do
-  r.validate
+/-- The file's bytes. -/
+def toBytes (r : R1CSv1) : ByteArray :=
   let ((), bytes) := (r.encode (m := StateM ByteArray) fun b ↦ modify (·.append b)).run .empty
-  return bytes
+  bytes
 
 end R1CSv1
 
-def serializeR1CS (path : System.FilePath) (r1cs : R1CSv1) : IO Unit := do
-  if let .error e := r1cs.validate then throw <| IO.userError s!"{path}: {e}"
+def serializeR1CS (path : System.FilePath) (r1cs : R1CSv1) : IO Unit :=
   writeAtomically path fun h ↦ r1cs.encode h.write
 
 /-- circom's `.sym` file, which `snarkjs r1cs print`. `label,wire,component,name` line for each of the labels after ONE, `name i` naming label `i + 1`, with wire `-1` for a label with no wire -/
@@ -275,8 +273,8 @@ private def ex₁ : R1CSv1 where
   ultraPLONKCustomGateApplication := ()
   ultraPLONKCustomGateList := ()
 
-private def sameBytes (bytes : Except String ByteArray) (fixture : System.FilePath) : IO Bool :=
-  return bytes.toOption == some (← IO.FS.readBinFile fixture)
+private def sameBytes (bytes : ByteArray) (fixture : System.FilePath) : IO Bool :=
+  return bytes == (← IO.FS.readBinFile fixture)
 
 /-- info: true -/
 #guard_msgs in
@@ -349,7 +347,7 @@ def validate (w : Witness) : Except String Unit := do
   for (v, i) in w.elements.zipIdx do
     unless v < w.prime do throw s!"witness value {i} is {v}, not below the prime"
 
-/-- The file's bytes, in chunks. Call `validate` first. -/
+/-- The file's bytes, in chunks. -/
 def encode {m : Type → Type} [Monad m] (w : Witness) (emit : ByteArray → m Unit) : m Unit := do
   let limbs := w.n8.toNat / 8
   emit (prologue "wtns" 2 2)
@@ -364,14 +362,12 @@ def encode {m : Type → Type} [Monad m] (w : Witness) (emit : ByteArray → m U
       buf := ByteArray.emptyWithCapacity chunkSize
   emit buf
 
-def toBytes (w : Witness) : Except String ByteArray := do
-  w.validate
+def toBytes (w : Witness) : ByteArray :=
   let ((), bytes) := (w.encode (m := StateM ByteArray) fun b ↦ modify (·.append b)).run .empty
-  return bytes
+  bytes
 
-/-- Write `w` to `path`, streaming it. Throws, writing nothing, if it is invalid. -/
-def serializeWitness (path : System.FilePath) (w : Witness) : IO Unit := do
-  if let .error e := w.validate then throw <| IO.userError s!"{path}: {e}"
+/-- Write `w` to `path`, streaming it. -/
+def serializeWitness (path : System.FilePath) (w : Witness) : IO Unit :=
   writeAtomically path fun h ↦ w.encode h.write
 
 private def wtns : Witness where

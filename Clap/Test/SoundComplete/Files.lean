@@ -180,9 +180,9 @@ def compiledAll (passes : Opt.Passes) : List (R1CSv1 × Witness) :=
 reads the value back. -/
 def roundTrip (rw : R1CSv1 × Witness) : Bool :=
   let (r, wt) := rw
-  wfB r && witnessWFB wt && r.toBytes.toOption == some r.layout &&
+  wfB r && witnessWFB wt && r.toBytes == r.layout &&
     r.chunks.foldl (· ++ ·) .empty == r.layout && (readR1CS r.layout).toOption == some r &&
-    wt.toBytes.toOption == some wt.layout && wt.chunks.foldl (· ++ ·) .empty == wt.layout &&
+    wt.toBytes == wt.layout && wt.chunks.foldl (· ++ ·) .empty == wt.layout &&
     (readWtns wt.layout).toOption == some wt
 
 example : passSets.all (fun passes ↦ (compiledAll passes).all roundTrip) = true := by
@@ -327,7 +327,7 @@ def withRow0 (c : Constraint) : R1CSv1 := { small with constraints := small.cons
 theorem exR_wf : exR.WF := wfB_iff.mp (by native_decide)
 theorem exWt_wf : exWt.WF := witnessWFB_iff.mp (by native_decide)
 
--- S8, `toBytes_eq`, `readR1CS_layout`, `readWtns_layout` and both `validate_eq_ok_iff`, which
+-- S8, `readR1CS_layout`, `readWtns_layout` and both `validate_eq_ok_iff`, which
 -- also fail together on a value that is not well formed.
 example : exR.WF ∧ exWt.WF ∧ exR.validate = .ok () ∧ exWt.validate = .ok () :=
   ⟨exR_wf, exWt_wf, eq_ok_getD (by native_decide), eq_ok_getD (by native_decide)⟩
@@ -356,7 +356,7 @@ example : FileAccepts 7 exCompiled.layout fun i ↦ exX.toArray.getD i 0 :=
   ⟨_, eq_ok_getD (by native_decide), wireValue 7 exRun.2, satB_iff.mp (by native_decide),
     by native_decide⟩
 -- `compileWithWitness_wf`, `compileWithWitness_checkOutput`, `compileWithWitness_validate`,
--- `writeR1CS_eq`, the `serialize*_bytes` and the `file*_layout` lemmas.
+-- `writeR1CS_eq` and the `file*_layout` lemmas.
 example : compileWithWitness ex.toClapM (exX.take 1).toArray (exX.drop 1).toArray exPasses =
     .ok exRun ∧ exRun.1.WF ∧ exRun.2.WF ∧ FileWitness 7 exRun.1.layout exRun.2.layout :=
   ⟨eq_ok_getD (by native_decide), wfB_iff.mp (by native_decide),

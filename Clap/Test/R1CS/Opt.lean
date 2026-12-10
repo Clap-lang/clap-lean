@@ -123,7 +123,7 @@ example : compiledMessage plainCubicProgram onlyCfold == compiledMessage plainCu
 example : compiledMessage dotProgram onlyCfold == compiledMessage dotProgram {} := by native_decide
 example : compiledMessage sharedProgram onlyCfold == "ok" := by native_decide
 
-/-- `compileWithWitness`, then the checks `writeR1CS` runs on its output. -/
+/-- `compileWithWitness`, then `checkOutput` on its output. -/
 def checkedWith {p : ℕ} [Fact (Nat.Prime p)] (program : ClapM p Unit) [HasTrace program]
     (pub prv : Array (ZMod p)) (passes : Passes) :
     Except String (Serialize.R1CSv1 × Serialize.Witness) := do
