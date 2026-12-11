@@ -122,8 +122,8 @@ theorem compile_eq_ok_iff [Fact p.Prime] {prog : ClapM p Unit} [HasTrace prog] {
     · rintro ⟨base, out, hl⟩
       exact ⟨(base, r, out.2), lowerWithPasses_eq_ok_iff.mpr ⟨out, hl, rfl⟩, rfl⟩
 
-/-- `compileWithWitness` succeeds exactly when `compile` would, the witness generator and `toWtns`
-succeed, and the lowered rows hold on ONE and the trace. -/
+/-- `compileWithWitness` succeeds exactly when `compile` would, the witness generator succeeds,
+and the lowered rows hold on ONE and the trace. -/
 theorem compileWithWitness_eq_ok_iff [Fact p.Prime] {prog : ClapM p Unit} [HasTrace prog]
     {pub prv : Array (ZMod p)} {passes : Opt.Passes} {circuit : Circuit} {σ : HashConsSt p}
     {cs : ConstraintSystem p} (hrun : runProgram prog (pub ++ prv).size = (circuit, σ, cs))
@@ -134,7 +134,7 @@ theorem compileWithWitness_eq_ok_iff [Fact p.Prime] {prog : ClapM p Unit} [HasTr
           Lowers passes circuit cs pub.size prv.size (circuit.numVars (pub ++ prv).size) base
             out r ∧
           (circuit.toWg σ (pub ++ prv).size).run? (pub ++ prv).toVector = .ok values ∧
-          Compilation.toWtns ⟨r, circuit.numVars (pub ++ prv).size⟩ values = .ok wt ∧
+          Compilation.toWtns ⟨r, circuit.numVars (pub ++ prv).size⟩ values = wt ∧
           firstFailingQuadratic base (fullWires values) = none := by
   unfold compileWithWitness
   dsimp only
@@ -152,23 +152,20 @@ theorem compileWithWitness_eq_ok_iff [Fact p.Prime] {prog : ClapM p Unit} [HasTr
       obtain ⟨⟨base, r1, o⟩, hlw, h⟩ := except_bind_eq_ok.mp h
       obtain ⟨out, hl, rfl⟩ := lowerWithPasses_eq_ok_iff.mp hlw
       obtain ⟨values, hv, h⟩ := except_bind_eq_ok.mp h
-      obtain ⟨w, hw, h⟩ := except_bind_eq_ok.mp h
-      rw [except_mapError_eq_ok] at hw
       split at h
       · exact nomatch h
       · rename_i hq
         cases h
-        refine ⟨base, out, values, hl, hv, hw, ?_⟩
+        refine ⟨base, out, values, hl, hv, rfl, ?_⟩
         cases hq' : firstFailingQuadratic base (fullWires values) with
         | none => rfl
         | some v =>
           obtain ⟨i, a, b, c⟩ := v
           exact (hq i a b c hq').elim
-    · rintro ⟨base, out, values, hl, hv, hw, hq⟩
+    · rintro ⟨base, out, values, hl, hv, rfl, hq⟩
       refine except_bind_eq_ok.mpr
         ⟨(base, r, out.2), lowerWithPasses_eq_ok_iff.mpr ⟨out, hl, rfl⟩, ?_⟩
       refine except_bind_eq_ok.mpr ⟨values, hv, ?_⟩
-      refine except_bind_eq_ok.mpr ⟨wt, except_mapError_eq_ok.mpr hw, ?_⟩
       split
       · rename_i heq
         exact nomatch hq.symm.trans heq

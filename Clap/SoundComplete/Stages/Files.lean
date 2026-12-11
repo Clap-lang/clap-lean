@@ -529,12 +529,11 @@ theorem readWtns_layout {w : Witness} (hwf : w.WF) : readWtns w.layout = .ok w :
 /-! ### The compiler's output is well formed -/
 
 /-- `coefficientsToTerms` of a form canonical over `n` gives well formed terms. -/
-theorem lcWF_of_canonical [Fact p.Prime] {n : ℕ} {a : Coefficients p}
-    {terms : Array (UInt32 × ℕ)} (ha : CanonicalOver n a) (h : coefficientsToTerms a = .ok terms) :
-    LCWF n p terms := by
-  obtain ⟨hl, hlt⟩ := coefficientsToTerms_ok h
+theorem lcWF_of_canonical [Fact p.Prime] {n : ℕ} {a : Coefficients p} (ha : CanonicalOver n a)
+    (hn : n < UInt32.size) : LCWF n p (coefficientsToTerms a) := by
+  have hl := coefficientsToTerms_ok a
   have hid : ∀ y ∈ a, (UInt32.ofNat y.1).toNat = y.1 := fun y hy ↦
-    UInt32.toNat_ofNat_of_lt' (hlt y hy)
+    UInt32.toNat_ofNat_of_lt' (lt_trans (ha.2 y hy).1 hn)
   refine ⟨?_, fun x hx ↦ ?_⟩
   · rw [hl, List.pairwise_map]
     exact (List.Pairwise.and_mem.mp ha.1).imp fun {x y} ⟨hx, hy, hxy⟩ ↦ by
@@ -552,27 +551,24 @@ theorem rowsToR1CS_wf [Fact p.Prime] {rows : Array (NormalQuadratic p)}
     (hrows : ∀ q ∈ rows, CanonicalOver numWires q.A ∧ CanonicalOver numWires q.B ∧
       CanonicalOver numWires q.C)
     (hin : nPub + nPrv < numWires) (h0 : label 0 = 0) (hlabel : ∀ j < numWires, label j < nLabels)
-    (hn : nLabels < UInt64.size) : r.WF := by
-  obtain ⟨hW, hP, hV, hcs, hp, hout, hw, hpub, hprv, hmap⟩ := rowsToR1CS_ok h
-  obtain ⟨hfs32, hfs, hm32, hm, hnl, hbytes⟩ := rowsToR1CS_sizes h
-  obtain ⟨hsize, hspec⟩ := rowsToConstraints_ok rows 0 _ r.constraints hcs rfl
-    (fun j c h ↦ by simp at h) (Nat.zero_le _)
+    (hn : nLabels < UInt64.size) (hW : numWires < UInt32.size) (hR : rows.size < UInt32.size)
+    (hF : fieldSizeFor p < UInt32.size) : r.WF := by
+  obtain ⟨hcs, hp, hout, hw, hpub, hprv, hmap⟩ := rowsToR1CS_ok h
+  obtain ⟨hfs, hm, hnl, hbytes⟩ := rowsToR1CS_sizes h
+  rw [rowsToConstraints_ok rows 0 (.emptyWithCapacity rows.size) (by simp) (Nat.zero_le _)] at hcs
+  have hP : nPub < UInt32.size := by omega
+  have hV : nPrv < UInt32.size := by omega
   have hwires : r.header.nWires.toNat = numWires := by rw [hw, UInt32.toNat_ofNat_of_lt' hW]
   have hlabels : r.wireToLabelMap = Array.ofFn fun i : Fin numWires ↦ UInt64.ofNat (label i) := by
     rw [hmap, Serialize.arrayOfFn_eq]
     rfl
-  have hrow : ∀ c ∈ r.constraints, ∃ q ∈ rows, quadraticToConstraint q = .ok c := by
-    intro c hc
-    obtain ⟨j, hj⟩ := Array.mem_iff_getElem?.mp hc
-    obtain ⟨q, hq, hqc⟩ := hspec j c hj
-    exact ⟨q, Array.mem_of_getElem? hq, hqc⟩
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, fun c hc ↦ ?_, fun c hc ↦ ?_, hbytes⟩
   · rw [hp]
     exact (Fact.out : p.Prime).two_le
-  · rw [hfs, hp, UInt32.toNat_ofNat_of_lt' hfs32]
+  · rw [hfs, hp, UInt32.toNat_ofNat_of_lt' hF]
   · rw [hout, hpub, hprv, hwires, UInt32.toNat_ofNat_of_lt' hP, UInt32.toNat_ofNat_of_lt' hV]
     simpa only [UInt32.toNat_zero, zero_add] using hin
-  · rw [hm, UInt32.toNat_ofNat_of_lt' hm32, hsize]
+  · rw [hm, UInt32.toNat_ofNat_of_lt' hR, ← hcs, Array.size_map]
   · rw [hlabels, Array.size_ofFn, hwires]
   · rw [hlabels, Array.getElem?_ofFn, dif_pos (by omega)]
     simp only [h0, UInt64.reduceOfNat]
@@ -583,25 +579,24 @@ theorem rowsToR1CS_wf [Fact p.Prime] {rows : Array (NormalQuadratic p)}
     rw [hnl, UInt64.lt_iff_toNat_lt, UInt64.toNat_ofNat_of_lt' (lt_trans hli hn),
       UInt64.toNat_ofNat_of_lt' hn]
     exact hli
-  · obtain ⟨q, -, hqc⟩ := hrow c hc
-    exact quadraticToConstraint_counts hqc
-  · obtain ⟨q, hq, hqc⟩ := hrow c hc
-    obtain ⟨hA, hB, hC⟩ := quadraticToConstraint_ok hqc
+  · rw [← hcs] at hc
+    obtain ⟨q, hq, rfl⟩ := Array.mem_map.mp hc
+    exact quadraticToConstraint_counts q (hrows q hq) hW
+  · rw [← hcs] at hc
+    obtain ⟨q, hq, rfl⟩ := Array.mem_map.mp hc
     obtain ⟨cA, cB, cC⟩ := hrows q hq
     rw [hwires, hp]
-    exact ⟨lcWF_of_canonical cA hA, lcWF_of_canonical cB hB, lcWF_of_canonical cC hC⟩
+    exact ⟨lcWF_of_canonical cA hW, lcWF_of_canonical cB hW, lcWF_of_canonical cC hW⟩
 
 /-- The witness of a well formed R1CS over `p` is well formed, has the R1CS's header, and starts
 with ONE. -/
 theorem toWtns_wf [Fact p.Prime] {r : R1CSv1} {numVars : ℕ} {T : Array (ZMod p)} {wt : Witness}
-    (h : Compilation.toWtns ⟨r, numVars⟩ T = .ok wt) (hwf : r.WF) (hp : r.header.prime = p) :
+    (h : Compilation.toWtns ⟨r, numVars⟩ T = wt) (hwf : r.WF) (hp : r.header.prime = p) :
     wt.WF ∧ wt.prime = r.header.prime ∧ wt.n8 = r.header.fieldElemSize ∧
       wt.nVars = r.header.nWires ∧ wt.elements[0]? = some 1 := by
   unfold Compilation.toWtns at h
   dsimp only at h
-  split at h
-  · cases h
-  cases h
+  subst h
   have hp2 := (Fact.out : p.Prime).two_le
   have hsize0 : 0 < r.wireToLabelMap.size := by
     have := hwf.inputs

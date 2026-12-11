@@ -908,4 +908,17 @@ theorem _root_.Clap.Opt.FreeRows.wf [Fact p.Prime] {rows : Opt.Rows p} (hwf : ro
   obtain ⟨j, -, hj⟩ := Opt.Rows.mem_select.mp hq
   exact hwf.2 q (Array.mem_of_getElem? hj)
 
+/-- On well formed rows `run` adds no row. -/
+theorem _root_.Clap.Opt.FreeRows.rows_size_le [Fact p.Prime] {rows : Opt.Rows p}
+    (hwf : rows.WF) : (Opt.FreeRows.run rows).1.rows.size ≤ rows.rows.size := by
+  obtain ⟨count, mark, h⟩ := Opt.FreeRows.drops_spec hwf
+  refine (Opt.Rows.size_select_le rows _).trans (le_of_le_of_eq ?_ h.alive_size)
+  refine foldIdx_of_inv (Q := fun (kept : Array ℕ) ↦ kept.size ≤ (Opt.FreeRows.drops rows).1.size)
+    (fun n (kept : Array ℕ) ↦ kept.size ≤ n) (Nat.zero_le _) ?_ fun _ h ↦ h
+  intro i hi kept hk
+  split
+  · rw [Array.size_push]
+    exact Nat.succ_le_succ hk
+  · exact Nat.le_succ_of_le hk
+
 end Clap.SoundComplete

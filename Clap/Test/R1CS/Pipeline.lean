@@ -198,7 +198,7 @@ def normalizationOf (program : ClapM 7 Unit) (numVars : Nat) : Option (Quadratic
 def exportedRows (program : ClapM 7 Unit) (inputs : Vector (ZMod 7) 3) := (compileProgram program inputs).toOption.map (·.r1cs.constraints)
 def serializedWitness (program : ClapM 7 Unit) (inputs : Vector (ZMod 7) 3) : Option (Array Nat) := do
   let compilation ← (compileProgram program inputs).toOption
-  return (← (compilation.toWtns (sourceWitnessOf program inputs)).toOption).elements
+  return (compilation.toWtns (sourceWitnessOf program inputs)).elements
 
 /-- The `compile` error message for `program` with `numInputs` inputs, or "ok". -/
 def compiledMessage (program : ClapM 7 Unit) [HasTrace program]

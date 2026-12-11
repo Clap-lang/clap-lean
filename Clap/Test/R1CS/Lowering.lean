@@ -328,15 +328,13 @@ private def witnessFixture : Compilation 7 :=
   let r1cs : R1CSv1 := ⟨⟨8, 7, 4, 0, 3, 0, 4, 1⟩, rows, #[0,1,2,3], (), ()⟩
   ⟨r1cs, 3⟩
 
-example : (witnessFixture.toWtns #[2,3,6]).toOption.map (·.elements) == some #[1,2,3,6] := by native_decide
-example : (witnessFixture.toWtns #[6,6,1]).toOption.map (·.elements) == some #[1,6,6,1] := by native_decide -- 36 mod 7 = 1.
-example : (witnessFixture.toWtns #[2,3,6]).toOption.map (·.nVars) == some 4 := by native_decide
-example : (witnessFixture.toWtns #[2,3,6]).toOption.map (·.n8) == some 8 := by native_decide
-example : (witnessFixture.toWtns #[2,3,6]).toOption.map (·.prime) == some 7 := by native_decide
-example : errorOf (witnessFixture.toWtns #[2,3]) == some .witnessLength := by native_decide
-example : errorOf (witnessFixture.toWtns #[2,3,6,0]) == some .witnessLength := by native_decide
+example : (witnessFixture.toWtns #[2,3,6]).elements == #[1,2,3,6] := by native_decide
+example : (witnessFixture.toWtns #[6,6,1]).elements == #[1,6,6,1] := by native_decide -- 36 mod 7 = 1.
+example : (witnessFixture.toWtns #[2,3,6]).nVars == 4 := by native_decide
+example : (witnessFixture.toWtns #[2,3,6]).n8 == 8 := by native_decide
+example : (witnessFixture.toWtns #[2,3,6]).prime == 7 := by native_decide
 
 -- The witness API does not check satisfaction: 2*3 ≠ 4.
-example : (witnessFixture.toWtns #[2,3,4]).toOption.map (·.elements) == some #[1,2,3,4] := by native_decide
+example : (witnessFixture.toWtns #[2,3,4]).elements == #[1,2,3,4] := by native_decide
 
 end Clap.Test.R1CS

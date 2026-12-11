@@ -148,7 +148,6 @@ def CompileError.render (σ : HashConsSt p) (circuit : Option Circuit := none) (
   | .invalidVariable i => s!"variable v{i} is not one of the declared witness slots"
   | .invalidInputCount => "more inputs than witness slots"
   | .sizeOverflow => "the R1CS does not fit the header's 32/64-bit fields"
-  | .witnessLength => "the trace length differs from the number of witness slots"
   | .needsShare sites => Id.run do
     let owners := (circuit.map Circuit.assertionGates).getD #[]
     let gateOf a : Option (Nat × Gate) := do
@@ -344,9 +343,7 @@ def compileWithWitness {p : Nat} [Fact (Nat.Prime p)] (prog : ClapM p Unit) [Has
     lowerWithPasses passes trace circuit cs publicInputs.size privateInputs.size numVars
   let compiled : Compilation p := ⟨r1cs, numVars⟩
   let values ← (circuit.toWg σ inputs.size).run? inputs.toVector
-  let witness ← (compiled.toWtns values).mapError fun _ ↦
-    s!"the witness generator made {values.size} trace values, but the circuit has {numVars} \
-      witness slots"
+  let witness := compiled.toWtns values
   let full (i : Nat) : ZMod p := if i = 0 then 1 else values[i - 1]?.getD 0
   if let some (i, a, b, c) := firstFailingQuadratic base full then
     let n := compiled.r1cs.constraints.size

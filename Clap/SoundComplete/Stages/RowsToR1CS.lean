@@ -21,128 +21,51 @@ theorem evalCoeffs_eq_sum [Fact p.Prime] (ρ : ℕ → ZMod p) (a : Coefficients
   | nil => rfl
   | cons x xs ih => simp [evalCoeffs, ih]
 
-/-- A successful `mapM` maps each element to its output by `f`. -/
-theorem mapM_ok_forall₂ {α β ε : Type} {f : α → Except ε β} :
-    ∀ {l : List α} {out : List β}, l.mapM f = .ok out → List.Forall₂ (fun x y ↦ f x = .ok y) l out
-  | [], out, h => by
-    cases h
-    exact .nil
-  | x :: xs, out, h => by
-    rw [List.mapM_cons] at h
-    cases hx : f x with
-    | error e => rw [hx] at h; cases h
-    | ok y =>
-      rw [hx] at h
-      cases hxs : xs.mapM f with
-      | error e => rw [hxs] at h; cases h
-      | ok ys =>
-        rw [hxs] at h
-        cases h
-        exact .cons hx (mapM_ok_forall₂ hxs)
-
-/-- A successful `coefficientsToTerms` keeps each wire and value, and every wire fits 32 bits. -/
-theorem coefficientsToTerms_ok {a : Coefficients p} {terms : Array (UInt32 × ℕ)}
-    (h : coefficientsToTerms a = .ok terms) :
-    terms.toList = a.map (fun x ↦ (UInt32.ofNat x.1, x.2.val)) ∧ ∀ x ∈ a, x.1 < UInt32.size := by
-  unfold coefficientsToTerms at h
-  rw [List.mapM_toArray] at h
-  obtain ⟨out, hm, rfl⟩ := except_map_eq_ok.mp h
-  have h₂ := mapM_ok_forall₂ hm
-  clear hm h
-  induction h₂ with
-  | nil => simp
-  | @cons x y xs ys hxy _ ih =>
-    obtain ⟨i, v⟩ := x
-    simp only [checked32] at hxy
-    split at hxy
-    · rename_i hi
-      cases hxy
-      obtain ⟨ih₁, ih₂⟩ := ih
-      refine ⟨by simp_all, ?_⟩
-      intro z hz
-      simp only [List.mem_cons] at hz
-      rcases hz with rfl | hz
-      · exact hi
-      · exact ih₂ z hz
-    · cases hxy
+/-- `coefficientsToTerms` keeps each wire and value. -/
+theorem coefficientsToTerms_ok (a : Coefficients p) :
+    (coefficientsToTerms a).toList = a.map (fun x ↦ (UInt32.ofNat x.1, x.2.val)) :=
+  rfl
 
 /-- The terms of `a` evaluate under `w` to the value of `a`. -/
-theorem lc_eq_evalCoeffs [Fact p.Prime] {a : Coefficients p} {terms : Array (UInt32 × ℕ)}
-    (h : coefficientsToTerms a = .ok terms) (w : ℕ → ZMod p) : lc w terms = evalCoeffs w a := by
-  obtain ⟨hl, hlt⟩ := coefficientsToTerms_ok h
+theorem lc_eq_evalCoeffs [Fact p.Prime] {n : ℕ} {a : Coefficients p} (ha : CanonicalOver n a)
+    (hn : n < UInt32.size) (w : ℕ → ZMod p) : lc w (coefficientsToTerms a) = evalCoeffs w a := by
   unfold lc
-  rw [hl, evalCoeffs_eq_sum, List.map_map]
+  rw [coefficientsToTerms_ok, evalCoeffs_eq_sum, List.map_map]
   refine congrArg List.sum (List.map_congr_left fun x hx ↦ ?_)
   simp only [Function.comp_apply, ZMod.natCast_val, ZMod.cast_id', id_eq,
-    UInt32.toNat_ofNat_of_lt' (hlt x hx)]
+    UInt32.toNat_ofNat_of_lt' (lt_trans (ha.2 x hx).1 hn)]
 
 /-- The constraint of a row holds the terms of its three sides. -/
-theorem quadraticToConstraint_ok {q : NormalQuadratic p} {c : Constraint}
-    (h : quadraticToConstraint q = .ok c) :
-    coefficientsToTerms q.A = .ok c.termsA ∧ coefficientsToTerms q.B = .ok c.termsB ∧
-      coefficientsToTerms q.C = .ok c.termsC := by
-  unfold quadraticToConstraint at h
-  obtain ⟨a, ha, h⟩ := except_bind_eq_ok.mp h
-  obtain ⟨b, hb, h⟩ := except_bind_eq_ok.mp h
-  obtain ⟨c', hc, h⟩ := except_bind_eq_ok.mp h
-  obtain ⟨_, _, h⟩ := except_bind_eq_ok.mp h
-  obtain ⟨_, _, h⟩ := except_bind_eq_ok.mp h
-  obtain ⟨_, _, h⟩ := except_bind_eq_ok.mp h
-  cases h
-  exact ⟨ha, hb, hc⟩
+theorem quadraticToConstraint_ok (q : NormalQuadratic p) :
+    (quadraticToConstraint q).termsA = coefficientsToTerms q.A ∧
+      (quadraticToConstraint q).termsB = coefficientsToTerms q.B ∧
+      (quadraticToConstraint q).termsC = coefficientsToTerms q.C :=
+  ⟨rfl, rfl, rfl⟩
 
 /-- From an accumulator with the constraints of the first `i` rows, `rowsToConstraints` gives the
 constraint of every row. -/
-theorem rowsToConstraints_ok (rows : Array (NormalQuadratic p)) (i : ℕ)
-    (acc out : Array Constraint) (h : rowsToConstraints rows i acc = .ok out) (hacc : acc.size = i)
-    (hspec : ∀ (j : ℕ) c, acc[j]? = some c →
-      ∃ q, rows[j]? = some q ∧ quadraticToConstraint q = .ok c)
-    (hi : i ≤ rows.size) :
-    out.size = rows.size ∧ ∀ (j : ℕ) c, out[j]? = some c →
-      ∃ q, rows[j]? = some q ∧ quadraticToConstraint q = .ok c := by
+theorem rowsToConstraints_ok (rows : Array (NormalQuadratic p)) (i : ℕ) (acc : Array Constraint)
+    (hacc : acc.toList = (rows.toList.take i).map quadraticToConstraint) (hi : i ≤ rows.size) :
+    rowsToConstraints rows i acc = rows.map quadraticToConstraint := by
   fun_induction rowsToConstraints rows i acc
-  case case1 j acc hj c hc ih =>
-    refine ih h (by simp [hacc]) ?_ (by omega)
-    intro k c' hk
-    rw [Array.getElem?_push] at hk
-    split at hk
-    · rename_i hkj
-      cases hk
-      exact ⟨rows[j], by simp [hkj, hacc, hj], hc⟩
-    · exact hspec k c' hk
-  case case2 => cases h
-  case case3 j acc hj =>
-    cases h
-    exact ⟨by omega, hspec⟩
+  case case1 j acc hj ih =>
+    exact ih (by simp [hacc, List.take_add_one, hj]) (by omega)
+  case case2 j acc hj =>
+    rw [← Array.toList_inj, hacc,
+      List.take_of_length_le (by simp only [Array.length_toList]; omega), Array.toList_map]
 
-/-- `checked32 n` gives `x` exactly when `n` fits 32 bits and `x` is `n`. -/
-theorem checked32_eq_ok {n : ℕ} {x : UInt32} :
-    checked32 n = .ok x ↔ n < UInt32.size ∧ UInt32.ofNat n = x := by
-  unfold checked32
-  split <;> simp only [Except.ok.injEq, reduceCtorEq, true_and, false_and, *]
-
-/-- When `rowsToR1CS` succeeds, the counts fit 32 bits and the R1CS holds the rows' constraints, the
-header fields and the label map. -/
+/-- When `rowsToR1CS` succeeds, the R1CS holds the rows' constraints, the header fields and the
+label map. -/
 theorem rowsToR1CS_ok {rows : Array (NormalQuadratic p)} {nPub nPrv numWires nLabels : ℕ}
     {label : ℕ → ℕ} {r : R1CSv1} (h : rowsToR1CS rows nPub nPrv numWires label nLabels = .ok r) :
-    numWires < UInt32.size ∧ nPub < UInt32.size ∧ nPrv < UInt32.size ∧
-      rowsToConstraints rows 0 (.emptyWithCapacity rows.size) = .ok r.constraints ∧
+    rowsToConstraints rows 0 (.emptyWithCapacity rows.size) = r.constraints ∧
       r.header.prime = p ∧ r.header.nPubOut = 0 ∧ r.header.nWires = UInt32.ofNat numWires ∧
       r.header.nPubIn = UInt32.ofNat nPub ∧ r.header.nPrvIn = UInt32.ofNat nPrv ∧
       r.wireToLabelMap = Serialize.arrayOfFn numWires (UInt64.ofNat ∘ label) := by
   unfold rowsToR1CS at h
-  obtain ⟨nW, hW, h⟩ := except_bind_eq_ok.mp h
-  obtain ⟨nP, hP, h⟩ := except_bind_eq_ok.mp h
-  obtain ⟨nV, hV, h⟩ := except_bind_eq_ok.mp h
-  obtain ⟨_, -, h⟩ := except_bind_eq_ok.mp h
-  obtain ⟨_, -, h⟩ := except_bind_eq_ok.mp h
-  obtain ⟨cs, hcs, h⟩ := except_bind_eq_ok.mp h
   obtain ⟨_, -, h⟩ := except_bind_eq_ok.mp h
   cases h
-  obtain ⟨hW', rfl⟩ := checked32_eq_ok.mp hW
-  obtain ⟨hP', rfl⟩ := checked32_eq_ok.mp hP
-  obtain ⟨hV', rfl⟩ := checked32_eq_ok.mp hV
-  exact ⟨hW', hP', hV', hcs, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-! ### The row check -/
 
@@ -234,40 +157,40 @@ theorem _root_.Clap.Serialize.arrayOfFn_eq {α : Type} (n : ℕ) (f : ℕ → α
 /-- The R1CS of the rows holds under `w` exactly when ONE is 1 and every row holds. -/
 theorem rowsToR1CS_sat [Fact p.Prime] {rows : Array (NormalQuadratic p)}
     {nPub nPrv numWires nLabels : ℕ} {label : ℕ → ℕ} {r : R1CSv1}
-    (h : rowsToR1CS rows nPub nPrv numWires label nLabels = .ok r) (w : ℕ → ZMod p) :
+    (h : rowsToR1CS rows nPub nPrv numWires label nLabels = .ok r)
+    (hrows : ∀ q ∈ rows, CanonicalOver numWires q.A ∧ CanonicalOver numWires q.B ∧
+      CanonicalOver numWires q.C)
+    (hW : numWires < UInt32.size) (w : ℕ → ZMod p) :
     r.Sat w ↔ w 0 = 1 ∧ ∀ q ∈ rows, q.Holds w := by
-  obtain ⟨-, -, -, hcs, -⟩ := rowsToR1CS_ok h
-  obtain ⟨hsize, hspec⟩ := rowsToConstraints_ok rows 0 _ r.constraints hcs rfl
-    (fun j c h ↦ by simp at h) (Nat.zero_le _)
-  have key : ∀ q c, quadraticToConstraint q = .ok c →
-      (lc w c.termsA * lc w c.termsB = lc w c.termsC ↔ q.Holds w) := by
-    intro q c hqc
-    obtain ⟨ha, hb, hc⟩ := quadraticToConstraint_ok hqc
-    rw [lc_eq_evalCoeffs ha, lc_eq_evalCoeffs hb, lc_eq_evalCoeffs hc]
+  obtain ⟨hcs, -⟩ := rowsToR1CS_ok h
+  rw [rowsToConstraints_ok rows 0 (.emptyWithCapacity rows.size) (by simp) (Nat.zero_le _)] at hcs
+  have key : ∀ q ∈ rows, (lc w (quadraticToConstraint q).termsA *
+      lc w (quadraticToConstraint q).termsB = lc w (quadraticToConstraint q).termsC ↔
+        q.Holds w) := by
+    intro q hq
+    obtain ⟨hA, hB, hC⟩ := hrows q hq
+    obtain ⟨ha, hb, hc⟩ := quadraticToConstraint_ok q
+    rw [ha, hb, hc, lc_eq_evalCoeffs hA hW, lc_eq_evalCoeffs hB hW, lc_eq_evalCoeffs hC hW]
     rfl
   unfold R1CSv1.Sat
+  rw [← hcs]
   refine and_congr_right fun _ ↦ ⟨fun hall q hq ↦ ?_, fun hall c hc ↦ ?_⟩
-  · obtain ⟨j, hj⟩ := Array.mem_iff_getElem?.mp hq
-    have hj' : j < r.constraints.size := by
-      have := (Array.getElem?_eq_some_iff.mp hj).1
-      omega
-    obtain ⟨q', hq', hqc⟩ := hspec j r.constraints[j] (Array.getElem?_eq_getElem hj')
-    rw [hj, Option.some.injEq] at hq'
-    subst hq'
-    exact (key _ _ hqc).mp (hall _ (Array.getElem_mem hj'))
-  · obtain ⟨j, hj⟩ := Array.mem_iff_getElem?.mp hc
-    obtain ⟨q, hq, hqc⟩ := hspec j c hj
-    exact (key _ _ hqc).mpr (hall q (Array.mem_of_getElem? hq))
+  · exact (key q hq).mp (hall _ (Array.mem_map.mpr ⟨q, hq, rfl⟩))
+  · obtain ⟨q, hq, rfl⟩ := Array.mem_map.mp hc
+    exact (key q hq).mpr (hall q hq)
 
 /-- The header of the R1CS of the rows names the prime, no outputs, the inputs and the wires, and
 its label map is `label`. -/
 theorem rowsToR1CS_header [Fact p.Prime] {rows : Array (NormalQuadratic p)}
     {nPub nPrv numWires nLabels : ℕ} {label : ℕ → ℕ} {r : R1CSv1}
-    (h : rowsToR1CS rows nPub nPrv numWires label nLabels = .ok r) :
+    (h : rowsToR1CS rows nPub nPrv numWires label nLabels = .ok r) (hin : nPub + nPrv < numWires)
+    (hW : numWires < UInt32.size) :
     r.header.prime = p ∧ r.header.nPubOut = 0 ∧ r.header.nPubIn.toNat = nPub ∧
       r.header.nPrvIn.toNat = nPrv ∧ r.header.nWires.toNat = numWires ∧
       r.wireToLabelMap = Serialize.arrayOfFn numWires (UInt64.ofNat ∘ label) := by
-  obtain ⟨hW, hP, hV, -, hp, h0, hw, hpub, hprv, hmap⟩ := rowsToR1CS_ok h
+  obtain ⟨-, hp, h0, hw, hpub, hprv, hmap⟩ := rowsToR1CS_ok h
+  have hP : nPub < UInt32.size := by omega
+  have hV : nPrv < UInt32.size := by omega
   refine ⟨hp, h0, ?_, ?_, ?_, hmap⟩
   · rw [hpub, UInt32.toNat_ofNat_of_lt' hP]
   · rw [hprv, UInt32.toNat_ofNat_of_lt' hV]
@@ -279,18 +202,12 @@ theorem toWtns_ok [Fact p.Prime] {r : R1CSv1} {numVars numWires : ℕ} {label : 
     {T : Array (ZMod p)} {wt : Witness}
     (hmap : r.wireToLabelMap = Serialize.arrayOfFn numWires (UInt64.ofNat ∘ label))
     (hlabel : ∀ j < numWires, label j < UInt64.size)
-    (h : Compilation.toWtns ⟨r, numVars⟩ T = .ok wt) :
+    (h : Compilation.toWtns ⟨r, numVars⟩ T = wt) :
     wt.prime = p ∧ wt.n8 = r.header.fieldElemSize ∧ wt.nVars = r.header.nWires ∧
-      T.size = numVars ∧ ∀ j < numWires, wireValue p wt j = fullWires T (label j) := by
-  unfold Compilation.toWtns at h
-  dsimp only at h
-  split at h
-  · cases h
-  rename_i hsize
-  cases h
-  refine ⟨rfl, rfl, rfl, by simpa only [bne_iff_ne, ne_eq, Decidable.not_not] using hsize,
-    fun j hj ↦ ?_⟩
-  simp only [wireValue, hmap, Serialize.arrayOfFn_eq, Array.size_ofFn]
+      ∀ j < numWires, wireValue p wt j = fullWires T (label j) := by
+  subst h
+  refine ⟨rfl, rfl, rfl, fun j hj ↦ ?_⟩
+  simp only [Compilation.toWtns, wireValue, hmap, Serialize.arrayOfFn_eq, Array.size_ofFn]
   rw [Array.getElem?_ofFn, dif_pos hj, Option.getD_some]
   have hl : (Array.ofFn fun i : Fin numWires ↦ (UInt64.ofNat ∘ label) ↑i)[j]!.toNat = label j := by
     simp only [Function.comp_apply, Array.size_ofFn, hj, getElem!_pos, Array.getElem_ofFn,
@@ -320,16 +237,9 @@ theorem toWtns_one [Fact p.Prime] {r : R1CSv1} {numVars numWires : ℕ} {label :
     {T : Array (ZMod p)} {wt : Witness}
     (hmap : r.wireToLabelMap = Serialize.arrayOfFn numWires (UInt64.ofNat ∘ label))
     (hlabel : ∀ j < numWires, label j < UInt64.size)
-    (h : Compilation.toWtns ⟨r, numVars⟩ T = .ok wt) (h0 : label 0 = 0) (hw : 0 < numWires) :
+    (h : Compilation.toWtns ⟨r, numVars⟩ T = wt) (h0 : label 0 = 0) (hw : 0 < numWires) :
     wireValue p wt 0 = 1 := by
-  rw [(toWtns_ok hmap hlabel h).2.2.2.2 0 hw, h0]
+  rw [(toWtns_ok hmap hlabel h).2.2.2 0 hw, h0]
   simp [fullWires]
-
-/-- `toWtns` succeeds on a trace with one value per slot. -/
-theorem toWtns_eq_ok_of_size [Fact p.Prime] {r : R1CSv1} {numVars : ℕ} {T : Array (ZMod p)}
-    (h : T.size = numVars) : ∃ wt, Compilation.toWtns ⟨r, numVars⟩ T = .ok wt := by
-  unfold Compilation.toWtns
-  simp only [h, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte]
-  exact ⟨_, rfl⟩
 
 end Clap.SoundComplete

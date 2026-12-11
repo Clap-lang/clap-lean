@@ -339,12 +339,15 @@ example : rowsToR1CS exOut.1.rows 1 1 exOut.1.numWires exOut.2.wire (exNumVars +
     (∀ q ∈ exOut.1.rows, CanonicalOver exOut.1.numWires q.A ∧
       CanonicalOver exOut.1.numWires q.B ∧ CanonicalOver exOut.1.numWires q.C) ∧
     1 + 1 < exOut.1.numWires ∧ exOut.2.wire 0 = 0 ∧
-    (∀ j < exOut.1.numWires, exOut.2.wire j < exNumVars + 1) ∧ exNumVars + 1 < UInt64.size :=
+    (∀ j < exOut.1.numWires, exOut.2.wire j < exNumVars + 1) ∧ exNumVars + 1 < UInt64.size ∧
+    exOut.1.numWires < UInt32.size ∧ exOut.1.rows.size < UInt32.size ∧
+    fieldSizeFor 7 < UInt32.size :=
   ⟨eq_ok_getD (by native_decide), (rowsWFB_iff.mp (by native_decide) : exOut.1.WF).2,
-    by native_decide, by native_decide, by native_decide, by native_decide⟩
+    by native_decide, by native_decide, by native_decide, by native_decide, by native_decide,
+    by native_decide, by native_decide⟩
 -- S8, `toWtns_wf`.
-example : Compilation.toWtns ⟨exR, exNumVars⟩ exT = .ok exWt ∧ exR.WF ∧ exR.header.prime = 7 :=
-  ⟨eq_ok_getD (by native_decide), exR_wf, by native_decide⟩
+example : Compilation.toWtns ⟨exR, exNumVars⟩ exT = exWt ∧ exR.WF ∧ exR.header.prime = 7 :=
+  ⟨rfl, exR_wf, by native_decide⟩
 -- `compile_wf`, `compile_validate`, `compile_sound_file`, `compile_accepts_file` and
 -- `compile_complete_file`.
 example : 1 + 1 = ex.numAlloc ∧ compile ex.toClapM 1 1 exPasses = .ok exCompiled ∧

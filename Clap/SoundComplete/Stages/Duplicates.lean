@@ -469,6 +469,13 @@ theorem _root_.Clap.Opt.Rows.mem_select {rows : Opt.Rows p} {kept : Array ℕ}
   rw [← Array.mem_toList_iff, Opt.Rows.toList_select, List.mem_filterMap]
   simp only [Array.mem_toList_iff]
 
+/-- `select` gives at most one row per index of `kept`. -/
+theorem _root_.Clap.Opt.Rows.size_select_le (rows : Opt.Rows p) (kept : Array ℕ) :
+    (rows.select kept).1.rows.size ≤ kept.size := by
+  show (rows.select kept).1.rows.toList.length ≤ kept.toList.length
+  rw [Opt.Rows.toList_select]
+  exact List.length_filterMap_le ..
+
 /-! ### The record's fields -/
 
 /-- A witness of the output is a witness of the input. -/
@@ -498,5 +505,29 @@ theorem _root_.Clap.Opt.Duplicates.wf [Fact p.Prime] {rows : Opt.Rows p} (hwf : 
   refine ⟨hwf.1, fun q hq ↦ ?_⟩
   obtain ⟨j, -, hj⟩ := Opt.Rows.mem_select.mp hq
   exact hwf.2 q (Array.mem_of_getElem? hj)
+
+/-- `run` adds no row. -/
+theorem _root_.Clap.Opt.Duplicates.rows_size_le [Fact p.Prime] (rows : Opt.Rows p) :
+    (Opt.Duplicates.run rows).1.rows.size ≤ rows.rows.size := by
+  refine (Opt.Rows.size_select_le rows _).trans ?_
+  unfold Opt.Duplicates.keep
+  refine foldIdx_of_inv
+    (Q := fun (r : Std.HashSet (Opt.Duplicates.Key p) × Array ℕ) ↦ r.2.size ≤ rows.rows.size)
+    (fun n (r : Std.HashSet (Opt.Duplicates.Key p) × Array ℕ) ↦ r.2.size ≤ n) (Nat.zero_le _)
+    ?_ fun _ h ↦ h
+  intro i hi acc h
+  obtain ⟨seen, kept⟩ := acc
+  dsimp only at h ⊢
+  split
+  · exact Nat.le_succ_of_le h
+  · rw [show seen.containsThenInsert (Opt.Duplicates.keyOf rows.rows[i]) =
+        (seen.contains (Opt.Duplicates.keyOf rows.rows[i]),
+          seen.insert (Opt.Duplicates.keyOf rows.rows[i])) from
+      Prod.ext Std.HashSet.containsThenInsert_fst Std.HashSet.containsThenInsert_snd]
+    dsimp only
+    split
+    · exact Nat.le_succ_of_le h
+    · rw [Array.size_push]
+      exact Nat.succ_le_succ h
 
 end Clap.SoundComplete

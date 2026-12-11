@@ -38,6 +38,10 @@ structure RowsPassSound [Fact p.Prime] (pass : Opt.Rows p → Opt.Rows p × Opt.
   wire_lt : ∀ j < (pass rows).1.numWires, (pass rows).2.wire j < rows.numWires
   /-- The output is well formed. -/
   wf : (pass rows).1.WF
+  /-- The pass adds no wire. -/
+  numWires_le : (pass rows).1.numWires ≤ rows.numWires
+  /-- The pass adds no row. -/
+  rows_size_le : (pass rows).1.rows.size ≤ rows.rows.size
 
 /-- `pass` on `rows` is sound through `back`, complete for the `good` witnesses, keeps the inputs
 and gives well formed rows. -/
@@ -62,7 +66,8 @@ theorem unionFind_sound [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {
       (unionFindBack circuit (circuit.toCs σ n).σ) rows := by
   subst hin
   exact ⟨Opt.UnionFind.sound hwf hw, Opt.UnionFind.back_inputs hwf hw, rfl, fun _ _ ↦ rfl,
-    fun _ h ↦ h, Opt.UnionFind.wf hwf hw⟩
+    fun _ h ↦ h, Opt.UnionFind.wf hwf hw, le_rfl,
+    le_of_eq ((congrArg Array.size (Opt.mapLoop_eq _ _)).trans (Array.size_map ..))⟩
 
 /-- The gate sweep keeps each form worth its wire on the honest witnesses of the circuit. -/
 theorem unionFind_gateSweep [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n : ℕ}
@@ -94,19 +99,22 @@ theorem unionFind_pass [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n
 theorem duplicates_pass [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF) :
     RowsPass (fun _ ↦ True) Opt.Duplicates.run (fun _ w ↦ w) rows := by
   exact ⟨⟨Opt.Duplicates.sound, fun _ _ _ ↦ rfl, rfl, fun _ _ ↦ rfl, fun _ h ↦ h,
-    Opt.Duplicates.wf hwf⟩, fun w _ ↦ Opt.Duplicates.complete w⟩
+    Opt.Duplicates.wf hwf, le_rfl, Opt.Duplicates.rows_size_le rows⟩,
+    fun w _ ↦ Opt.Duplicates.complete w⟩
 
 /-- `freeRows` is a rows pass for every witness, with `extend` as its back map. -/
 theorem freeRows_pass [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF) :
     RowsPass (fun _ ↦ True) Opt.FreeRows.run Opt.FreeRows.extend rows := by
   exact ⟨⟨Opt.FreeRows.sound hwf, Opt.FreeRows.back_inputs hwf, rfl, fun _ _ ↦ rfl, fun _ h ↦ h,
-    Opt.FreeRows.wf hwf⟩, fun w _ ↦ Opt.FreeRows.complete w⟩
+    Opt.FreeRows.wf hwf, le_rfl, Opt.FreeRows.rows_size_le hwf⟩,
+    fun w _ ↦ Opt.FreeRows.complete w⟩
 
 /-- `compact` is a rows pass for every witness, with `embed` as its back map. -/
 theorem compact_pass [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF) :
     RowsPass (fun _ ↦ True) Opt.Compact.run Opt.Compact.embed rows := by
   exact ⟨⟨Opt.Compact.sound hwf, Opt.Compact.back_inputs hwf.1, rfl,
-    Opt.Compact.wire_inputs hwf.1, Opt.Compact.wire_lt, Opt.Compact.wf hwf⟩,
+    Opt.Compact.wire_inputs hwf.1, Opt.Compact.wire_lt, Opt.Compact.wf hwf,
+    Opt.Compact.numWires_le rows, Opt.Compact.rows_size_le rows⟩,
     fun w _ ↦ Opt.Compact.complete hwf w⟩
 
 /-- `foldRange` is a fold over `lo, …, hi - 1`. -/
@@ -143,6 +151,10 @@ structure ReachedSound [Fact p.Prime] (rows : Opt.Rows p) (out : Opt.Rows p × O
   wire_lt : ∀ j < out.1.numWires, out.2.wire j < rows.numWires
   /-- The output is well formed. -/
   wf : out.1.WF
+  /-- The passes add no wire. -/
+  numWires_le : out.1.numWires ≤ rows.numWires
+  /-- The passes add no row. -/
+  rows_size_le : out.1.rows.size ≤ rows.rows.size
 
 /-- `out` comes from `rows` through rows passes that keep the inputs and the canonical form. -/
 structure Reached [Fact p.Prime] (good : (ℕ → ZMod p) → Prop) (rows : Opt.Rows p)
@@ -158,6 +170,8 @@ theorem ReachedSound.id [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF) :
   wire_inputs := fun _ _ ↦ rfl
   wire_lt := fun _ h ↦ h
   wf := hwf
+  numWires_le := le_rfl
+  rows_size_le := le_rfl
 
 /-- One more sound pass. -/
 theorem ReachedSound.step [Fact p.Prime] {rows : Opt.Rows p} {acc : Opt.Rows p × Opt.RowsOrigin}
@@ -176,6 +190,8 @@ theorem ReachedSound.step [Fact p.Prime] {rows : Opt.Rows p} {acc : Opt.Rows p �
     rw [hp.wire_inputs j (by rw [h.numInputs]; exact hj), h.wire_inputs j hj]
   wire_lt := fun j hj ↦ h.wire_lt _ (hp.wire_lt j hj)
   wf := hp.wf
+  numWires_le := hp.numWires_le.trans h.numWires_le
+  rows_size_le := hp.rows_size_le.trans h.rows_size_le
 
 /-- No pass. -/
 theorem Reached.id [Fact p.Prime] {good : (ℕ → ZMod p) → Prop} {rows : Opt.Rows p}

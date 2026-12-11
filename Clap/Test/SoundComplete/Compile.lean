@@ -289,7 +289,7 @@ def exRows : Opt.Rows 7 := ⟨exNumVars + 1, 1 + 1, exBase⟩
 def exOut : Opt.Rows 7 × Opt.RowsOrigin := Opt.runRows exPasses exCircuit exCs.σ exRows
 def exR : R1CSv1 :=
   (rowsToR1CS exOut.1.rows 1 1 exOut.1.numWires exOut.2.wire (exNumVars + 1)).toOption.getD default
-def exWt : Witness := (Compilation.toWtns ⟨exR, exNumVars⟩ exT).toOption.getD default
+def exWt : Witness := Compilation.toWtns ⟨exR, exNumVars⟩ exT
 def exValues : Array (ZMod 7) := ((exCircuit.toWg exσ 2).run? exX).toOption.getD default
 def exCompiled : R1CSv1 := (compile ex.toClapM 1 1 exPasses).toOption.getD default
 def exRun : R1CSv1 × Witness :=
@@ -313,9 +313,9 @@ example : firstUnallocatedRead exCircuit exσ (1 + 1) = none ∧
     ∃ base out, Lowers exPasses exCircuit exCs 1 1 exNumVars base out exR :=
   ⟨by native_decide, _, _, exLowers⟩
 example : (exCircuit.toWg exσ 2).run? exX = .ok exValues ∧
-    Compilation.toWtns ⟨exR, exNumVars⟩ exT = .ok exWt ∧
+    Compilation.toWtns ⟨exR, exNumVars⟩ exT = exWt ∧
     firstFailingQuadratic exBase (fullWires exT) = none :=
-  ⟨eq_ok_getD (by native_decide), eq_ok_getD (by native_decide), by native_decide⟩
+  ⟨eq_ok_getD (by native_decide), rfl, by native_decide⟩
 -- S0, `checkOutput_ok`.
 example : checkOutput exRun.1 exRun.2 = .ok () := eq_ok_getD (by native_decide)
 -- S0, `firstUnallocatedRead_eq_none_iff` agrees with the mirror on programs that pass and fail.
@@ -368,6 +368,9 @@ example : (Opt.UnionFind.run exCircuit exCs.σ exRows).1.WF ∧
     (Opt.Duplicates.run (Opt.UnionFind.run exCircuit exCs.σ exRows).1).1.WF ∧ exOut.1.WF :=
   ⟨rowsWFB_iff.mp (by native_decide), rowsWFB_iff.mp (by native_decide),
     rowsWFB_iff.mp (by native_decide)⟩
+-- S6, `numWires_le` and `rows_size_le` on the passes' output.
+example : exOut.1.numWires ≤ exRows.numWires := by native_decide
+example : exOut.1.rows.size ≤ exRows.rows.size := by native_decide
 -- S6, the honest witness of the circuit.
 example : Honest exCircuit exσ 2 (fullWires exT) := ⟨exX, exModel, rfl⟩
 
@@ -393,12 +396,16 @@ example : modelB zbCircuit (traceStore zbX.toArray) zbσ 2 = false ∧
 
 -- S7, `rowsToR1CS_sat`, `rowsToR1CS_header`, `toWtns_ok` and `firstFailingRow_eq_none_iff`.
 example : rowsToR1CS exOut.1.rows 1 1 exOut.1.numWires exOut.2.wire (exNumVars + 1) = .ok exR ∧
+    (∀ q ∈ exOut.1.rows, CanonicalOver exOut.1.numWires q.A ∧
+      CanonicalOver exOut.1.numWires q.B ∧ CanonicalOver exOut.1.numWires q.C) ∧
+    exOut.1.numWires < UInt32.size ∧ 1 + 1 < exOut.1.numWires ∧
     exR.wireToLabelMap = Serialize.arrayOfFn exOut.1.numWires (UInt64.ofNat ∘ exOut.2.wire) ∧
     (∀ j < exOut.1.numWires, exOut.2.wire j < UInt64.size) ∧
-    Compilation.toWtns ⟨exR, exNumVars⟩ exT = .ok exWt ∧
+    Compilation.toWtns ⟨exR, exNumVars⟩ exT = exWt ∧
     exR.header.prime = 7 ∧ exWt.elements[0]? = some 1 :=
-  ⟨eq_ok_getD (by native_decide), by native_decide, by native_decide,
-    eq_ok_getD (by native_decide), by native_decide, by native_decide⟩
+  ⟨eq_ok_getD (by native_decide), (rowsWFB_iff.mp (by native_decide) : exOut.1.WF).2,
+    by native_decide, by native_decide, by native_decide, by native_decide, rfl, by native_decide,
+    by native_decide⟩
 
 -- The compiler theorems.
 example : 1 + 1 = ex.numAlloc := rfl

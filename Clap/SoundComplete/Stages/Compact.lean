@@ -382,4 +382,17 @@ theorem _root_.Clap.Opt.Compact.wf [Fact p.Prime] {rows : Opt.Rows p} (hwf : row
       hcan q hq _ hB fun t ht ↦ List.mem_append_left _ (List.mem_append_right _ ht),
       hcan q hq _ hC fun t ht ↦ List.mem_append_right _ ht⟩
 
+/-- `run` adds no wire. -/
+theorem _root_.Clap.Opt.Compact.numWires_le (rows : Opt.Rows p) :
+    (Opt.Compact.run rows).1.numWires ≤ rows.numWires := by
+  show (Opt.Compact.kept rows).toList.length ≤ rows.numWires
+  rw [Opt.Compact.toList_kept]
+  exact (List.length_filter_le ..).trans (List.length_range ..).le
+
+/-- `run` adds no row. -/
+theorem _root_.Clap.Opt.Compact.rows_size_le (rows : Opt.Rows p) :
+    (Opt.Compact.run rows).1.rows.size ≤ rows.rows.size := by
+  obtain ⟨f, -, hrows⟩ := Opt.Compact.run_rows rows
+  exact le_of_eq (by rw [hrows, Array.size_map])
+
 end Clap.SoundComplete

@@ -23,6 +23,17 @@ def _root_.Clap.Opt.Rows.Sat [Fact p.Prime] (rows : Opt.Rows p) (w : ℕ → ZMo
 def CanonicalOver [Fact p.Prime] (n : ℕ) (a : Coefficients p) : Prop :=
   SortedCoeffs a ∧ ∀ t ∈ a, t.1 < n ∧ t.2 ≠ 0
 
+/-- A sorted side whose wires are below `n` has at most `n` terms. -/
+theorem length_le_of_sorted {n : ℕ} {a : Coefficients p} (hs : SortedCoeffs a)
+    (hlt : ∀ t ∈ a, t.1 < n) : a.length ≤ n := by
+  have hnd : (a.map Prod.fst).Nodup :=
+    List.pairwise_map.mpr (List.Pairwise.imp (fun h ↦ Nat.ne_of_lt h) hs)
+  have hsub : a.map Prod.fst ⊆ List.range n := fun x hx ↦ by
+    obtain ⟨t, ht, rfl⟩ := List.mem_map.mp hx
+    exact List.mem_range.mpr (hlt t ht)
+  have h := (List.subperm_of_subset hnd hsub).length_le
+  rwa [List.length_map, List.length_range] at h
+
 /-- The inputs fit after ONE and every side of every row is canonical over the wires. -/
 def _root_.Clap.Opt.Rows.WF [Fact p.Prime] (rows : Opt.Rows p) : Prop :=
   rows.numInputs < rows.numWires ∧ ∀ q ∈ rows.rows,
@@ -40,7 +51,7 @@ theorem lowerRows_sat [Fact p.Prime] {cs : ConstraintSystem p} {nPub nPrv numVar
     (w : ℕ → ZMod p) :
     Opt.Rows.Sat ⟨numVars + 1, nPub + nPrv, rows⟩ w ↔
       w 0 = 1 ∧ cs.Sat (traceOfWires w numVars) := by
-  obtain ⟨-, -, st, hlow, hs, rfl⟩ := lowerRows_ok h
+  obtain ⟨-, -, -, -, st, hlow, hs, rfl⟩ := lowerRows_ok h
   unfold Opt.Rows.Sat ConstraintSystem.Sat
   refine and_congr_right fun hρ ↦ ?_
   have hΓ : ∀ i < numVars, (traceStore (traceOfWires w numVars))[i]? = some (w (i + 1)) := by
@@ -71,7 +82,7 @@ theorem lowerRows_sat [Fact p.Prime] {cs : ConstraintSystem p} {nPub nPrv numVar
 theorem lowerRows_wf [Fact p.Prime] {cs : ConstraintSystem p} {nPub nPrv numVars : ℕ}
     {rows : Array (NormalQuadratic p)} (h : lowerRows cs nPub nPrv numVars = .ok rows) :
     Opt.Rows.WF ⟨numVars + 1, nPub + nPrv, rows⟩ ∧ numVars + 1 < UInt32.size := by
-  obtain ⟨hin, h32, st, hlow, hs, rfl⟩ := lowerRows_ok h
+  obtain ⟨hin, h32, -, -, st, hlow, hs, rfl⟩ := lowerRows_ok h
   have hshaped := lowerAssertions_shaped numVars cs.eq0s 0 {} st hlow hs clean_empty
     (fun ref f h ↦ by simp at h) (fun j row h ↦ by simp at h)
   have hcan : ∀ a : Coefficients p, ShapedCoeffs numVars a → CanonicalOver (numVars + 1) a :=

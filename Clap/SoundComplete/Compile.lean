@@ -50,7 +50,8 @@ theorem sound_core [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n nPu
   have hreach := runRows_sound (σ := σ) passes (lowerRows_wf hlow).1 hn rfl
   rw [hpass] at hreach
   obtain ⟨back, hback, hbi⟩ := hreach.sound
-  have hbase := hback w ⟨hw.1, ((rowsToR1CS_sat hr1cs w).mp hw).2⟩
+  have hW : out.1.numWires < UInt32.size := hreach.numWires_le.trans_lt (lowerRows_wf hlow).2
+  have hbase := hback w ⟨hw.1, ((rowsToR1CS_sat hr1cs hreach.wf.2 hW w).mp hw).2⟩
   have hcs' := ((lowerRows_sat hlow (back w)).mp hbase).2
   have hvb : (circuit.toCs σ n).VarsBelow (traceOfWires (back w) (circuit.numVars n)).size := by
     rw [size_traceOfWires]
@@ -92,7 +93,8 @@ theorem complete_core [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n 
   have hreach := runRows_reached hr passes (lowerRows_wf hlow).1 hn rfl
   rw [hpass] at hreach
   have hout := hreach.complete _ ⟨x, hx, rfl⟩ (base_of_model hr hlow hx)
-  refine ⟨(rowsToR1CS_sat hr1cs _).mpr ⟨?_, hout.2⟩, fun i ↦ ?_⟩
+  have hW : out.1.numWires < UInt32.size := hreach.numWires_le.trans_lt (lowerRows_wf hlow).2
+  refine ⟨(rowsToR1CS_sat hr1cs hreach.wf.2 hW _).mpr ⟨?_, hout.2⟩, fun i ↦ ?_⟩
   · show fullWires _ (out.2.wire 0) = 1
     rw [hreach.wire_inputs 0 (Nat.zero_le _)]
     simp [fullWires]
@@ -108,20 +110,21 @@ theorem witness_core [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n n
     (hl : Lowers passes circuit (circuit.toCs σ n) nPub nPrv (circuit.numVars n) base out r)
     {T : Array (ZMod p)} (hhon : Honest circuit σ n (fullWires T))
     (hbase : Opt.Rows.Sat ⟨circuit.numVars n + 1, nPub + nPrv, base⟩ (fullWires T))
-    {wt : Witness} (hwt : Compilation.toWtns ⟨r, circuit.numVars n⟩ T = .ok wt) :
+    {wt : Witness} (hwt : Compilation.toWtns ⟨r, circuit.numVars n⟩ T = wt) :
     r.Sat (wireValue p wt) ∧ ∀ i < n, wireValue p wt (i + 1) = T[i]?.getD 0 := by
   obtain ⟨hlow, hpass, hr1cs⟩ := hl
   obtain ⟨hwf, h32⟩ := lowerRows_wf hlow
   have hreach := runRows_reached hr passes hwf hn rfl
   rw [hpass] at hreach
   have hout := hreach.complete _ hhon hbase
-  obtain ⟨-, -, -, -, -, hmap⟩ := rowsToR1CS_header hr1cs
+  obtain ⟨-, -, -, -, -, -, hmap⟩ := rowsToR1CS_ok hr1cs
   have hlabel : ∀ j < out.1.numWires, out.2.wire j < UInt64.size := fun j hj ↦
     lt_trans (hreach.wire_lt j hj) (lt_trans h32 (by decide))
-  have hval := (toWtns_ok hmap hlabel hwt).2.2.2.2
+  have hval := (toWtns_ok hmap hlabel hwt).2.2.2
   have hins : out.1.numInputs = nPub + nPrv := hreach.numInputs
   have hlt : nPub + nPrv < out.1.numWires := hins ▸ hreach.wf.1
-  refine ⟨(rowsToR1CS_sat hr1cs _).mpr ⟨?_, fun q hq ↦ ?_⟩, fun i hi ↦ ?_⟩
+  have hW : out.1.numWires < UInt32.size := hreach.numWires_le.trans_lt h32
+  refine ⟨(rowsToR1CS_sat hr1cs hreach.wf.2 hW _).mpr ⟨?_, fun q hq ↦ ?_⟩, fun i hi ↦ ?_⟩
   · rw [hval 0 (by omega), hreach.wire_inputs 0 (Nat.zero_le _)]
     simp [fullWires]
   · refine (holds_congr fun t ht ↦ hval t.1 ?_).mpr (hout.2 q hq)
@@ -145,8 +148,7 @@ theorem compileWithWitness_of [Fact p.Prime] {prog : ClapM p Unit} [HasTrace pro
     (hl : Lowers passes circuit (circuit.toCs σ n) pub.size prv.size (circuit.numVars n) base out r)
     (hbase : ∀ q ∈ base, q.Holds (fullWires (honestTrace circuit σ (pub ++ prv))))
     {wt : Witness}
-    (hwt : Compilation.toWtns ⟨r, circuit.numVars n⟩ (honestTrace circuit σ (pub ++ prv)) =
-      .ok wt) :
+    (hwt : Compilation.toWtns ⟨r, circuit.numVars n⟩ (honestTrace circuit σ (pub ++ prv)) = wt) :
     compileWithWitness prog pub prv passes = .ok (r, wt) := by
   subst hsize
   exact (compileWithWitness_eq_ok_iff hrun).mpr ⟨firstUnallocatedRead_eq_none_iff.mpr hr, base,
@@ -195,8 +197,13 @@ theorem compile_header [Fact p.Prime] {prog : ClapM p Unit} [HasTrace prog] {nPu
     {passes : Opt.Passes} {r : R1CSv1} (hc : compile prog nPub nPrv passes = .ok r) :
     r.header.prime = p ∧ r.header.nPubOut = 0 ∧ r.header.nPubIn.toNat = nPub ∧
       r.header.nPrvIn.toNat = nPrv := by
-  obtain ⟨-, base, out, -, -, hr1cs⟩ := (compile_eq_ok_iff (runProgram_eq prog _)).mp hc
-  obtain ⟨h₁, h₂, h₃, h₄, -⟩ := rowsToR1CS_header hr1cs
+  obtain ⟨-, base, out, hlow, hpass, hr1cs⟩ := (compile_eq_ok_iff (runProgram_eq prog _)).mp hc
+  obtain ⟨hwf, h32⟩ := lowerRows_wf hlow
+  have hreach := runRows_sound (σ := prog.getHashConsState (nPub + nPrv) {}) passes hwf rfl rfl
+  rw [hpass] at hreach
+  obtain ⟨hin, -⟩ := hreach.wf
+  rw [hreach.numInputs] at hin
+  obtain ⟨h₁, h₂, h₃, h₄, -⟩ := rowsToR1CS_header hr1cs hin (hreach.numWires_le.trans_lt h32)
   exact ⟨h₁, h₂, h₃, h₄⟩
 
 /-- Completeness, C1: inputs that satisfy the model have a witness of the R1CS that carries
@@ -224,16 +231,14 @@ theorem compile_complete [Fact p.Prime] {ap : AllocatedProgram p} [HasTrace ap.t
   have hpub : (x.take nPub).toArray.size = nPub := by simp [hle]
   have hprv : (x.drop nPub).toArray.size = nPrv := by simp; omega
   have hbase := base_of_model hr hl.1 (getConstraints_iff.mp hx)
-  have hT := size_honestTrace ap.getCircuit.1 ap.getCircuit.2 x.toArray
-  rw [Vector.size_toArray] at hT
-  obtain ⟨wt, hwt⟩ := toWtns_eq_ok_of_size (r := r) hT
-  refine ⟨wt, compileWithWitness_of (runProgram_toClapM ap) hr
-    (by rw [happ, Vector.size_toArray]) (by rw [hpub, hprv]; exact hl) ?_ ?_, ?_⟩
+  refine ⟨Compilation.toWtns ⟨r, ap.getCircuit.1.numVars ap.numAlloc⟩
+      (honestTrace ap.getCircuit.1 ap.getCircuit.2 x.toArray),
+    compileWithWitness_of (runProgram_toClapM ap) hr (by rw [happ, Vector.size_toArray])
+      (by rw [hpub, hprv]; exact hl) ?_ ?_, ?_⟩
   · rw [happ]
     exact hbase.2
   · rw [happ]
-    exact hwt
-  · obtain ⟨hsat, hin⟩ := witness_core hn hr hl ⟨x, getConstraints_iff.mp hx, rfl⟩ hbase hwt
+  · obtain ⟨hsat, hin⟩ := witness_core hn hr hl ⟨x, getConstraints_iff.mp hx, rfl⟩ hbase rfl
     refine ⟨hsat, fun i ↦ ?_⟩
     rw [hin i i.2, honestTrace_inputs _ _ _ (show (i : ℕ) < x.toArray.size by simp)]
     simp

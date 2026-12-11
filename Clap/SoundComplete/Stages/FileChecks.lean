@@ -145,25 +145,17 @@ theorem forIn_last_inv {ε : Type} {f : UInt32 × ℕ → Option ℕ → Except 
 
 /-! ### What `rowsToR1CS` checks -/
 
-/-- When `rowsToR1CS` succeeds, the field size and the row count fit 32 bits, the header holds them
-and `nLabels`, and the constraints fit a 64-bit size. -/
+/-- When `rowsToR1CS` succeeds, the header holds the field size, the row count and `nLabels`, and
+the constraints fit a 64-bit size. -/
 theorem rowsToR1CS_sizes {rows : Array (NormalQuadratic p)} {nPub nPrv numWires nLabels : ℕ}
     {label : ℕ → ℕ} {r : R1CSv1} (h : rowsToR1CS rows nPub nPrv numWires label nLabels = .ok r) :
-    fieldSizeFor p < UInt32.size ∧ r.header.fieldElemSize = UInt32.ofNat (fieldSizeFor p) ∧
-      rows.size < UInt32.size ∧ r.header.mConstraints = UInt32.ofNat rows.size ∧
+    r.header.fieldElemSize = UInt32.ofNat (fieldSizeFor p) ∧
+      r.header.mConstraints = UInt32.ofNat rows.size ∧
       r.header.nLabels = UInt64.ofNat nLabels ∧ r.constraintsByteSize < UInt64.size := by
   unfold rowsToR1CS at h
-  obtain ⟨_, -, h⟩ := except_bind_eq_ok.mp h
-  obtain ⟨_, -, h⟩ := except_bind_eq_ok.mp h
-  obtain ⟨_, -, h⟩ := except_bind_eq_ok.mp h
-  obtain ⟨nR, hR, h⟩ := except_bind_eq_ok.mp h
-  obtain ⟨fs, hfs, h⟩ := except_bind_eq_ok.mp h
-  obtain ⟨_, -, h⟩ := except_bind_eq_ok.mp h
   obtain ⟨_, hb, h⟩ := except_bind_eq_ok.mp h
   cases h
-  obtain ⟨hR', rfl⟩ := checked32_eq_ok.mp hR
-  obtain ⟨hfs', rfl⟩ := checked32_eq_ok.mp hfs
-  refine ⟨hfs', rfl, hR', rfl, rfl, ?_⟩
+  refine ⟨rfl, rfl, rfl, ?_⟩
   unfold checked64 at hb
   split at hb
   · rename_i hlt
@@ -171,21 +163,19 @@ theorem rowsToR1CS_sizes {rows : Array (NormalQuadratic p)} {nPub nPrv numWires 
   · cases hb
 
 /-- The constraint of a row counts the terms of its three sides. -/
-theorem quadraticToConstraint_counts {q : NormalQuadratic p} {c : Constraint}
-    (h : quadraticToConstraint q = .ok c) :
-    c.nA.toNat = c.termsA.size ∧ c.nB.toNat = c.termsB.size ∧ c.nC.toNat = c.termsC.size := by
-  unfold quadraticToConstraint at h
-  obtain ⟨a, ha, h⟩ := except_bind_eq_ok.mp h
-  obtain ⟨b, hb, h⟩ := except_bind_eq_ok.mp h
-  obtain ⟨c', hc, h⟩ := except_bind_eq_ok.mp h
-  obtain ⟨na, hna, h⟩ := except_bind_eq_ok.mp h
-  obtain ⟨nb, hnb, h⟩ := except_bind_eq_ok.mp h
-  obtain ⟨nc, hnc, h⟩ := except_bind_eq_ok.mp h
-  cases h
-  obtain ⟨hna', rfl⟩ := checked32_eq_ok.mp hna
-  obtain ⟨hnb', rfl⟩ := checked32_eq_ok.mp hnb
-  obtain ⟨hnc', rfl⟩ := checked32_eq_ok.mp hnc
-  exact ⟨UInt32.toNat_ofNat_of_lt' hna', UInt32.toNat_ofNat_of_lt' hnb',
-    UInt32.toNat_ofNat_of_lt' hnc'⟩
+theorem quadraticToConstraint_counts [Fact p.Prime] {n : ℕ} (q : NormalQuadratic p)
+    (hq : CanonicalOver n q.A ∧ CanonicalOver n q.B ∧ CanonicalOver n q.C)
+    (hn : n < UInt32.size) :
+    (quadraticToConstraint q).nA.toNat = (quadraticToConstraint q).termsA.size ∧
+      (quadraticToConstraint q).nB.toNat = (quadraticToConstraint q).termsB.size ∧
+      (quadraticToConstraint q).nC.toNat = (quadraticToConstraint q).termsC.size := by
+  have hlen : ∀ a : Coefficients p, CanonicalOver n a →
+      (coefficientsToTerms a).size < UInt32.size := fun a ha ↦ by
+    show (coefficientsToTerms a).toList.length < UInt32.size
+    rw [coefficientsToTerms_ok, List.length_map]
+    exact lt_of_le_of_lt (length_le_of_sorted ha.1 fun t ht ↦ (ha.2 t ht).1) hn
+  obtain ⟨hA, hB, hC⟩ := hq
+  exact ⟨UInt32.toNat_ofNat_of_lt' (hlen _ hA), UInt32.toNat_ofNat_of_lt' (hlen _ hB),
+    UInt32.toNat_ofNat_of_lt' (hlen _ hC)⟩
 
 end Clap.SoundComplete

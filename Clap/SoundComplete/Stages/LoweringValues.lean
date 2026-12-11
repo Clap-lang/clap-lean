@@ -860,11 +860,18 @@ end Loop
 theorem clean_empty : Clean ({} : QuadraticSt p) :=
   ⟨fun r ↦ Std.HashMap.not_mem_empty, fun k v h ↦ by simp at h⟩
 
+/-- `checked32 n` gives `x` exactly when `n` fits 32 bits and `x` is `n`. -/
+theorem checked32_eq_ok {n : ℕ} {x : UInt32} :
+    checked32 n = .ok x ↔ n < UInt32.size ∧ UInt32.ofNat n = x := by
+  unfold checked32
+  split <;> simp only [Except.ok.injEq, reduceCtorEq, true_and, false_and, *]
+
 /-- A `lowerRows` that succeeds checked its counts and lowered every assertion with no share
 site. -/
 theorem lowerRows_ok {cs : ConstraintSystem p} {nPub nPrv numVars : ℕ}
     {rows : Array (NormalQuadratic p)} (h : lowerRows cs nPub nPrv numVars = .ok rows) :
-    nPub + nPrv ≤ numVars ∧ numVars + 1 < UInt32.size ∧
+    nPub + nPrv ≤ numVars ∧ numVars + 1 < UInt32.size ∧ rows.size < UInt32.size ∧
+      fieldSizeFor p < UInt32.size ∧
       ∃ st, lowerAssertions cs.σ numVars cs.eq0s 0 {} = .ok st ∧ st.sites = #[] ∧
         st.rows = rows := by
   unfold lowerRows at h
@@ -877,13 +884,13 @@ theorem lowerRows_ok {cs : ConstraintSystem p} {nPub nPrv numVars : ℕ}
   obtain ⟨st, hst, h⟩ := except_bind_eq_ok.mp h
   split at h
   · rename_i hsites
-    obtain ⟨_, -, h⟩ := except_bind_eq_ok.mp h
+    obtain ⟨_, hc, h⟩ := except_bind_eq_ok.mp h
     cases h
-    refine ⟨by omega, ?_, st, hst, by simpa only [Array.isEmpty_iff] using hsites, rfl⟩
-    unfold checked32 at h2
-    split at h2
-    · assumption
-    · exact nomatch h2
+    unfold checkSizes at hc
+    obtain ⟨_, hR, hc⟩ := except_bind_eq_ok.mp hc
+    obtain ⟨_, hF, -⟩ := except_bind_eq_ok.mp hc
+    exact ⟨by omega, (checked32_eq_ok.mp h2).1, (checked32_eq_ok.mp hR).1,
+      (checked32_eq_ok.mp hF).1, st, hst, by simpa only [Array.isEmpty_iff] using hsites, rfl⟩
   · obtain ⟨_, h3, -⟩ := except_bind_eq_ok.mp h
     exact nomatch h3
 

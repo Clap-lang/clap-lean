@@ -45,12 +45,14 @@ theorem compile_wf [Fact p.Prime] {prog : ClapM p Unit} [HasTrace prog] {nPub nP
     {passes : Opt.Passes} {r : R1CSv1} (hc : compile prog nPub nPrv passes = .ok r) : r.WF := by
   obtain ⟨-, base, out, hlow, hpass, hr1cs⟩ := (compile_eq_ok_iff (runProgram_eq prog _)).mp hc
   obtain ⟨hwf, h32⟩ := lowerRows_wf hlow
+  obtain ⟨-, -, hR, hF, -⟩ := lowerRows_ok hlow
   have hreach := runRows_sound (σ := prog.getHashConsState (nPub + nPrv) {}) passes hwf rfl rfl
   rw [hpass] at hreach
   obtain ⟨hin, hrows⟩ := hreach.wf
   rw [hreach.numInputs] at hin
   exact rowsToR1CS_wf hr1cs hrows hin (hreach.wire_inputs 0 (Nat.zero_le _)) hreach.wire_lt
-    (lt_trans h32 (by decide))
+    (lt_trans h32 (by decide)) (hreach.numWires_le.trans_lt h32)
+    (hreach.rows_size_le.trans_lt hR) hF
 
 /-- What `compileWithWitness` gives is well formed, the witness has the R1CS's header, and it
 starts with ONE. -/

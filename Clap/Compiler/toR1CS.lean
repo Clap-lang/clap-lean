@@ -32,7 +32,6 @@ inductive CompileError where
   | invalidVariable (idx : Nat)
   | invalidInputCount
   | sizeOverflow
-  | witnessLength
   /-- the system needs `share` gates at these sites -/
   | needsShare (sites : Array ShareSite)
   deriving Repr, BEq
@@ -516,14 +515,14 @@ the rows, as `R1CSv1.constraintsByteSize` counts it. -/
 def constraintBytes (fieldSize : Nat) (rows : Array Constraint) : Nat :=
   rows.foldl (fun size row ↦ size + row.byteSize fieldSize) 0
 
-def coefficientsToTerms (a : Coefficients p) : Except CompileError (Array (UInt32 × Nat)) := do
-  a.toArray.mapM fun (i,v) ↦ do return (← checked32 i, v.val)
+def coefficientsToTerms (a : Coefficients p) : Array (UInt32 × Nat) :=
+  (a.map fun (i, v) ↦ (UInt32.ofNat i, v.val)).toArray
 
-def quadraticToConstraint (r : NormalQuadratic p) : Except CompileError Constraint := do
-  let a ← coefficientsToTerms r.A
-  let b ← coefficientsToTerms r.B
-  let c ← coefficientsToTerms r.C
-  return ⟨← checked32 a.size, ← checked32 b.size, ← checked32 c.size, a,b,c⟩
+def quadraticToConstraint (r : NormalQuadratic p) : Constraint :=
+  let a := coefficientsToTerms r.A
+  let b := coefficientsToTerms r.B
+  let c := coefficientsToTerms r.C
+  ⟨UInt32.ofNat a.size, UInt32.ofNat b.size, UInt32.ofNat c.size, a,b,c⟩
 
 /-- Lower assertions `i, i+1, …` in order, one row each (tail recursive loop) -/
 def lowerAssertions (σ : HashConsSt p) (numVars : Nat) (eq0s : Array ExprRef) (i : Nat)
@@ -536,12 +535,10 @@ def lowerAssertions (σ : HashConsSt p) (numVars : Nat) (eq0s : Array ExprRef) (
 termination_by eq0s.size - i
 
 def rowsToConstraints (rows : Array (NormalQuadratic p)) (i : Nat) (acc : Array Constraint) :
-    Except CompileError (Array Constraint) :=
+    Array Constraint :=
   if h : i < rows.size then
-    match quadraticToConstraint rows[i] with
-    | .ok c => rowsToConstraints rows (i + 1) (acc.push c)
-    | .error e => .error e
-  else .ok acc
+    rowsToConstraints rows (i + 1) (acc.push (quadraticToConstraint rows[i]))
+  else acc
 termination_by rows.size - i
 
 structure Compilation (p : Nat) where
@@ -550,28 +547,22 @@ structure Compilation (p : Nat) where
   -- number of witness slots, the wires are ONE followed by these slots.
   numVars : Nat
 
-/-- The constraint bytes of rows `i, i+1, …` added to `acc`, or `sizeOverflow` when a row has
-too many terms (tail recursive loop). -/
-def rowBytes (fieldSize : Nat) (rows : Array (NormalQuadratic p)) (i acc : Nat) :
-    Except CompileError Nat :=
+/-- The constraint bytes of rows `i, i+1, …` added to `acc` (tail recursive loop). -/
+def rowBytes (fieldSize : Nat) (rows : Array (NormalQuadratic p)) (i acc : Nat) : Nat :=
   if h : i < rows.size then
     let row := rows[i]
-    if row.A.length < UInt32.size && row.B.length < UInt32.size && row.C.length < UInt32.size then
-      rowBytes fieldSize rows (i + 1)
-        (acc + 3 * 4 + (row.A.length + row.B.length + row.C.length) * (4 + fieldSize))
-    else .error .sizeOverflow
-  else .ok acc
+    rowBytes fieldSize rows (i + 1)
+      (acc + 3 * 4 + (row.A.length + row.B.length + row.C.length) * (4 + fieldSize))
+  else acc
 termination_by rows.size - i
 
-/-- Throws `sizeOverflow` unless the counts and the constraint bytes of `rows` fit the header. -/
-def checkSizes (rows : Array (NormalQuadratic p)) (numPublic numPrivate : Nat) :
-    Except CompileError Unit := do
-  let _ ← checked32 numPublic
-  let _ ← checked32 numPrivate
+/-- Throws `sizeOverflow` unless the row count, the field size and the constraint bytes of `rows`
+fit the header. -/
+def checkSizes (rows : Array (NormalQuadratic p)) : Except CompileError Unit := do
   let _ ← checked32 rows.size
   let fieldSize := Serialize.fieldSizeFor p
   let _ ← checked32 fieldSize
-  let _ ← checked64 (← rowBytes fieldSize rows 0 0)
+  let _ ← checked64 (rowBytes fieldSize rows 0 0)
 
 /-- The rows of all assertions, one each, over ONE and `numVars` trace slots. Throws
 `needsShare` with every share site when some reachable node is not rank-1, and `sizeOverflow` when
@@ -581,19 +572,19 @@ def lowerRows (cs : ConstraintSystem p) (numPublic numPrivate numVars : Nat) : E
   let _ ← checked32 (numVars + 1)
   let st ← lowerAssertions cs.σ numVars cs.eq0s 0 {}
   unless st.sites.isEmpty do throw (.needsShare st.sites)
-  checkSizes st.rows numPublic numPrivate
+  checkSizes st.rows
   return st.rows
 
 /-- The R1CS of `rows` over `numWires` wires, wire `j` being original wire `label j` of `nLabels`. -/
 def rowsToR1CS (rows : Array (NormalQuadratic p)) (numPublic numPrivate numWires : Nat)
     (label : Nat → Nat) (nLabels : Nat) : Except CompileError R1CSv1 := do
-  let nWires ← checked32 numWires
-  let nPublic ← checked32 numPublic
-  let nPrivate ← checked32 numPrivate
-  let nRows ← checked32 rows.size
+  let nWires := UInt32.ofNat numWires
+  let nPublic := UInt32.ofNat numPublic
+  let nPrivate := UInt32.ofNat numPrivate
+  let nRows := UInt32.ofNat rows.size
   -- the least multiple of 8 bytes that holds every residue mod p
-  let fieldSize ← checked32 (Serialize.fieldSizeFor p)
-  let constraints ← rowsToConstraints rows 0 (.emptyWithCapacity rows.size)
+  let fieldSize := UInt32.ofNat (Serialize.fieldSizeFor p)
+  let constraints := rowsToConstraints rows 0 (.emptyWithCapacity rows.size)
   let _ ← checked64 (constraintBytes fieldSize.toNat constraints)
   let header : Header :=
     ⟨fieldSize, p, nWires, 0, nPublic, nPrivate, UInt64.ofNat nLabels, nRows⟩
@@ -615,12 +606,11 @@ def toR1CS (cs : ConstraintSystem p) (numPublic numPrivate numVars : Nat) : Exce
   (quadraticToR1CS cs numPublic numPrivate numVars).map (·.r1cs)
 
 /-- The R1CS witness is the trace behind the ONE wire, at the wires the label map keeps. -/
-def Compilation.toWtns (compiled : Compilation p) (slots : Array (ZMod p)) : Except CompileError Witness := do
-  if slots.size != compiled.numVars then throw .witnessLength
+def Compilation.toWtns (compiled : Compilation p) (slots : Array (ZMod p)) : Witness :=
   let labels := compiled.r1cs.wireToLabelMap
   let values := Serialize.arrayOfFn labels.size fun j ↦
     let label := labels[j]!.toNat
     if label = 0 then 1 else (slots[label - 1]?.map ZMod.val).getD 0
-  return ⟨compiled.r1cs.header.fieldElemSize, p, compiled.r1cs.header.nWires, values⟩
+  ⟨compiled.r1cs.header.fieldElemSize, p, compiled.r1cs.header.nWires, values⟩
 
 end Clap.ConstraintSystem
