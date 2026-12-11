@@ -18,9 +18,10 @@ The proof is the pattern in [docs/proving-circuits.md](../../docs/proving-circui
 §Using a range established earlier in the circuit: `lessThan.convertsM_unchecked` holds for every
 input, and `convertsM_bind_guard` rewrites its raw constraint under the range checks' constraint.
 
-`rangeCheckedLessThanProgram.getConstraints_iff` then states it for the whole program, with `a`
-and `b` as public inputs and no hypothesis on the input vector at all; see
-[docs/public-inputs.md](../../docs/public-inputs.md).
+`rangeCheckedLessThanProgram.getConstraints_iff`, in
+[Clap/SoundComplete/Examples/](../SoundComplete/Examples/RangeCheckedLessThan.lean), then states
+it for the whole program, with `a` and `b` as public inputs and no hypothesis on the input vector
+at all; see [docs/public-inputs.md](../../docs/public-inputs.md).
 -/
 
 namespace Clap
@@ -81,79 +82,6 @@ def rangeCheckedLessThanProgram (w : ℕ) : AllocatedProgram p where
     let a ← mkInputF 0
     let b ← mkInputF a.2
     return (a.1, b.1)
-
-namespace rangeCheckedLessThanProgram
-
-/-! Allocating from the empty heap is concrete: the two refs are `0` and `1`, and the heap holds
-exactly the two variable nodes. -/
-
-lemma allocate_getResult {w : ℕ} :
-  (rangeCheckedLessThanProgram (p := p) w).allocate.getResult (HashConsSt.empty p) = (0, 1)
-:= by
-  simp [rangeCheckedLessThanProgram, mkInputF, HashConsM.getResult_mkVar,
-    HashConsM.getHashConsState_mkVar, HashConsSt.empty, HashConsSt.pushExpr, HashConsSt.size]
-
-lemma allocate_exprs {w : ℕ} :
-  ((rangeCheckedLessThanProgram (p := p) w).allocate.getHashConsState (HashConsSt.empty p)).exprs
-    = #[.v 0, .v 1]
-:= by
-  simp [rangeCheckedLessThanProgram, mkInputF, HashConsM.getResult_mkVar,
-    HashConsM.getHashConsState_mkVar, HashConsM.getHashConsState_bind, HashConsSt.empty,
-    HashConsSt.pushExpr, HashConsSt.size]
-
-/-- The bridge: allocation `i` converts to position `i` of the prover's vector, in the varStore
-`getConstraints` builds. -/
-lemma converts_input {w : ℕ} {input : Vector (ZMod p) 2} (i : ℕ) (h_i : i < 2) :
-  Converts F.conversion
-    ⟨Std.ExtTreeMap.ofArray (Array.map Prod.swap input.toArray.zipIdx) compare,
-     (rangeCheckedLessThanProgram (p := p) w).allocate.getHashConsState (HashConsSt.empty p), 2⟩
-    (i : F p) input[i]
-:= by
-  have h_deref : *ₑ⦃(i : F p),
-      (rangeCheckedLessThanProgram (p := p) w).allocate.getHashConsState (HashConsSt.empty p)⦄
-      = some (.v i) := by
-    simp [Expr.deref, allocate_exprs]
-    interval_cases i <;> rfl
-  have h_wf : ⦃(i : F p),
-      (rangeCheckedLessThanProgram (p := p) w).allocate.getHashConsState
-        (HashConsSt.empty p)⦄.wellFormed :=
-    Expr.wellFormed_iff_isSome.mpr (by rw [h_deref]; rfl)
-  refine ⟨rfl, ?_, ?_, ?_⟩
-  · intro ⟨j, h_j⟩
-    simp at h_j ⊢
-    subst h_j
-    unfold Expr.varSet_wellFormed Expr.varSet
-    grind
-  · intro ⟨j, h_j⟩
-    simp at h_j ⊢
-    subst h_j
-    exact h_wf
-  · intro ⟨j, h_j⟩
-    simp at h_j ⊢
-    subst h_j
-    rw [eval_eq_evalRec h_wf, evalRec_eq_of_deref_eq_some_v h_deref]
-    obtain ⟨⟨input⟩, h_input⟩ := input
-    simp [Std.ExtTreeMap.toArray_eq_toArray, Std.ExtTreeMap.ofList_eq_insertMany_empty,
-      Std.ExtTreeMap.getElem?_insertMany_eq_getElem?]
-
-/-- The program's constraint system holds at `input` exactly when both inputs fit in `w` bits
-and the first is less than the second. There is no hypothesis on `input`. -/
-theorem getConstraints_iff [p.AtLeastTwo] {w : ℕ} (hw : lessThan.OffsetFits p w)
-    {input : Vector (ZMod p) 2} :
-    (rangeCheckedLessThanProgram w).getConstraints input ↔
-      input[0].val < 2 ^ w ∧ input[1].val < 2 ^ w ∧ input[0].val < input[1].val
-:= by
-  have h_run : (rangeCheckedLessThanProgram (p := p) w).allocate.run (HashConsSt.empty p) =
-      ((0, 1), (rangeCheckedLessThanProgram (p := p) w).allocate.getHashConsState
-        (HashConsSt.empty p)) :=
-    Prod.ext allocate_getResult rfl
-  unfold AllocatedProgram.getConstraints AllocatedProgram.getCircuit
-  rw [h_run]
-  exact (rangeCheckedLessThan.convertsM (w := w)
-    (converts_input (w := w) (input := input) 0 (by omega))
-    (converts_input (w := w) (input := input) 1 (by omega)) hw).constraints
-
-end rangeCheckedLessThanProgram
 
 section examples
 

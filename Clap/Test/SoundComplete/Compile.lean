@@ -1,10 +1,8 @@
 import Clap.SoundComplete.Compile
 import Clap.Test.SoundComplete.R1CS
-import Clap.Examples.RangeCheckedLessThan
 
 /-! Bool mirrors of the stages' Props, the hypotheses of every statement on one example, exhaustive
-checks of the compiler theorems on tiny programs, an fpmul probe, planted bugs, and the corollary
-for `rangeCheckedLessThanProgram`. -/
+checks of the compiler theorems on tiny programs, an fpmul probe and planted bugs. -/
 
 namespace Clap.Test.SoundComplete.Compile
 
@@ -581,50 +579,5 @@ example : [flipSign, dropRow, moveInput].map (fun bug ↦
     [[(false, false, false), (false, false, false)], [(false, true, false), (false, true, false)],
       [(false, false, false), (false, false, false)]] := by
   native_decide
-
-/-! ### The interface with Lang -/
-
-open Clap.Lang in
-/-- A witness of the R1CS of `rangeCheckedLessThanProgram` has its inputs in range and in order. -/
-theorem rangeCheckedLessThan_r1cs {p : ℕ} [Fact p.Prime] {w : ℕ} (hw : lessThan.OffsetFits p w)
-    [inst : HasTrace (rangeCheckedLessThanProgram (p := p) w).toClapM] {passes : Opt.Passes}
-    {r : R1CSv1} (hc : compile (rangeCheckedLessThanProgram (p := p) w).toClapM 2 0 passes = .ok r)
-    {v : ℕ → ZMod p} (hv : r.Sat v) :
-    (v 1).val < 2 ^ w ∧ (v 2).val < 2 ^ w ∧ (v 1).val < (v 2).val := by
-  haveI : p.AtLeastTwo := ⟨(Fact.out : p.Prime).two_le⟩
-  -- On the concrete program, `compile_sound` and `getConstraints` unify only slowly, by running
-  -- the program, so the program is generalized and the last check is reducible.
-  have hs : (rangeCheckedLessThanProgram (p := p) w).getConstraints
-      (Vector.ofFn fun i ↦ v (↑i + 1)) := by
-    generalize hap : rangeCheckedLessThanProgram (p := p) w = ap at inst hc ⊢
-    exact compile_sound (by rw [← hap]; rfl) hc hv
-  have h := (rangeCheckedLessThanProgram.getConstraints_iff hw
-    (input := (Vector.ofFn fun i ↦ v (↑i + 1) :
-      Vector (ZMod p) (rangeCheckedLessThanProgram (p := p) w).numAlloc))).mp
-    (by with_reducible exact hs)
-  simp only [rangeCheckedLessThanProgram] at h
-  simpa using h
-
-open Clap.Lang in
-/-- The public inputs that the R1CS of `rangeCheckedLessThanProgram` accepts are in range and in
-order. -/
-theorem rangeCheckedLessThan_accepts {p : ℕ} [Fact p.Prime] {w : ℕ}
-    (hw : lessThan.OffsetFits p w)
-    [inst : HasTrace (rangeCheckedLessThanProgram (p := p) w).toClapM]
-    {passes : Opt.Passes} {r : R1CSv1}
-    (hc : compile (rangeCheckedLessThanProgram (p := p) w).toClapM 2 0 passes = .ok r)
-    {pub : ℕ → ZMod p} (ha : r.Accepts pub) :
-    (pub 0).val < 2 ^ w ∧ (pub 1).val < 2 ^ w ∧ (pub 0).val < (pub 1).val := by
-  obtain ⟨v, hv, hpub⟩ := ha
-  have h : (v 1).val < 2 ^ w ∧ (v 2).val < 2 ^ w ∧ (v 1).val < (v 2).val := by
-    with_reducible exact rangeCheckedLessThan_r1cs hw hc hv
-  generalize (rangeCheckedLessThanProgram (p := p) w).toClapM = prog at inst hc
-  obtain ⟨-, hout, hin, -⟩ := compile_header hc
-  have hn : r.header.nPubOut.toNat + r.header.nPubIn.toNat = 2 := by
-    rw [hout, hin]
-    simp
-  have h₀ : v 1 = pub 0 := hpub 0 (by omega)
-  have h₁ : v 2 = pub 1 := hpub 1 (by omega)
-  rwa [h₀, h₁] at h
 
 end Clap.Test.SoundComplete.Compile
