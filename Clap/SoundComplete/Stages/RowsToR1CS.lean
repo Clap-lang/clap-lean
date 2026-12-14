@@ -42,30 +42,18 @@ theorem quadraticToConstraint_ok (q : NormalQuadratic p) :
       (quadraticToConstraint q).termsC = coefficientsToTerms q.C :=
   ⟨rfl, rfl, rfl⟩
 
-/-- From an accumulator with the constraints of the first `i` rows, `rowsToConstraints` gives the
-constraint of every row. -/
-theorem rowsToConstraints_ok (rows : Array (NormalQuadratic p)) (i : ℕ) (acc : Array Constraint)
-    (hacc : acc.toList = (rows.toList.take i).map quadraticToConstraint) (hi : i ≤ rows.size) :
-    rowsToConstraints rows i acc = rows.map quadraticToConstraint := by
-  fun_induction rowsToConstraints rows i acc
-  case case1 j acc hj ih =>
-    exact ih (by simp [hacc, List.take_add_one, hj]) (by omega)
-  case case2 j acc hj =>
-    rw [← Array.toList_inj, hacc,
-      List.take_of_length_le (by simp only [Array.length_toList]; omega), Array.toList_map]
-
 /-- When `rowsToR1CS` succeeds, the R1CS holds the rows' constraints, the header fields and the
 label map. -/
 theorem rowsToR1CS_ok {rows : Array (NormalQuadratic p)} {nPub nPrv numWires nLabels : ℕ}
     {label : ℕ → ℕ} {r : R1CSv1} (h : rowsToR1CS rows nPub nPrv numWires label nLabels = .ok r) :
-    rowsToConstraints rows 0 (.emptyWithCapacity rows.size) = r.constraints ∧
+    rows.map quadraticToConstraint = r.constraints ∧
       r.header.prime = p ∧ r.header.nPubOut = 0 ∧ r.header.nWires = UInt32.ofNat numWires ∧
       r.header.nPubIn = UInt32.ofNat nPub ∧ r.header.nPrvIn = UInt32.ofNat nPrv ∧
       r.wireToLabelMap = Serialize.arrayOfFn numWires (UInt64.ofNat ∘ label) := by
   unfold rowsToR1CS at h
   obtain ⟨_, -, h⟩ := except_bind_eq_ok.mp h
   cases h
-  exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  exact ⟨(Opt.mapLoop_eq rows quadraticToConstraint).symm, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-! ### The row check -/
 
@@ -126,31 +114,8 @@ theorem firstFailingRow_eq_none_iff_evalTerms (r : R1CSv1) (w : Array ℕ) :
 
 /-- `arrayOfFn` is `Array.ofFn`. -/
 theorem _root_.Clap.Serialize.arrayOfFn_eq {α : Type} (n : ℕ) (f : ℕ → α) :
-    Serialize.arrayOfFn n f = Array.ofFn fun i : Fin n ↦ f i := by
-  have key : ∀ m i (acc : Array α), n - i = m → i ≤ n → acc.size = i →
-      (∀ j (hj : j < acc.size), acc[j] = f j) →
-      (arrayOfFn.go n f i acc).size = n ∧
-        ∀ j (hj : j < (arrayOfFn.go n f i acc).size), (arrayOfFn.go n f i acc)[j] = f j := by
-    intro m
-    induction m with
-    | zero =>
-      intro i acc hm hi hs he
-      rw [arrayOfFn.go, if_neg (by omega)]
-      exact ⟨by omega, he⟩
-    | succ m ih =>
-      intro i acc hm hi hs he
-      rw [arrayOfFn.go, if_pos (by omega)]
-      refine ih (i + 1) _ (by omega) (by omega) (by simp [hs]) fun j hj ↦ ?_
-      rw [Array.getElem_push]
-      split
-      · exact he j _
-      · rw [Array.size_push] at hj
-        congr
-        omega
-  obtain ⟨hs, he⟩ := key _ 0 (.emptyWithCapacity n) rfl (Nat.zero_le _) (by simp) (by simp)
-  exact Array.ext (by rw [arrayOfFn, hs, Array.size_ofFn]) fun j h1 _ ↦ by
-    rw [Array.getElem_ofFn]
-    exact he j h1
+    Serialize.arrayOfFn n f = Array.ofFn fun i : Fin n ↦ f i :=
+  rfl
 
 /-! ### The statements -/
 
@@ -163,7 +128,6 @@ theorem rowsToR1CS_sat [Fact p.Prime] {rows : Array (NormalQuadratic p)}
     (hW : numWires < UInt32.size) (w : ℕ → ZMod p) :
     r.Sat w ↔ w 0 = 1 ∧ ∀ q ∈ rows, q.Holds w := by
   obtain ⟨hcs, -⟩ := rowsToR1CS_ok h
-  rw [rowsToConstraints_ok rows 0 (.emptyWithCapacity rows.size) (by simp) (Nat.zero_le _)] at hcs
   have key : ∀ q ∈ rows, (lc w (quadraticToConstraint q).termsA *
       lc w (quadraticToConstraint q).termsB = lc w (quadraticToConstraint q).termsC ↔
         q.Holds w) := by
@@ -198,21 +162,18 @@ theorem rowsToR1CS_header [Fact p.Prime] {rows : Array (NormalQuadratic p)}
 
 /-- The witness copies the header and, below `numWires`, holds at wire `j` the value of ONE and
 the trace at label `j`. -/
-theorem toWtns_ok [Fact p.Prime] {r : R1CSv1} {numVars numWires : ℕ} {label : ℕ → ℕ}
+theorem toWtns_ok [Fact p.Prime] {r : R1CSv1} {numWires : ℕ} {label : ℕ → ℕ}
     {T : Array (ZMod p)} {wt : Witness}
     (hmap : r.wireToLabelMap = Serialize.arrayOfFn numWires (UInt64.ofNat ∘ label))
     (hlabel : ∀ j < numWires, label j < UInt64.size)
-    (h : Compilation.toWtns ⟨r, numVars⟩ T = wt) :
+    (h : r.toWtns T = wt) :
     wt.prime = p ∧ wt.n8 = r.header.fieldElemSize ∧ wt.nVars = r.header.nWires ∧
       ∀ j < numWires, wireValue p wt j = fullWires T (label j) := by
   subst h
   refine ⟨rfl, rfl, rfl, fun j hj ↦ ?_⟩
-  simp only [Compilation.toWtns, wireValue, hmap, Serialize.arrayOfFn_eq, Array.size_ofFn]
-  rw [Array.getElem?_ofFn, dif_pos hj, Option.getD_some]
-  have hl : (Array.ofFn fun i : Fin numWires ↦ (UInt64.ofNat ∘ label) ↑i)[j]!.toNat = label j := by
-    simp only [Function.comp_apply, Array.size_ofFn, hj, getElem!_pos, Array.getElem_ofFn,
-      UInt64.toNat_ofNat_of_lt' (hlabel j hj)]
-  simp only [hl, fullWires]
+  simp only [R1CSv1.toWtns, wireValue, hmap, Opt.mapLoop_eq, Serialize.arrayOfFn_eq,
+    Array.getElem?_map, Array.getElem?_ofFn, dif_pos hj, Option.map_some, Option.getD_some,
+    Function.comp_apply, UInt64.toNat_ofNat_of_lt' (hlabel j hj), fullWires]
   split
   · exact Nat.cast_one
   · cases T[label j - 1]? with
@@ -233,11 +194,11 @@ theorem firstFailingRow_eq_none_iff [Fact p.Prime] {r : R1CSv1} {wt : Witness}
     ZMod.natCast_eq_natCast_iff', Nat.mod_eq_of_lt (evalTerms_lt _ c.termsC)]
 
 /-- ONE is 1 in the witness when label 0 is ONE. -/
-theorem toWtns_one [Fact p.Prime] {r : R1CSv1} {numVars numWires : ℕ} {label : ℕ → ℕ}
+theorem toWtns_one [Fact p.Prime] {r : R1CSv1} {numWires : ℕ} {label : ℕ → ℕ}
     {T : Array (ZMod p)} {wt : Witness}
     (hmap : r.wireToLabelMap = Serialize.arrayOfFn numWires (UInt64.ofNat ∘ label))
     (hlabel : ∀ j < numWires, label j < UInt64.size)
-    (h : Compilation.toWtns ⟨r, numVars⟩ T = wt) (h0 : label 0 = 0) (hw : 0 < numWires) :
+    (h : r.toWtns T = wt) (h0 : label 0 = 0) (hw : 0 < numWires) :
     wireValue p wt 0 = 1 := by
   rw [(toWtns_ok hmap hlabel h).2.2.2 0 hw, h0]
   simp [fullWires]

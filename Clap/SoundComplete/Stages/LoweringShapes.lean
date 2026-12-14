@@ -17,44 +17,6 @@ def ShapedCoeffs (m : Nat) (a : Coefficients p) : Prop :=
 /-- The empty list is shaped. -/
 theorem shaped_nil (m : Nat) : ShapedCoeffs (p := p) m [] := ⟨List.Pairwise.nil, by simp⟩
 
-/-- A term of an insertion is a term of the list or a nonzero term at the inserted wire. -/
-theorem mem_insertCoeff {i : Nat} {v : ZMod p} {x : Nat × ZMod p} :
-    ∀ {a : Coefficients p}, x ∈ insertCoeff i v a → x ∈ a ∨ (x.1 = i ∧ x.2 ≠ 0)
-  | [], h => by
-    simp only [insertCoeff] at h
-    split at h
-    · simp at h
-    · rename_i hv
-      simp only [List.mem_singleton] at h
-      subst h
-      exact .inr ⟨rfl, by simpa using hv⟩
-  | (j, w) :: ys, h => by
-    simp only [insertCoeff] at h
-    split at h
-    · split at h
-      · exact .inl h
-      · rename_i hv
-        simp only [List.mem_cons] at h
-        rcases h with rfl | h
-        · exact .inr ⟨rfl, by simpa using hv⟩
-        · exact .inl (by simpa using h)
-    · split at h
-      · rename_i hij
-        have hij : i = j := by simpa using hij
-        split at h
-        · exact .inl (List.mem_cons_of_mem _ h)
-        · rename_i hvw
-          simp only [List.mem_cons] at h
-          rcases h with rfl | h
-          · exact .inr ⟨hij.symm, by simpa using hvw⟩
-          · exact .inl (List.mem_cons_of_mem _ h)
-      · simp only [List.mem_cons] at h
-        rcases h with rfl | h
-        · exact .inl List.mem_cons_self
-        · rcases mem_insertCoeff h with h' | h'
-          · exact .inl (List.mem_cons_of_mem _ h')
-          · exact .inr h'
-
 /-- Inserting at a wire up to `m` keeps a list shaped. -/
 theorem shaped_insertCoeff {m i : Nat} {v : ZMod p} {a : Coefficients p} (hi : i ≤ m)
     (ha : ShapedCoeffs m a) : ShapedCoeffs m (insertCoeff i v a) :=

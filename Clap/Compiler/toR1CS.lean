@@ -1,11 +1,12 @@
 import Clap.Model.ConstraintSystem.toCs
 import Clap.Compiler.Serialize
+import Clap.Compiler.Loops
 
 /-!
 # R1CS reduction
 
 `quadraticToR1CS` lowers every zero assertion of a `ConstraintSystem` into exactly one R1CS row
-`A * B = C`. the wires are ONE followed by the `numVars` original trace slots, so the R1CS witness is `[1] ++ trace`.
+`A * B = C`. The wires are ONE followed by the `numVars` original trace slots, so the R1CS witness is `[1] ++ trace`.
 -/
 
 namespace Clap.ConstraintSystem
@@ -14,16 +15,14 @@ open Clap.Serialize
 
 variable {p : Nat} [Fact (Nat.Prime p)]
 
-/-- A binary node that is not rank-1 unless one of its operands becomes a witness variable.
-For `.mul`, every listed operand must be shared. For `.add` and `.sub`, sharing either one is
-enough. -/
+/-- A binary node that is not rank-1 until its listed operands become witness variables. -/
 structure ShareSite where
   /-- index in `ConstraintSystem.eq0s` of the assertion where `node` was first reached -/
   assertion : Nat
   /-- the offending `*`, `+` or `-` node -/
   node : ExprRef
   op : BinaryOp
-  /-- its quadratic operands, without duplicates -/
+  /-- its quadratic operands without duplicates, all shared for `.mul` and either one for `.add` and `.sub` -/
   operands : Array ExprRef
   deriving Repr, BEq
 
@@ -50,15 +49,8 @@ def insertCoeff (i : Nat) (v : ZMod p) : Coefficients p → Coefficients p
 /-- `a + b`, inserting the terms of `b` into `a` one by one -/
 def addCoeffsInto (a b : Coefficients p) : Coefficients p := b.foldl (fun a (i,v) ↦ insertCoeff i v a) a
 
-/-- `a + b`. The shorter list is inserted into the longer one -/
-def addCoeffs (a b : Coefficients p) : Coefficients p :=
-  if b.length ≤ a.length then addCoeffsInto a b else addCoeffsInto b a
-
 /-- `k * a` -/
 def scaleCoeffs (k : ZMod p) (a : Coefficients p) : Coefficients p := (a.map fun (i,v) ↦ (i,k * v)).filter (fun x ↦ x.2 ≠ 0)
-
-/-- `a - b = a + (-1) * b` -/
-def subCoeffs (a b : Coefficients p) : Coefficients p := addCoeffs a (scaleCoeffs (-1) b)
 
 def constantCoeffs (k : ZMod p) : Coefficients p := insertCoeff 0 k []
 
@@ -104,11 +96,6 @@ theorem eval_addCoeffsInto (ρ : Nat → ZMod p) (a b : Coefficients p) :
     simp only [List.foldl_cons, ih, eval_insertCoeff, evalCoeffs]
     ring
 
-theorem eval_addCoeffs (ρ : Nat → ZMod p) (a b : Coefficients p) :
-    evalCoeffs ρ (addCoeffs a b) = evalCoeffs ρ a + evalCoeffs ρ b := by
-  unfold addCoeffs
-  split <;> simp only [eval_addCoeffsInto, add_comm]
-
 theorem eval_scaleCoeffs (ρ : Nat → ZMod p) (k : ZMod p) (a : Coefficients p) :
     evalCoeffs ρ (scaleCoeffs k a) = k * evalCoeffs ρ a := by
   induction a with
@@ -124,44 +111,48 @@ theorem eval_scaleCoeffs (ρ : Nat → ZMod p) (k : ZMod p) (a : Coefficients p)
       · have hv : v = 0 := by simpa [hk] using h
         simp_all [evalCoeffs, scaleCoeffs]
 
-theorem eval_subCoeffs (ρ : Nat → ZMod p) (a b : Coefficients p) :
-    evalCoeffs ρ (subCoeffs a b) = evalCoeffs ρ a - evalCoeffs ρ b := by
-  simp [subCoeffs, eval_addCoeffs, eval_scaleCoeffs, sub_eq_add_neg]
-
 /-! The iden3 r1cs format requires the terms of a linear combination sorted by wire id ("The factors MUST be sorted in ascending order") -/
 
 /-- Strictly increasing wire ids. -/
 def SortedCoeffs (a : Coefficients p) : Prop := a.Pairwise (fun x y ↦ x.1 < y.1)
 
-theorem fst_mem_insertCoeff {i : Nat} {v : ZMod p} {x : Nat × ZMod p} :
-    ∀ {a : Coefficients p}, x ∈ insertCoeff i v a → x.1 = i ∨ ∃ y ∈ a, y.1 = x.1
+/-- A term of an insertion is a term of the list or a nonzero term at the inserted wire. -/
+theorem mem_insertCoeff {i : Nat} {v : ZMod p} {x : Nat × ZMod p} :
+    ∀ {a : Coefficients p}, x ∈ insertCoeff i v a → x ∈ a ∨ (x.1 = i ∧ x.2 ≠ 0)
   | [], h => by
     simp only [insertCoeff] at h
-    split at h <;> simp_all
+    split at h
+    · simp at h
+    · rename_i hv
+      simp only [List.mem_singleton] at h
+      subst h
+      exact .inr ⟨rfl, by simpa using hv⟩
   | (j, w) :: ys, h => by
     simp only [insertCoeff] at h
     split at h
     · split at h
-      · exact .inr ⟨x, h, rfl⟩
-      · simp only [List.mem_cons] at h
+      · exact .inl h
+      · rename_i hv
+        simp only [List.mem_cons] at h
         rcases h with rfl | h
-        · exact .inl rfl
-        · exact .inr ⟨x, by simpa using h, rfl⟩
+        · exact .inr ⟨rfl, by simpa using hv⟩
+        · exact .inl (by simpa using h)
     · split at h
       · rename_i hij
         have hij : i = j := by simpa using hij
         split at h
-        · exact .inr ⟨x, List.mem_cons_of_mem _ h, rfl⟩
-        · simp only [List.mem_cons] at h
+        · exact .inl (List.mem_cons_of_mem _ h)
+        · rename_i hvw
+          simp only [List.mem_cons] at h
           rcases h with rfl | h
-          · exact .inr ⟨(j, w), List.mem_cons_self, rfl⟩
-          · exact .inr ⟨x, List.mem_cons_of_mem _ h, rfl⟩
+          · exact .inr ⟨hij.symm, by simpa using hvw⟩
+          · exact .inl (List.mem_cons_of_mem _ h)
       · simp only [List.mem_cons] at h
         rcases h with rfl | h
-        · exact .inr ⟨(j, w), List.mem_cons_self, rfl⟩
-        · rcases fst_mem_insertCoeff h with h' | ⟨y, hy, h'⟩
-          · exact .inl h'
-          · exact .inr ⟨y, List.mem_cons_of_mem _ hy, h'⟩
+        · exact .inl List.mem_cons_self
+        · rcases mem_insertCoeff h with h' | h'
+          · exact .inl (List.mem_cons_of_mem _ h')
+          · exact .inr h'
 
 theorem sortedCoeffs_insertCoeff (i : Nat) (v : ZMod p) :
     ∀ {a : Coefficients p}, SortedCoeffs a → SortedCoeffs (insertCoeff i v a)
@@ -194,25 +185,15 @@ theorem sortedCoeffs_insertCoeff (i : Nat) (v : ZMod p) :
           omega
         refine List.Pairwise.cons ?_ (sortedCoeffs_insertCoeff i v hys)
         intro z hz
-        rcases fst_mem_insertCoeff hz with h' | ⟨y, hy, h'⟩
+        rcases mem_insertCoeff hz with hz | ⟨h', -⟩
+        · exact hj z hz
         · rw [h']; exact hji
-        · rw [← h']; exact hj y hy
-
-theorem sortedCoeffs_addCoeffsInto {a b : Coefficients p} (ha : SortedCoeffs a) :
-    SortedCoeffs (addCoeffsInto a b) := by
-  unfold addCoeffsInto
-  induction b generalizing a with
-  | nil => exact ha
-  | cons x xs ih => exact ih (sortedCoeffs_insertCoeff _ _ ha)
 
 theorem sortedCoeffs_scaleCoeffs (k : ZMod p) {a : Coefficients p} (ha : SortedCoeffs a) :
     SortedCoeffs (scaleCoeffs k a) := by
   unfold scaleCoeffs SortedCoeffs
   refine List.Pairwise.sublist List.filter_sublist (List.pairwise_map.mpr ?_)
   exact ha.imp fun {x y} h ↦ by rcases x with ⟨i, v⟩; rcases y with ⟨j, w⟩; exact h
-
-theorem sortedCoeffs_constantCoeffs (k : ZMod p) : SortedCoeffs (constantCoeffs k) :=
-  sortedCoeffs_insertCoeff _ _ (by simp [SortedCoeffs])
 
 theorem sortedCoeffs_variableCoeffs (i : Nat) : SortedCoeffs (p := p) (variableCoeffs i) := by
   simp [SortedCoeffs, variableCoeffs]
@@ -266,7 +247,7 @@ def relativeTerms (big small : ScaledCoeffs p) : Coefficients p :=
 def addInto (big small : ScaledCoeffs p) : ScaledCoeffs p :=
   if small.terms.isEmpty then big else ⟨big.factor, addCoeffsInto big.terms (relativeTerms big small)⟩
 
-/-- `a + b`, inserting the shorter list into the longer one, as `addCoeffs` does. -/
+/-- `a + b`, inserting the shorter list into the longer one. -/
 def add (a b : ScaledCoeffs p) : ScaledCoeffs p :=
   if shorterOrEq b.terms a.terms then addInto a b else addInto b a
 
@@ -510,11 +491,6 @@ def checked32 (n : Nat) : Except CompileError UInt32 :=
 def checked64 (n : Nat) : Except CompileError UInt64 :=
   if n < UInt64.size then .ok (UInt64.ofNat n) else .error .sizeOverflow
 
-/-- The byte size of the serialized constraints section payload: `Constraint.byteSize` summed over
-the rows, as `R1CSv1.constraintsByteSize` counts it. -/
-def constraintBytes (fieldSize : Nat) (rows : Array Constraint) : Nat :=
-  rows.foldl (fun size row ↦ size + row.byteSize fieldSize) 0
-
 def coefficientsToTerms (a : Coefficients p) : Array (UInt32 × Nat) :=
   (a.map fun (i, v) ↦ (UInt32.ofNat i, v.val)).toArray
 
@@ -534,39 +510,16 @@ def lowerAssertions (σ : HashConsSt p) (numVars : Nat) (eq0s : Array ExprRef) (
   else .ok st
 termination_by eq0s.size - i
 
-def rowsToConstraints (rows : Array (NormalQuadratic p)) (i : Nat) (acc : Array Constraint) :
-    Array Constraint :=
-  if h : i < rows.size then
-    rowsToConstraints rows (i + 1) (acc.push (quadraticToConstraint rows[i]))
-  else acc
-termination_by rows.size - i
-
-structure Compilation (p : Nat) where
-  -- the resulting R1CSv1: constraints, header, and wire-to-label map.
-  r1cs : R1CSv1
-  -- number of witness slots, the wires are ONE followed by these slots.
-  numVars : Nat
-
-/-- The constraint bytes of rows `i, i+1, …` added to `acc` (tail recursive loop). -/
-def rowBytes (fieldSize : Nat) (rows : Array (NormalQuadratic p)) (i acc : Nat) : Nat :=
-  if h : i < rows.size then
-    let row := rows[i]
-    rowBytes fieldSize rows (i + 1)
-      (acc + 3 * 4 + (row.A.length + row.B.length + row.C.length) * (4 + fieldSize))
-  else acc
-termination_by rows.size - i
-
 /-- Throws `sizeOverflow` unless the row count, the field size and the constraint bytes of `rows`
 fit the header. -/
 def checkSizes (rows : Array (NormalQuadratic p)) : Except CompileError Unit := do
   let _ ← checked32 rows.size
   let fieldSize := Serialize.fieldSizeFor p
   let _ ← checked32 fieldSize
-  let _ ← checked64 (rowBytes fieldSize rows 0 0)
+  let _ ← checked64 (Opt.foldIdx rows 0 fun acc row _ ↦
+    acc + 3 * 4 + (row.A.length + row.B.length + row.C.length) * (4 + fieldSize))
 
-/-- The rows of all assertions, one each, over ONE and `numVars` trace slots. Throws
-`needsShare` with every share site when some reachable node is not rank-1, and `sizeOverflow` when
-the rows do not fit an R1CS. -/
+/-- The rows of all assertions, one each, over ONE and `numVars` trace slots. -/
 def lowerRows (cs : ConstraintSystem p) (numPublic numPrivate numVars : Nat) : Except CompileError (Array (NormalQuadratic p)) := do
   if numPublic + numPrivate > numVars then throw .invalidInputCount
   let _ ← checked32 (numVars + 1)
@@ -584,33 +537,28 @@ def rowsToR1CS (rows : Array (NormalQuadratic p)) (numPublic numPrivate numWires
   let nRows := UInt32.ofNat rows.size
   -- the least multiple of 8 bytes that holds every residue mod p
   let fieldSize := UInt32.ofNat (Serialize.fieldSizeFor p)
-  let constraints := rowsToConstraints rows 0 (.emptyWithCapacity rows.size)
-  let _ ← checked64 (constraintBytes fieldSize.toNat constraints)
+  let constraints := Opt.mapLoop rows quadraticToConstraint
   let header : Header :=
     ⟨fieldSize, p, nWires, 0, nPublic, nPrivate, UInt64.ofNat nLabels, nRows⟩
-  return ⟨header, constraints, Serialize.arrayOfFn numWires (UInt64.ofNat ∘ label), (), ()⟩
+  let r : R1CSv1 :=
+    ⟨header, constraints, Serialize.arrayOfFn numWires (UInt64.ofNat ∘ label), (), ()⟩
+  let _ ← checked64 r.constraintsByteSize
+  return r
 
-/-- Compile all assertions, one R1CS row each.
-
-The first `numPublic` trace slots are the public inputs and the next `numPrivate` the private
-ones, so the wires are `[ONE, public…, private…, internal…]`: the order the r1cs format and
-snarkjs expect, with no public outputs. -/
-def quadraticToR1CS (cs : ConstraintSystem p) (numPublic numPrivate numVars : Nat) : Except CompileError (Compilation p) := do
+/-- Compile all assertions, one R1CS row each, over the wires
+`[ONE, public…, private…, internal…]`. -/
+def quadraticToR1CS (cs : ConstraintSystem p) (numPublic numPrivate numVars : Nat) : Except CompileError R1CSv1 := do
+  -- the first `numPublic` trace slots are the public inputs and the next `numPrivate` the private
+  -- ones, the order the r1cs format and snarkjs expect, with no public outputs
   let rows ← lowerRows cs numPublic numPrivate numVars
   let wires := numVars + 1
-  let r1cs ← rowsToR1CS rows numPublic numPrivate wires id wires
-  return ⟨r1cs, numVars⟩
-
-/-- The R1CS of `cs`, or why it has none. -/
-def toR1CS (cs : ConstraintSystem p) (numPublic numPrivate numVars : Nat) : Except CompileError R1CSv1 :=
-  (quadraticToR1CS cs numPublic numPrivate numVars).map (·.r1cs)
+  rowsToR1CS rows numPublic numPrivate wires id wires
 
 /-- The R1CS witness is the trace behind the ONE wire, at the wires the label map keeps. -/
-def Compilation.toWtns (compiled : Compilation p) (slots : Array (ZMod p)) : Witness :=
-  let labels := compiled.r1cs.wireToLabelMap
-  let values := Serialize.arrayOfFn labels.size fun j ↦
-    let label := labels[j]!.toNat
+def _root_.Clap.Serialize.R1CSv1.toWtns (r : R1CSv1) (slots : Array (ZMod p)) : Witness :=
+  let values := Opt.mapLoop r.wireToLabelMap fun l ↦
+    let label := l.toNat
     if label = 0 then 1 else (slots[label - 1]?.map ZMod.val).getD 0
-  ⟨compiled.r1cs.header.fieldElemSize, p, compiled.r1cs.header.nWires, values⟩
+  ⟨r.header.fieldElemSize, p, r.header.nWires, values⟩
 
 end Clap.ConstraintSystem

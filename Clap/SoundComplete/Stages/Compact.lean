@@ -83,11 +83,12 @@ theorem getElem?_foldIdx_mark (rowsArr : Array (NormalQuadratic p)) (init : Arra
   rw [h, List.take_of_length_le (by simp only [Array.length_toList, Std.le_refl]),
     Array.any_toList]
 
-/-- Pushing the index of each true entry of `U` lists the indices below `n` where `P` holds. -/
-theorem toList_foldIdx_push_if {n : ℕ} {P : ℕ → Bool} (U : Array Bool)
+/-! ### The indices of the true entries -/
+
+/-- `trueIndices U` lists the indices below `n` where `P` holds when `U` reads `P` below `n`. -/
+theorem _root_.Clap.Opt.toList_trueIndices {n : ℕ} {P : ℕ → Bool} (U : Array Bool)
     (hU : ∀ k, U[k]? = if k < n then some (P k) else none) :
-    (Opt.foldIdx U #[] fun wires u i ↦ if u then wires.push i else wires).toList =
-      (List.range n).filter P := by
+    (Opt.trueIndices U).toList = (List.range n).filter P := by
   have hs : U.size = n := by
     rcases Nat.lt_trichotomy U.size n with h | h | h
     · have := hU U.size
@@ -98,8 +99,8 @@ theorem toList_foldIdx_push_if {n : ℕ} {P : ℕ → Bool} (U : Array Bool)
       rw [Array.getElem?_eq_getElem h, if_neg (lt_irrefl n)] at this
       cases this
   have h := Opt.foldIdx_induction (as := U) (init := (#[] : Array ℕ))
-    (f := fun wires u i ↦ if u then wires.push i else wires)
-    (fun i wires ↦ wires.toList = (List.range i).filter P) rfl fun i hi wires hw ↦ by
+    (f := fun out b i ↦ if b then out.push i else out)
+    (fun i out ↦ out.toList = (List.range i).filter P) rfl fun i hi out hw ↦ by
       have hPi : U[i] = P i := by
         have := hU i
         rw [Array.getElem?_eq_getElem hi, if_pos (hs ▸ hi)] at this
@@ -108,7 +109,31 @@ theorem toList_foldIdx_push_if {n : ℕ} {P : ℕ → Bool} (U : Array Bool)
       by_cases hp : P i <;> simp only [hPi, hp, ↓reduceIte, Array.toList_push, hw,
         List.filter_cons_of_pos, List.filter_nil, Bool.false_eq_true, not_false_eq_true,
         List.filter_cons_of_neg, List.append_nil]
-  rw [h, hs]
+  rw [Opt.trueIndices, h, hs]
+
+/-- `trueIndices U` lists in order the indices of the true entries of `U`. -/
+theorem _root_.Clap.Opt.toList_trueIndices_self (U : Array Bool) :
+    (Opt.trueIndices U).toList = (List.range U.size).filter (U[·]?.getD false) :=
+  Opt.toList_trueIndices U fun k ↦ by
+    split_ifs with hk
+    · rw [Array.getElem?_eq_getElem hk, Option.getD_some]
+    · exact Array.getElem?_eq_none (Nat.le_of_not_lt hk)
+
+/-- An index is in `trueIndices U` exactly when its entry is true. -/
+theorem _root_.Clap.Opt.mem_trueIndices {U : Array Bool} {j : ℕ} :
+    j ∈ Opt.trueIndices U ↔ U[j]? = some true := by
+  rw [← Array.mem_toList_iff, Opt.toList_trueIndices_self, List.mem_filter, List.mem_range]
+  by_cases hj : j < U.size
+  · rw [Array.getElem?_eq_getElem hj, Option.getD_some, Option.some_inj]
+    exact and_iff_right hj
+  · rw [Array.getElem?_eq_none (Nat.le_of_not_lt hj)]
+    exact iff_of_false (fun h ↦ hj h.1) nofun
+
+/-- `trueIndices U` has at most one index per entry of `U`. -/
+theorem _root_.Clap.Opt.size_trueIndices_le {U : Array Bool} :
+    (Opt.trueIndices U).size ≤ U.size := by
+  rw [← Array.length_toList, Opt.toList_trueIndices_self]
+  exact (List.length_filter_le ..).trans (List.length_range ..).le
 
 /-! ### The kept wires -/
 
@@ -119,7 +144,7 @@ theorem _root_.Clap.Opt.Compact.toList_kept (rows : Opt.Rows p) :
         rows.rows.any fun q ↦ (q.A ++ q.B ++ q.C).any (·.1 == k)) := by
   unfold Opt.Compact.kept
   dsimp only
-  refine toList_foldIdx_push_if _ fun k ↦ ?_
+  refine Opt.toList_trueIndices _ fun k ↦ ?_
   rw [getElem?_foldIdx_mark _ _ _ ?hstep, getElem?_foldRange_setTrue, Array.getElem?_replicate]
   · split_ifs with hk <;> simp only [List.append_assoc, List.any_append, zero_le,
       Order.lt_add_one_iff, true_and, Option.map_some, Bool.false_or, Option.map_none]

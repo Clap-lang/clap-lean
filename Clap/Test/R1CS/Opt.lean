@@ -87,7 +87,7 @@ example : (Cfold.run (sourceOf #[0 * v])).1.runSpec #[1, 2, 3] == true := by nat
 
 /-- The R1CS rows of a system over three slots. -/
 def rowsOf (cs : ConstraintSystem 7) : Option (Array Serialize.Constraint) :=
-  (cs.quadraticToR1CS 3 0 3).toOption.map (·.r1cs.constraints)
+  (cs.quadraticToR1CS 3 0 3).toOption.map (·.constraints)
 
 -- A system that lowers without the fold lowers to the same rows with it.
 example : corpus.all fun e ↦

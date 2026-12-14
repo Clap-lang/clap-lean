@@ -555,7 +555,6 @@ theorem rowsToR1CS_wf [Fact p.Prime] {rows : Array (NormalQuadratic p)}
     (hF : fieldSizeFor p < UInt32.size) : r.WF := by
   obtain ⟨hcs, hp, hout, hw, hpub, hprv, hmap⟩ := rowsToR1CS_ok h
   obtain ⟨hfs, hm, hnl, hbytes⟩ := rowsToR1CS_sizes h
-  rw [rowsToConstraints_ok rows 0 (.emptyWithCapacity rows.size) (by simp) (Nat.zero_le _)] at hcs
   have hP : nPub < UInt32.size := by omega
   have hV : nPrv < UInt32.size := by omega
   have hwires : r.header.nWires.toNat = numWires := by rw [hw, UInt32.toNat_ofNat_of_lt' hW]
@@ -590,39 +589,31 @@ theorem rowsToR1CS_wf [Fact p.Prime] {rows : Array (NormalQuadratic p)}
 
 /-- The witness of a well formed R1CS over `p` is well formed, has the R1CS's header, and starts
 with ONE. -/
-theorem toWtns_wf [Fact p.Prime] {r : R1CSv1} {numVars : ℕ} {T : Array (ZMod p)} {wt : Witness}
-    (h : Compilation.toWtns ⟨r, numVars⟩ T = wt) (hwf : r.WF) (hp : r.header.prime = p) :
+theorem toWtns_wf [Fact p.Prime] {r : R1CSv1} {T : Array (ZMod p)} {wt : Witness}
+    (h : r.toWtns T = wt) (hwf : r.WF) (hp : r.header.prime = p) :
     wt.WF ∧ wt.prime = r.header.prime ∧ wt.n8 = r.header.fieldElemSize ∧
       wt.nVars = r.header.nWires ∧ wt.elements[0]? = some 1 := by
-  unfold Compilation.toWtns at h
+  unfold R1CSv1.toWtns at h
   dsimp only at h
   subst h
   have hp2 := (Fact.out : p.Prime).two_le
-  have hsize0 : 0 < r.wireToLabelMap.size := by
-    have := hwf.inputs
-    rw [hwf.labels]
-    omega
-  have hzero : r.wireToLabelMap[0]! = 0 := by
-    have := hwf.labelZero
-    rw [Array.getElem?_eq_getElem hsize0, Option.some.injEq] at this
-    rw [getElem!_pos r.wireToLabelMap 0 hsize0, this]
   refine ⟨⟨hp2, ?_, ?_, fun v hv ↦ ?_⟩, hp.symm, rfl, rfl, ?_⟩
   · show r.header.fieldElemSize.toNat = fieldSizeFor p
     rw [hwf.fieldSize, hp]
-  · show (Serialize.arrayOfFn _ _).size = r.header.nWires.toNat
-    rw [Serialize.arrayOfFn_eq, Array.size_ofFn, hwf.labels]
-  · rw [Serialize.arrayOfFn_eq, Array.mem_ofFn] at hv
-    obtain ⟨i, rfl⟩ := hv
+  · show (Opt.mapLoop _ _).size = r.header.nWires.toNat
+    rw [Opt.mapLoop_eq, Array.size_map, hwf.labels]
+  · rw [Opt.mapLoop_eq, Array.mem_map] at hv
+    obtain ⟨l, -, rfl⟩ := hv
     show _ < p
     split
     · omega
-    · cases T[r.wireToLabelMap[(i : ℕ)]!.toNat - 1]? with
+    · cases T[l.toNat - 1]? with
       | none =>
         simp only [Option.map_none, Option.getD_none]
         omega
       | some x => exact ZMod.val_lt x
-  · show (Serialize.arrayOfFn _ _)[0]? = some 1
-    rw [Serialize.arrayOfFn_eq, Array.getElem?_ofFn, dif_pos hsize0]
-    simp only [hzero, UInt64.toNat_zero, ↓reduceIte]
+  · show (Opt.mapLoop _ _)[0]? = some 1
+    rw [Opt.mapLoop_eq, Array.getElem?_map, hwf.labelZero]
+    simp only [Option.map_some, UInt64.toNat_zero, ↓reduceIte]
 
 end Clap.SoundComplete

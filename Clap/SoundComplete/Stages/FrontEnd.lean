@@ -134,7 +134,7 @@ theorem compileWithWitness_eq_ok_iff [Fact p.Prime] {prog : ClapM p Unit} [HasTr
           Lowers passes circuit cs pub.size prv.size (circuit.numVars (pub ++ prv).size) base
             out r ∧
           (circuit.toWg σ (pub ++ prv).size).run? (pub ++ prv).toVector = .ok values ∧
-          Compilation.toWtns ⟨r, circuit.numVars (pub ++ prv).size⟩ values = wt ∧
+          r.toWtns values = wt ∧
           firstFailingQuadratic base (fullWires values) = none := by
   unfold compileWithWitness
   dsimp only
@@ -257,6 +257,7 @@ theorem maxVariables_spec (σ : HashConsSt p) :
       dsimp only
       rw [Array.getElem?_eq_getElem hl, Array.getElem?_eq_getElem hr, Option.join_some,
         Option.join_some]
+      unfold Option.merge
       split <;> simp_all
 
 /-- The allocations of the first `i + 1` gates are those of the first `i` and of gate `i`. -/
@@ -269,10 +270,20 @@ theorem numAllocStep_take_succ {circuit : Circuit} {i : ℕ} (hi : i < circuit.s
     Option.toList_some, Circuit.numAllocStep_append_list, Circuit.numAllocStep_singleton_list]
   rfl
 
+/-- A ref passes the read test exactly when it is a ref of `σ` with its variables below `a`. -/
+theorem readsUnallocated_eq_false_iff {σ : HashConsSt p} {a : ℕ} {e : ExprRef} :
+    readsUnallocated (maxVariables σ) a e = false ↔ VarsIn σ e (Set.Iio a) := by
+  obtain ⟨hsize, hmax⟩ := maxVariables_spec σ
+  unfold readsUnallocated VarsIn
+  by_cases he : e < (maxVariables σ).size
+  · rw [Array.getElem?_eq_getElem he, ← hmax e he a, ← hsize]
+    cases (maxVariables σ)[e] <;> simp [he]
+  · rw [Array.getElem?_eq_none (Nat.le_of_not_lt he), ← hsize]
+    simp [he]
+
 /-- The allocation check passes exactly when every gate reads allocated refs. -/
 theorem firstUnallocatedRead_eq_none_iff [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p}
     {n : ℕ} : firstUnallocatedRead circuit σ n = none ↔ circuit.ReadsAllocated σ n := by
-  obtain ⟨hsize, hmax⟩ := maxVariables_spec σ
   unfold firstUnallocatedRead
   dsimp only
   refine (Opt.foldIdx_induction (P := fun k (acc : Option (ℕ × ExprRef) × ℕ) ↦
@@ -292,40 +303,14 @@ theorem firstUnallocatedRead_eq_none_iff [Fact p.Prime] {circuit : Circuit} {σ 
       dsimp only
       refine ⟨fun _ ↦ by rw [numAllocStep_take_succ hi, Nat.add_assoc], ?_⟩
       rw [Option.map_eq_none_iff, List.find?_eq_none]
+      simp only [Bool.not_eq_true, readsUnallocated_eq_false_iff]
       have hprev := h2.mp rfl
       constructor
       · intro h j hj hji
         rcases Nat.lt_succ_iff_lt_or_eq.mp hji with hji | rfl
         · exact hprev j hj hji
-        · intro e he
-          have hb := h e he
-          split at hb
-          · simp at hb
-          · rename_i v hv
-            have hlt : e < (maxVariables σ).size := (Array.getElem?_eq_some_iff.mp hv).1
-            refine ⟨hsize ▸ hlt, (hmax e hlt _).mp ?_⟩
-            rw [Array.getElem?_eq_getElem hlt, Option.some_inj] at hv
-            simp only [hv, Option.mem_def, Option.some_inj, forall_eq']
-            simpa using hb
-          · rename_i hv
-            have hlt : e < (maxVariables σ).size := (Array.getElem?_eq_some_iff.mp hv).1
-            refine ⟨hsize ▸ hlt, (hmax e hlt _).mp ?_⟩
-            rw [Array.getElem?_eq_getElem hlt, Option.some_inj] at hv
-            simp [hv]
-      · intro h e he hb
-        have hv := h i hi (Nat.lt_succ_self i) e he
-        split at hb
-        · rename_i hn
-          have : (maxVariables σ).size ≤ e := Array.getElem?_eq_none_iff.mp hn
-          exact absurd hv.1 (Nat.not_lt.mpr (hsize ▸ this))
-        · rename_i v hv'
-          have hlt : e < (maxVariables σ).size := (Array.getElem?_eq_some_iff.mp hv').1
-          rw [Array.getElem?_eq_getElem hlt, Option.some_inj] at hv'
-          have := (hmax e hlt _).mpr hv.2
-          rw [hv'] at this
-          simp at this hb
-          omega
-        · simp at hb
+        · exact h
+      · exact fun h ↦ h i hi (Nat.lt_succ_self i)
   · exact ⟨fun h i hi ↦ h i hi hi, fun h j hj _ ↦ h j hj⟩
 
 /-- A key of the store of `T` is a slot of `T`. -/

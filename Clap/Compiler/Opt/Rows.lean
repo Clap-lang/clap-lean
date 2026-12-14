@@ -1,16 +1,48 @@
-import Clap.Compiler.Opt.Pass
+import Clap.Compiler.toR1CS
 
 /-!
 # Rows
 
-Linear forms in canonical order, and the linear form and wires of a row.
+Rows and their origin, linear forms in canonical order, and the linear form and wires of a row.
 -/
 
 namespace Clap.Opt
 
 open ConstraintSystem
 
-variable {p : ℕ} [Fact (Nat.Prime p)]
+variable {p : ℕ}
+
+/-- Rows over wire 0 (ONE), the inputs at wires `1` to `numInputs`, then the other wires. -/
+structure Rows (p : ℕ) where
+  numWires : ℕ
+  numInputs : ℕ
+  rows : Array (NormalQuadratic p)
+
+/-- Where the rows and wires of a rows pass's output come from. -/
+structure RowsOrigin where
+  /-- the input row behind each output row -/
+  row : ℕ → ℕ
+  /-- the input wire behind each output wire -/
+  wire : ℕ → ℕ
+
+namespace RowsOrigin
+
+def id : RowsOrigin := ⟨fun r ↦ r, fun w ↦ w⟩
+
+/-- `first`, then `second`, back to the input of `first`. -/
+def andThen (first second : RowsOrigin) : RowsOrigin := ⟨first.row ∘ second.row, first.wire ∘ second.wire⟩
+
+end RowsOrigin
+
+/-- The rows at the increasing indices `kept`, and the input row behind each. -/
+def Rows.select (rows : Rows p) (kept : Array ℕ) : Rows p × RowsOrigin :=
+  ({ rows with rows := foldIdx kept (.emptyWithCapacity kept.size) fun out j _ ↦
+      match rows.rows[j]? with
+      | some q => out.push q
+      | none => out },
+    ⟨fun j ↦ kept[j]?.getD j, fun w ↦ w⟩)
+
+variable [Fact (Nat.Prime p)]
 
 /-- Strictly increasing wires and no zero coefficient. -/
 def isCanonical : Coefficients p → Bool

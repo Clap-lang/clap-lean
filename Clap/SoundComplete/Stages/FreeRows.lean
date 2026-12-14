@@ -863,30 +863,12 @@ theorem _root_.Clap.Opt.FreeRows.extend_spec [Fact p.Prime] {rows : Opt.Rows p} 
 
 /-! ### The record's fields -/
 
-/-- On well formed rows each row that `drops` leaves live is among the kept indices. -/
-theorem _root_.Clap.Opt.FreeRows.mem_kept [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF)
-    {j : ℕ} (hj : (Opt.FreeRows.drops rows).1[j]? = some true) :
-    j ∈ Opt.foldIdx (Opt.FreeRows.drops rows).1 #[] fun kept a j ↦
-      if a then kept.push j else kept := by
-  obtain ⟨count, mark, h⟩ := Opt.FreeRows.drops_spec hwf
-  rw [← Array.mem_toList_iff, toList_foldIdx_push_if (n := rows.rows.size)
-    (P := fun j ↦ (Opt.FreeRows.drops rows).1[j]?.getD false)]
-  · have := (Array.getElem?_eq_some_iff.mp hj).1
-    rw [h.alive_size] at this
-    simp only [List.mem_filter, List.mem_range, this, hj, Option.getD_some, and_self]
-  · intro k
-    split
-    · rename_i hk
-      rw [Array.getElem?_eq_getElem (by rw [h.alive_size]; exact hk), Option.getD_some]
-    · rename_i hk
-      rw [Array.getElem?_eq_none (by rw [h.alive_size]; omega)]
-
 /-- On well formed rows a witness of the output gives one of the input through `extend`. -/
 theorem _root_.Clap.Opt.FreeRows.sound [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF) :
     ∀ w, (Opt.FreeRows.run rows).1.Sat w → rows.Sat (Opt.FreeRows.extend rows w) := by
   intro w ⟨h0, hrows⟩
   exact (Opt.FreeRows.extend_spec hwf w).2 h0 fun j q hq ha ↦
-    hrows q (Opt.Rows.mem_select.mpr ⟨j, Opt.FreeRows.mem_kept hwf ha, hq⟩)
+    hrows q (Opt.Rows.mem_select.mpr ⟨j, Opt.mem_trueIndices.mpr ha, hq⟩)
 
 /-- A witness of the input gives one of the output through the wire map. -/
 theorem _root_.Clap.Opt.FreeRows.complete [Fact p.Prime] {rows : Opt.Rows p} :
@@ -912,13 +894,6 @@ theorem _root_.Clap.Opt.FreeRows.wf [Fact p.Prime] {rows : Opt.Rows p} (hwf : ro
 theorem _root_.Clap.Opt.FreeRows.rows_size_le [Fact p.Prime] {rows : Opt.Rows p}
     (hwf : rows.WF) : (Opt.FreeRows.run rows).1.rows.size ≤ rows.rows.size := by
   obtain ⟨count, mark, h⟩ := Opt.FreeRows.drops_spec hwf
-  refine (Opt.Rows.size_select_le rows _).trans (le_of_le_of_eq ?_ h.alive_size)
-  refine foldIdx_of_inv (Q := fun (kept : Array ℕ) ↦ kept.size ≤ (Opt.FreeRows.drops rows).1.size)
-    (fun n (kept : Array ℕ) ↦ kept.size ≤ n) (Nat.zero_le _) ?_ fun _ h ↦ h
-  intro i hi kept hk
-  split
-  · rw [Array.size_push]
-    exact Nat.succ_le_succ hk
-  · exact Nat.le_succ_of_le hk
+  exact (Opt.Rows.size_select_le rows _).trans (Opt.size_trueIndices_le.trans_eq h.alive_size)
 
 end Clap.SoundComplete

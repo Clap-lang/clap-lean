@@ -110,7 +110,7 @@ theorem witness_core [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n n
     (hl : Lowers passes circuit (circuit.toCs σ n) nPub nPrv (circuit.numVars n) base out r)
     {T : Array (ZMod p)} (hhon : Honest circuit σ n (fullWires T))
     (hbase : Opt.Rows.Sat ⟨circuit.numVars n + 1, nPub + nPrv, base⟩ (fullWires T))
-    {wt : Witness} (hwt : Compilation.toWtns ⟨r, circuit.numVars n⟩ T = wt) :
+    {wt : Witness} (hwt : r.toWtns T = wt) :
     r.Sat (wireValue p wt) ∧ ∀ i < n, wireValue p wt (i + 1) = T[i]?.getD 0 := by
   obtain ⟨hlow, hpass, hr1cs⟩ := hl
   obtain ⟨hwf, h32⟩ := lowerRows_wf hlow
@@ -147,8 +147,7 @@ theorem compileWithWitness_of [Fact p.Prime] {prog : ClapM p Unit} [HasTrace pro
     {r : R1CSv1}
     (hl : Lowers passes circuit (circuit.toCs σ n) pub.size prv.size (circuit.numVars n) base out r)
     (hbase : ∀ q ∈ base, q.Holds (fullWires (honestTrace circuit σ (pub ++ prv))))
-    {wt : Witness}
-    (hwt : Compilation.toWtns ⟨r, circuit.numVars n⟩ (honestTrace circuit σ (pub ++ prv)) = wt) :
+    {wt : Witness} (hwt : r.toWtns (honestTrace circuit σ (pub ++ prv)) = wt) :
     compileWithWitness prog pub prv passes = .ok (r, wt) := by
   subst hsize
   exact (compileWithWitness_eq_ok_iff hrun).mpr ⟨firstUnallocatedRead_eq_none_iff.mpr hr, base,
@@ -231,8 +230,7 @@ theorem compile_complete [Fact p.Prime] {ap : AllocatedProgram p} [HasTrace ap.t
   have hpub : (x.take nPub).toArray.size = nPub := by simp [hle]
   have hprv : (x.drop nPub).toArray.size = nPrv := by simp; omega
   have hbase := base_of_model hr hl.1 (getConstraints_iff.mp hx)
-  refine ⟨Compilation.toWtns ⟨r, ap.getCircuit.1.numVars ap.numAlloc⟩
-      (honestTrace ap.getCircuit.1 ap.getCircuit.2 x.toArray),
+  refine ⟨r.toWtns (honestTrace ap.getCircuit.1 ap.getCircuit.2 x.toArray),
     compileWithWitness_of (runProgram_toClapM ap) hr (by rw [happ, Vector.size_toArray])
       (by rw [hpub, hprv]; exact hl) ?_ ?_, ?_⟩
   · rw [happ]

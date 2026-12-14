@@ -60,8 +60,8 @@ def internStack (tr : Trace) (node : StackNode) : Nat × Trace :=
   | some i => (i, tr)
   | none => (tr.callStacks.size, { tr with callStacks := tr.callStacks.push node, callStackIds := tr.callStackIds.insert node tr.callStacks.size })
 
-/-- The stack of the innermost bind that built heap node `ref`. Because of hash-consing, this is
-where the node was first built. -/
+/-- The stack of the innermost bind that built heap node `ref`, which hash-consing makes the bind
+that first built it. -/
 def stackOfRef (tr : Trace) (ref : ExprRef) : Option Nat :=
   (tr.entries.findRev? fun e ↦ e.heapStart ≤ ref && ref < e.heapEnd).map (·.stack)
 
@@ -90,7 +90,7 @@ end Trace
 
 variable {p : ℕ}
 
-/-- `ClapM` with a `Trace` on the side. A plain `def`, so that only the instances below apply. -/
+/-- `ClapM` with a `Trace` on the side, as a plain `def` so that only the instances below apply. -/
 def LocatedM (p : ℕ) (α : Type) : Type := StateT Trace (ClapM p) α
 
 namespace LocatedM
@@ -127,48 +127,9 @@ def loopStep {β : Type} (f : ℕ → β → LocatedM p (ForInStep β)) (i : ℕ
 instance : ForIn (LocatedM p) LoopRange ℕ where
   forIn r init f := fun tr ↦ forIn (m := ClapM p) r (init, tr) (loopStep f)
 
-section Proofs
-
-variable {α γ β : Type}
-
-theorem bind_apply (x : LocatedM p α) (g : α → LocatedM p γ) (tr : Trace) :
-    (x >>= g) tr = (x tr : ClapM p (α × Trace)) >>= fun (a, tr') ↦ g a tr' := rfl
-
-theorem pure_apply (a : α) (tr : Trace) : (pure a : LocatedM p α) tr = pure (a, tr) := rfl
-
-/-- A `LocatedM` list loop is the `ClapM` list loop of `loopStep`. -/
-theorem forIn_list_apply (l : List ℕ) (b : β) (f : ℕ → β → LocatedM p (ForInStep β))
-    (tr : Trace) :
-    (forIn l b f : LocatedM p β) tr = forIn (m := ClapM p) l (b, tr) (loopStep f) := by
-  induction l generalizing b tr with
-  | nil => rfl
-  | cons a l ih =>
-    rw [List.forIn_cons, List.forIn_cons, bind_apply]
-    simp only [loopStep, bind_assoc, pure_bind]
-    congr 1
-    funext x
-    rcases x with ⟨s, tr'⟩
-    cases s <;> simp [pure_apply, ih]
-
-/-- `for i in loopRange stop start` in `LocatedM` runs the steps of the list loop. -/
-theorem forIn_loopRange (r : LoopRange) (init : β) (f : ℕ → β → LocatedM p (ForInStep β)) :
-    forIn r init f = forIn (List.range' r.start (r.stop - r.start)) init f := by
-  funext tr
-  change forIn (m := ClapM p) r (init, tr) (loopStep f) = _
-  rw [ClapM.forIn_loopRange, forIn_list_apply]
-
-/-- `for i in loopRange stop start` in `LocatedM` is `for i in [start:stop]`. -/
-theorem forIn_loopRange_eq_forIn_range (start stop : ℕ) (init : β)
-    (f : ℕ → β → LocatedM p (ForInStep β)) :
-    forIn (loopRange stop start) init f = forIn [start:stop] init f := by
-  rw [forIn_loopRange, Std.Legacy.Range.forIn_eq_forIn_range']
-  simp [loopRange, Std.Legacy.Range.size]
-
-end Proofs
-
 end LocatedM
 
-/-- Run `act` as the bind at `site`. record the heap refs it builds and the gates it emits. -/
+/-- Run `act` as the bind at `site` and record the heap refs it builds and the gates it emits. -/
 def Location.at {α : Type} (site : Site) (act : LocatedM p α) : LocatedM p α := fun tr ↦ do
   let heapStart ← LocatedM.heapSize
   let (siteId, tr) := tr.internSite site
@@ -187,8 +148,8 @@ def Location.at {α : Type} (site : Site) (act : LocatedM p α) : LocatedM p α 
 def Location.atM {α : Type} (site : Site) (act : ClapM p α) : LocatedM p α :=
   Location.at site (monadLift act)
 
-/-- The traced copy of a ClapM program. `clap def` adds an instance for each definition, any other
-program falls back to running without locations. -/
+/-- The traced copy of a ClapM program, which `clap def` adds for each definition and which runs
+without locations for any other program. -/
 class HasTrace {α : Type} (prog : ClapM p α) where
   traced : LocatedM p α
 
@@ -206,7 +167,7 @@ syntax (name := clapDef) "clap " Lean.Parser.Command.declaration : command
 
 namespace ClapDef
 
-/-- The source file of module `mod`, relative to the package root. Components are not escaped -/
+/-- The source file of module `mod` relative to the package root, with unescaped components. -/
 def moduleFile (mod : Name) : String :=
   (System.mkFilePath (mod.components.map (·.toString (escape := false)))).toString ++ ".lean"
 
@@ -249,11 +210,11 @@ def redirect? (t : Syntax) : CommandElabM (Option Syntax) := do
   let head' := mkIdentFrom head (c ++ `traced)
   return some (if t.getKind == ``Lean.Parser.Term.app then t.setArg 0 head' else head')
 
-/-- Rewrite a body: wrap each bind, bare action and `(← e)` in `Location.atM` (or `Location.at` for
-a call to another `clap def`, which then extends the call stack). `fine` also rewrites `do` blocks
-nested inside terms (lambdas); `site?` is the statement a `doExpr` belongs to. -/
+/-- Wrap each bind, bare action and `(← e)` of a body in `Location.atM`, or in `Location.at` for a
+call to another `clap def`, also inside `do` blocks nested in terms when `fine` holds. -/
 partial def rewrite (decl file : String) (fallback : Syntax) (fine : Bool) (stx : Syntax)
     (site? : Option Syntax := none) : CommandElabM Syntax := do
+  -- `site?` is the statement that a `doExpr` belongs to
   let go (s : Syntax) (site? : Option Syntax := none) := rewrite decl file fallback fine s site?
   match stx with
   | .node info kind args =>

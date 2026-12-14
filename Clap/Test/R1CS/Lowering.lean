@@ -92,10 +92,10 @@ def reducesAllTo (inputs : Array TestExpr) (expected : Array (TestExpr × TestEx
   let cs := sourceOf inputs
   match cs.quadraticToR1CS 3 0 numVars with
   | .error _ => false
-  | .ok compiled =>
-    match expected.mapM (expectedRow compiled.r1cs.header.nWires.toNat) with
+  | .ok r1cs =>
+    match expected.mapM (expectedRow r1cs.header.nWires.toNat) with
     | none => false
-    | some rows => compiled.r1cs.constraints == rows
+    | some rows => r1cs.constraints == rows
 
 def reducesTo (input : TestExpr) (expected : Array (TestExpr × TestExpr × TestExpr)) : Bool :=
   reducesAllTo #[input] expected
@@ -259,15 +259,15 @@ def cubicRoot : ExprRef := cubicCs.eq0s[0]!
 def linearRoot : ExprRef := linearCs.eq0s[0]!
 
 -- The wires are ONE followed by the declared slots, whether or not the rows use them.
-example : (quadraticToR1CS sampleCs 3 0 3).toOption.map (·.r1cs.header.nWires) == some 4 := by native_decide
-example : (quadraticToR1CS sampleCs 3 0 5).toOption.map (·.r1cs.header.nWires) == some 6 := by native_decide
-example : (quadraticToR1CS sampleCs 3 0 3).toOption.map (·.r1cs.header.mConstraints) == some 1 := by native_decide
-example : (quadraticToR1CS sampleCs 1 0 3).toOption.map (·.r1cs.header.nPubIn) == some 1 := by native_decide
+example : (quadraticToR1CS sampleCs 3 0 3).toOption.map (·.header.nWires) == some 4 := by native_decide
+example : (quadraticToR1CS sampleCs 3 0 5).toOption.map (·.header.nWires) == some 6 := by native_decide
+example : (quadraticToR1CS sampleCs 3 0 3).toOption.map (·.header.mConstraints) == some 1 := by native_decide
+example : (quadraticToR1CS sampleCs 1 0 3).toOption.map (·.header.nPubIn) == some 1 := by native_decide
 -- Public inputs first, then private ones; together they must fit in the declared slots.
 example : (quadraticToR1CS sampleCs 1 2 3).toOption.map
-    (fun c => (c.r1cs.header.nPubIn, c.r1cs.header.nPrvIn)) == some (1, 2) := by native_decide
+    (fun c => (c.header.nPubIn, c.header.nPrvIn)) == some (1, 2) := by native_decide
 example : errorOf (quadraticToR1CS sampleCs 2 2 3) == some .invalidInputCount := by native_decide
-example : (quadraticToR1CS (sourceOf #[]) 3 0 3).toOption.map (fun c => Array.size c.r1cs.constraints) == some 0 := by native_decide
+example : (quadraticToR1CS (sourceOf #[]) 3 0 3).toOption.map (fun c => Array.size c.constraints) == some 0 := by native_decide
 example : (quadraticToR1CS (sourceOf #[1]) 3 0 3).isOk := by native_decide -- Contradictory still compiles.
 
 -- The cubic's heap is x=e0, y=e1, xy=e2, z=e3, xyz=e4. The structured error names
@@ -275,28 +275,16 @@ example : (quadraticToR1CS (sourceOf #[1]) 3 0 3).isOk := by native_decide -- Co
 example : cubicRoot == 4 := by native_decide
 example : errorOf (quadraticToR1CS cubicCs 3 0 3) == some (.needsShare #[⟨0, 4, .mul, #[2]⟩]) := by native_decide
 
--- Errors from the full entry point and from `toR1CS`, which returns just the R1CS.
+-- The other errors.
 example : errorOf (quadraticToR1CS sampleCs 4 0 3) == some .invalidInputCount := by native_decide
 example : errorOf (quadraticToR1CS sampleCs 2 0 2) == some (.invalidVariable 2) := by native_decide
 example : errorOf (quadraticToR1CS {sampleCs with eq0s := #[99]} 3 0 3) == some (.invalidRoot 99) := by native_decide
 example : errorOf (quadraticToR1CS (sourceOf #[]) 0 0 (2^32-1)) == some .sizeOverflow := by native_decide
-example : (toR1CS sampleCs 3 0 3).toOption.map (·.header.nWires) == some 4 := by native_decide
-example : errorOf (toR1CS cubicCs 3 0 3) == some (.needsShare #[⟨0, 4, .mul, #[2]⟩]) := by native_decide
-example : errorOf (toR1CS sampleCs 4 0 3) == some .invalidInputCount := by native_decide
-example : errorOf (toR1CS sampleCs 2 0 2) == some (.invalidVariable 2) := by native_decide
-example : errorOf (toR1CS (sourceOf #[]) 0 0 (2^32-1)) == some .sizeOverflow := by native_decide
 
-/-! ## Size checks
-
-A row takes 12 bytes for its three term counts and `4 + fieldSize` bytes per term. -/
+/-! ## Size checks -/
 
 example : (checked64 (UInt64.size - 1)).isOk := by native_decide
 example : (checked64 UInt64.size).isOk = false := by native_decide
-
-private def byteCountExample : Constraint := ⟨1, 2, 0, #[(1, 1)], #[(1, 1), (2, 1)], #[]⟩
-
-example : constraintBytes 8 #[byteCountExample] = 48 := by native_decide
-example : constraintBytes 32 #[byteCountExample, byteCountExample] = 240 := by native_decide
 
 /-! ## Direct normalization: the worker returns a form; the wrapper adds the assertion
 
@@ -323,18 +311,17 @@ example : errorOf ((normalQuadratic₀ sampleCs.σ 2 0 sampleRoot).run {}) == so
 /-! ## Witness functions tested without calling the compiler -/
 
 -- Hand-built artifact: xy=z. The R1CS witness is ONE followed by the trace, unchanged.
-private def witnessFixture : Compilation 7 :=
+private def witnessFixture : R1CSv1 :=
   let rows : Constraints := #[⟨1, 1, 1, #[(1, 1)], #[(2, 1)], #[(3, 1)]⟩]
-  let r1cs : R1CSv1 := ⟨⟨8, 7, 4, 0, 3, 0, 4, 1⟩, rows, #[0,1,2,3], (), ()⟩
-  ⟨r1cs, 3⟩
+  ⟨⟨8, 7, 4, 0, 3, 0, 4, 1⟩, rows, #[0,1,2,3], (), ()⟩
 
-example : (witnessFixture.toWtns #[2,3,6]).elements == #[1,2,3,6] := by native_decide
-example : (witnessFixture.toWtns #[6,6,1]).elements == #[1,6,6,1] := by native_decide -- 36 mod 7 = 1.
-example : (witnessFixture.toWtns #[2,3,6]).nVars == 4 := by native_decide
-example : (witnessFixture.toWtns #[2,3,6]).n8 == 8 := by native_decide
-example : (witnessFixture.toWtns #[2,3,6]).prime == 7 := by native_decide
+example : (witnessFixture.toWtns (p := 7) #[2,3,6]).elements == #[1,2,3,6] := by native_decide
+example : (witnessFixture.toWtns (p := 7) #[6,6,1]).elements == #[1,6,6,1] := by native_decide -- 36 mod 7 = 1.
+example : (witnessFixture.toWtns (p := 7) #[2,3,6]).nVars == 4 := by native_decide
+example : (witnessFixture.toWtns (p := 7) #[2,3,6]).n8 == 8 := by native_decide
+example : (witnessFixture.toWtns (p := 7) #[2,3,6]).prime == 7 := by native_decide
 
 -- The witness API does not check satisfaction: 2*3 ≠ 4.
-example : (witnessFixture.toWtns #[2,3,4]).elements == #[1,2,3,4] := by native_decide
+example : (witnessFixture.toWtns (p := 7) #[2,3,4]).elements == #[1,2,3,4] := by native_decide
 
 end Clap.Test.R1CS

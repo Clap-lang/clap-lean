@@ -1,4 +1,4 @@
-import Clap.Compiler.Opt.Pass
+import Clap.Compiler.Opt.Rows
 
 /-!
 # Compaction
@@ -19,7 +19,7 @@ def kept (rows : Rows p) : Array ℕ :=
   let used := foldRange 0 (rows.numInputs + 1) (Array.replicate rows.numWires false)
     fun used i ↦ used.setIfInBounds i true
   let used := foldIdx rows.rows used fun used row _ ↦ mark (mark (mark used row.A) row.B) row.C
-  foldIdx used #[] fun wires u i ↦ if u then wires.push i else wires
+  trueIndices used
 
 /-- `rows` over the wires they use. -/
 def run (rows : Rows p) : Rows p × RowsOrigin :=

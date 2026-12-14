@@ -18,7 +18,7 @@ def pushU64 (out : ByteArray) (x : UInt64) : ByteArray :=
     |>.push (x >>> 24).toUInt8 |>.push (x >>> 32).toUInt8 |>.push (x >>> 40).toUInt8
     |>.push (x >>> 48).toUInt8 |>.push (x >>> 56).toUInt8
 
-/-- `n` as `limbs` little-endian 64-bit words. Bits from `64 * limbs` on are dropped -/
+/-- `n` as `limbs` little-endian 64-bit words, without its bits from `64 * limbs` on. -/
 def pushField (out : ByteArray) (n : ℕ) : (limbs : ℕ) → ByteArray
   | 0 => out
   | limbs + 1 => pushField (pushU64 out n.toUInt64) (n >>> 64) limbs
@@ -37,9 +37,11 @@ def prologue (magic : String) (version nSections : UInt32) : ByteArray :=
 def sectionHeader (type : UInt32) (size : ℕ) : ByteArray :=
   pushU64 (pushU32 (.emptyWithCapacity 12) type) size.toUInt64
 
-/-- The field element size, in bytes, for `prime`, the least multiple of 8 that holds every
-residue. snarkjs computes it as `(⌊(bitLength - 1) / 64⌋ + 1) * 8`. -/
-def fieldSizeFor (prime : ℕ) : ℕ := (Nat.log2 prime / 64 + 1) * 8
+/-- The field element size in bytes for `prime`, the least multiple of 8 that holds every
+residue. -/
+def fieldSizeFor (prime : ℕ) : ℕ :=
+  -- snarkjs computes it as `(⌊(bitLength - 1) / 64⌋ + 1) * 8`
+  (Nat.log2 prime / 64 + 1) * 8
 
 #guard fieldSizeFor 7 == 8
 #guard fieldSizeFor (2 ^ 64 - 59) == 8
@@ -58,12 +60,8 @@ def writeAtomically (path : System.FilePath) (f : IO.FS.Handle → IO Unit) : IO
 /-- Constraint and witness bytes are emitted in chunks of about this size. -/
 def chunkSize : ℕ := 1 <<< 16
 
-/-- `#[f 0, …, f (n - 1)]`. `Array.map` runs core's generic monadic `mapM`, wich overflows-/
-def arrayOfFn {α : Type} (n : ℕ) (f : ℕ → α) : Array α := go 0 (.emptyWithCapacity n)
-where
-  go (i : ℕ) (acc : Array α) : Array α :=
-    if i < n then go (i + 1) (acc.push (f i)) else acc
-  termination_by n - i
+/-- The array `#[f 0, …, f (n - 1)]`. -/
+def arrayOfFn {α : Type} (n : ℕ) (f : ℕ → α) : Array α := Array.ofFn fun i : Fin n ↦ f i
 
 #guard arrayOfFn 4 (· * 10) == #[0, 10, 20, 30]
 #guard arrayOfFn 0 id == #[]
@@ -90,7 +88,8 @@ def Header.bytes (h : Header) : ByteArray :=
   let out := pushU32 (pushU32 (pushU32 (pushU32 out h.nWires) h.nPubOut) h.nPubIn) h.nPrvIn
   pushU32 (pushU64 out h.nLabels) h.mConstraints
 
-/-- `nA`, `nB` and `nC` repeat the sizes of the term arrays. Each term is a wire id and its coefficient. -/
+/-- The terms of `A`, `B` and `C` as wire ids and coefficients, with their counts in `nA`, `nB`
+and `nC`. -/
 structure Constraint where
   nA : UInt32
   nB : UInt32
@@ -127,7 +126,8 @@ def constraintsByteSize (r : R1CSv1) : ℕ :=
   let fs := r.header.fieldElemSize.toNat
   r.constraints.foldl (fun size c ↦ size + c.byteSize fs) 0
 
-/-- Check a linear combination. strictly increasing wire ids below `nWires`, coefficients in `(0, prime)`. -/
+/-- Check a linear combination for strictly increasing wire ids below `nWires` and coefficients
+in `(0, prime)`. -/
 def validateLC (nWires prime : ℕ) (row : ℕ) (name : String) (terms : Array (UInt32 × ℕ)) :
     Except String Unit := do
   let mut last : Option ℕ := none
@@ -140,7 +140,6 @@ def validateLC (nWires prime : ℕ) (row : ℕ) (name : String) (terms : Array (
     unless v < prime do throw s!"{where_}: coefficient {v} is not below the prime"
     last := some id.toNat
 
--- TODO (enforce by construction?)
 /-- Everything the format and snarkjs need and the writer does not enforce by construction. -/
 def validate (r : R1CSv1) : Except String Unit := do
   let h := r.header
@@ -200,132 +199,15 @@ end R1CSv1
 def serializeR1CS (path : System.FilePath) (r1cs : R1CSv1) : IO Unit :=
   writeAtomically path fun h ↦ r1cs.encode h.write
 
-/-- circom's `.sym` file, which `snarkjs r1cs print`. `label,wire,component,name` line for each of the labels after ONE, `name i` naming label `i + 1`, with wire `-1` for a label with no wire -/
+/-- Write circom's `.sym` file for `snarkjs r1cs print`, `name i` naming label `i + 1`. -/
 def serializeSym (path : System.FilePath) (r1cs : R1CSv1) (name : ℕ → String) : IO Unit :=
   let nLabels := r1cs.header.nLabels.toNat
   let wires := r1cs.wireToLabelMap.zipIdx.foldl (init := Array.replicate nLabels (-1 : Int))
     fun wires (label, wire) ↦ wires.setIfInBounds label.toNat wire
   writeAtomically path fun h ↦ do
+    -- one `label,wire,component,name` line per label after ONE, wire `-1` for a label with no wire
     for i in [1:nLabels] do
       h.putStrLn s!"{i},{wires[i]!},0,{name (i - 1)}"
-
-/-! ### Fixtures made by circom: byte for byte -/
-
-private def bn254 : ℕ :=
-  21888242871839275222246405745257275088548364400416034343698204186575808495617
-
-private def header : Header where
-  fieldElemSize := 32
-  prime := bn254
-  nWires := 4
-  nPubOut := 1
-  nPubIn := 0
-  nPrvIn := 1
-  nLabels := 4
-  mConstraints := 2
-
-private def constraints : Constraints :=
-  #[
-    { nA := 1
-      nB := 1
-      nC := 2
-      termsA := #[(2, 1)]
-      termsB := #[(3, 1)]
-      termsC := #[(0, 1), (1, bn254 - 1)]
-    },
-    { nA := 1
-      nB := 1
-      nC := 0
-      termsA := #[(2, 1)]
-      termsB := #[(1, 1)]
-      termsC := #[]
-    },
-  ]
-
-private def isZero : R1CSv1 where
-  header := header
-  constraints := constraints
-  wireToLabelMap := #[0, 1, 2, 3]
-  ultraPLONKCustomGateApplication := ()
-  ultraPLONKCustomGateList := ()
-
-private def header₁ : Header where
-  fieldElemSize := 32
-  prime := bn254
-  nWires := 4
-  nPubOut := 1
-  nPubIn := 0
-  nPrvIn := 2
-  nLabels := 4
-  mConstraints := 1
-
-private def ex₁ : R1CSv1 where
-  header := header₁
-  constraints := .singleton
-    { nA := 1
-      nB := 1
-      nC := 1
-      termsA := #[(2, bn254 - 1)]
-      termsB := #[(3, 1)]
-      termsC := #[(1, bn254 - 1)]
-    }
-  wireToLabelMap := #[0, 1, 2, 3]
-  ultraPLONKCustomGateApplication := ()
-  ultraPLONKCustomGateList := ()
-
-private def sameBytes (bytes : ByteArray) (fixture : System.FilePath) : IO Bool :=
-  return bytes == (← IO.FS.readBinFile fixture)
-
-/-- info: true -/
-#guard_msgs in
-#eval sameBytes isZero.toBytes "Clap/Compiler/Serialize/isZero.r1cs"
-
-/-- info: true -/
-#guard_msgs in
-#eval sameBytes ex₁.toBytes "Clap/Compiler/Serialize/mul.r1cs"
-
-/-- The streaming writer, through a temporary file, gives the same bytes. -/
-private def streamedBytes (r : R1CSv1) : IO ByteArray :=
-  IO.FS.withTempFile fun _ path ↦ do
-    serializeR1CS path r
-    IO.FS.readBinFile path
-
-/-- info: true -/
-#guard_msgs in
-#eval return (← streamedBytes isZero) == (← IO.FS.readBinFile "Clap/Compiler/Serialize/isZero.r1cs")
-
-/-! ### Each invalid input is rejected -/
-
-private def rejected (r : R1CSv1) : Bool := r.validate matches .error _
-
-private def withRow (r : R1CSv1) (c : Constraint) : R1CSv1 := { r with constraints := #[c] }
-
-#guard !rejected isZero && !rejected ex₁
--- a count field disagreeing with its terms (the old writer wrote `take nA`)
-#guard rejected (withRow ex₁ { ex₁.constraints[0]! with nA := 2 })
-#guard rejected (withRow ex₁ { ex₁.constraints[0]! with nC := 0 })
--- header constraint count, wire map size, ONE's label, labels beyond nLabels
-#guard rejected { isZero with header.mConstraints := 1 }
-#guard rejected { isZero with header.mConstraints := 3 }
-#guard rejected { isZero with wireToLabelMap := #[0, 1, 2] }
-#guard rejected { isZero with header.nLabels := 3, wireToLabelMap := #[0, 1, 2, 3] }
-#guard rejected { isZero with wireToLabelMap := #[1, 0, 2, 3] }
--- coefficients: not below the prime (the old writer truncated them), zero
-#guard rejected (withRow ex₁ { ex₁.constraints[0]! with termsB := #[(3, bn254)] })
-#guard rejected (withRow ex₁ { ex₁.constraints[0]! with termsB := #[(3, 2 ^ 256)] })
-#guard rejected (withRow ex₁ { ex₁.constraints[0]! with termsB := #[(3, 0)] })
--- wire ids: unsorted, repeated, out of range
-#guard rejected (withRow ex₁ { ex₁.constraints[0]! with nC := 2, termsC := #[(1, 1), (0, 1)] })
-#guard rejected (withRow ex₁ { ex₁.constraints[0]! with nC := 2, termsC := #[(1, 1), (1, 1)] })
-#guard rejected (withRow ex₁ { ex₁.constraints[0]! with termsA := #[(4, 1)] })
-#guard !rejected (withRow ex₁ { ex₁.constraints[0]! with nC := 2, termsC := #[(0, 1), (1, 1)] })
--- field size: not the least multiple of 8 for the prime, or too small for it
-#guard rejected { isZero with header.fieldElemSize := 40 }
-#guard rejected { isZero with header.fieldElemSize := 24 }
-#guard rejected { isZero with header.prime := 1 }
--- input counts that do not fit after ONE
-#guard rejected { isZero with header.nPrvIn := 3 }
-#guard !rejected { isZero with header.nPrvIn := 2 }
 
 /-! ## `.wtns` -/
 
@@ -369,23 +251,6 @@ def toBytes (w : Witness) : ByteArray :=
 /-- Write `w` to `path`, streaming it. -/
 def serializeWitness (path : System.FilePath) (w : Witness) : IO Unit :=
   writeAtomically path fun h ↦ w.encode h.write
-
-private def wtns : Witness where
-  n8 := 32
-  prime := bn254
-  nVars := 4
-  elements := #[1, 6, 2, 3]
-
-/-- info: true -/
-#guard_msgs in
-#eval sameBytes wtns.toBytes "Clap/Compiler/Serialize/mul.wtns"
-
-#guard !(wtns.validate matches .error _)
--- fewer values than declared (the old writer wrote `take nVars`), a value not below the prime,
--- a field size that snarkjs would misread
-#guard { wtns with nVars := 5 }.validate matches .error _
-#guard { wtns with elements := #[1, 6, 2, bn254] }.validate matches .error _
-#guard { wtns with n8 := 40 }.validate matches .error _
 
 end Witness
 

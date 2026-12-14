@@ -1,5 +1,5 @@
 import Clap.SoundComplete.Gates.Basic
-import Clap.Compiler.Opt.Pass
+import Clap.Compiler.Loops
 
 /-! Bool mirrors of the gate statements, proved equal to them, and an exhaustive test harness. -/
 

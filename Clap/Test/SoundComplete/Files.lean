@@ -142,19 +142,65 @@ def mulR1CS : R1CSv1 :=
 /-- The witness that snarkjs computes for the product. -/
 def mulWtns : Witness := ⟨32, bn254Prime, 4, #[1, 6, 2, 3]⟩
 
-/-- The readers read the fixtures as their values, and the product's files satisfy
-`FileWitness`. -/
+/-- The writers write the fixtures byte for byte, the readers read them as their values, and the
+product's files satisfy `FileWitness`. -/
 def fixturesRead : IO Bool := do
   let isZero ← IO.FS.readBinFile "Clap/Compiler/Serialize/isZero.r1cs"
   let mul ← IO.FS.readBinFile "Clap/Compiler/Serialize/mul.r1cs"
   let mulW ← IO.FS.readBinFile "Clap/Compiler/Serialize/mul.wtns"
-  return (readR1CS isZero).toOption == some isZeroR1CS &&
+  return isZeroR1CS.toBytes == isZero && mulR1CS.toBytes == mul && mulWtns.toBytes == mulW &&
+    (readR1CS isZero).toOption == some isZeroR1CS &&
     (readR1CS mul).toOption == some mulR1CS && (readWtns mulW).toOption == some mulWtns &&
     fileWitnessB bn254Prime mul mulW
 
 /-- info: true -/
 #guard_msgs in
 #eval fixturesRead
+
+/-! ### `validate` rejects each invalid input -/
+
+/-- Whether `validate` rejects `r`. -/
+def invalid (r : R1CSv1) : Bool := r.validate matches .error _
+
+/-- `mulR1CS` with `c` as its only constraint. -/
+def mulWithRow (c : Constraint) : R1CSv1 := { mulR1CS with constraints := #[c] }
+
+/-- The constraint of `mulR1CS`. -/
+def mulRow : Constraint := mulR1CS.constraints[0]!
+
+#guard !invalid isZeroR1CS && !invalid mulR1CS
+-- a count field disagreeing with its terms (the old writer wrote `take nA`)
+#guard invalid (mulWithRow { mulRow with nA := 2 })
+#guard invalid (mulWithRow { mulRow with nC := 0 })
+-- header constraint count, wire map size, ONE's label, labels beyond nLabels
+#guard invalid { isZeroR1CS with header.mConstraints := 1 }
+#guard invalid { isZeroR1CS with header.mConstraints := 3 }
+#guard invalid { isZeroR1CS with wireToLabelMap := #[0, 1, 2] }
+#guard invalid { isZeroR1CS with header.nLabels := 3, wireToLabelMap := #[0, 1, 2, 3] }
+#guard invalid { isZeroR1CS with wireToLabelMap := #[1, 0, 2, 3] }
+-- coefficients: not below the prime (the old writer truncated them), zero
+#guard invalid (mulWithRow { mulRow with termsB := #[(3, bn254Prime)] })
+#guard invalid (mulWithRow { mulRow with termsB := #[(3, 2 ^ 256)] })
+#guard invalid (mulWithRow { mulRow with termsB := #[(3, 0)] })
+-- wire ids: unsorted, repeated, out of range
+#guard invalid (mulWithRow { mulRow with nC := 2, termsC := #[(1, 1), (0, 1)] })
+#guard invalid (mulWithRow { mulRow with nC := 2, termsC := #[(1, 1), (1, 1)] })
+#guard invalid (mulWithRow { mulRow with termsA := #[(4, 1)] })
+#guard !invalid (mulWithRow { mulRow with nC := 2, termsC := #[(0, 1), (1, 1)] })
+-- field size: not the least multiple of 8 for the prime, or too small for it
+#guard invalid { isZeroR1CS with header.fieldElemSize := 40 }
+#guard invalid { isZeroR1CS with header.fieldElemSize := 24 }
+#guard invalid { isZeroR1CS with header.prime := 1 }
+-- input counts that do not fit after ONE
+#guard invalid { isZeroR1CS with header.nPrvIn := 3 }
+#guard !invalid { isZeroR1CS with header.nPrvIn := 2 }
+
+#guard !(mulWtns.validate matches .error _)
+-- fewer values than declared (the old writer wrote `take nVars`), a value not below the prime,
+-- a field size that snarkjs would misread
+#guard { mulWtns with nVars := 5 }.validate matches .error _
+#guard { mulWtns with elements := #[1, 6, 2, bn254Prime] }.validate matches .error _
+#guard { mulWtns with n8 := 40 }.validate matches .error _
 
 /-! ### Round trips -/
 
@@ -216,11 +262,12 @@ def streamed (rw : R1CSv1 × Witness) : IO (ByteArray × ByteArray) := do
     IO.FS.readBinFile path
   return (r1cs, wtns)
 
-/-- The writers write the layouts, on every program with both pass sets and on the large
-values. -/
+/-- The writers write the layouts, on every program with both pass sets, on the fixtures and on
+the large values. -/
 def streamsLayouts : IO Bool := do
   let mut ok := true
-  for rw in compiledAll {} ++ compiledAll Opt.all ++ [(bigR1CS 5000, bigWtns 30000)] do
+  for rw in compiledAll {} ++ compiledAll Opt.all ++
+      [(isZeroR1CS, mulWtns), (bigR1CS 5000, bigWtns 30000)] do
     let (a, b) ← streamed rw
     ok := ok && a == rw.1.layout && b == rw.2.layout
   return ok
@@ -346,7 +393,7 @@ example : rowsToR1CS exOut.1.rows 1 1 exOut.1.numWires exOut.2.wire (exNumVars +
     by native_decide, by native_decide, by native_decide, by native_decide, by native_decide,
     by native_decide, by native_decide⟩
 -- S8, `toWtns_wf`.
-example : Compilation.toWtns ⟨exR, exNumVars⟩ exT = exWt ∧ exR.WF ∧ exR.header.prime = 7 :=
+example : exR.toWtns exT = exWt ∧ exR.WF ∧ exR.header.prime = 7 :=
   ⟨rfl, exR_wf, by native_decide⟩
 -- `compile_wf`, `compile_validate`, `compile_sound_file`, `compile_accepts_file` and
 -- `compile_complete_file`.

@@ -423,14 +423,13 @@ theorem _root_.Clap.Opt.UnionFind.lt_of_mem_constants [Fact p.Prime] {N start : 
       (fun i hi eqs heqs e he t ht ↦ ?_) fun _ h ↦ h
     rcases Array.mem_push.mp he with he | rfl
     · exact heqs e he t ht
-    · rcases fst_mem_insertCoeff ht with h' | ⟨y, hy, h'⟩
-      · rw [h']
-        exact h0
-      · rw [List.mem_singleton] at hy
-        subst hy
-        rw [← h']
+    · rcases mem_insertCoeff ht with ht | ⟨h', -⟩
+      · rw [List.mem_singleton] at ht
+        subst ht
         dsimp only
         omega
+      · rw [h']
+        exact h0
   · exact fun e he ↦ absurd he (Array.not_mem_empty e)
 
 /-- `overlap` keeps `WidthsBelow`, and its equalities are below `N` when the `w` slots are. -/

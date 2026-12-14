@@ -5,8 +5,7 @@ import Clap.Test.R1CS.Lowering
 # Share sites and error messages
 
 A lowering that needs a `share` fails with `needsShare`, naming every node and the operands to
-share (rendered by `renderExpr`, Clap/Compiler/Compile.lean), and `CompileError.render` turns the
-error into a message.
+share, and `CompileError.render` turns the error into a message.
 -/
 
 namespace Clap.Test.R1CS
@@ -127,7 +126,7 @@ example : sharesOf #[(x*y)*z, (y*x)*z] == some #[
 
 /-! ## Error messages
 
-`CompileError.render` (used by `compileExplained` and `compile`) prints each
+`CompileError.render` (used by `compile`) prints each
 site as the offending node and the operands to share. `e{ref}` is the heap reference
 (the same ref a ClapM gadget holds) and `v{i}` is trace slot i.
 -/
@@ -170,7 +169,5 @@ example : messageOf #[(x*y)*z, (y*z)*x, (z*x)*y] == lines [
 -- Other errors get a one-line message; systems that compile give no message.
 example : messageOf #[t] == "variable v3 is not one of the declared witness slots" := by native_decide
 example : messageOf #[x*y - z] == "ok" := by native_decide
-example : (compileExplained sampleCs 3 0 3).isOk := by native_decide
-example : (compileExplained cubicCs 3 0 3).toOption.isNone := by native_decide
 
 end Clap.Test.R1CS

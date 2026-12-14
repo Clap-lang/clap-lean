@@ -17,7 +17,7 @@ open Clap.Serialize
 
 Every program starts with three original input slots x,y,z. The definitions
 below spell out ClapM → Circuit → ConstraintSystem → normalization → R1CS.
-Witnesses additionally run Circuit.toWg and Compilation.toWtns.
+Witnesses additionally run Circuit.toWg and R1CSv1.toWtns.
 t,u,v name the extra trace slots that gates allocate (share, num2bits, isZero).
  `compile` rejects a program that needs a share it does not have.
 For a `clap def` program, its message points at the source lines to fix.
@@ -26,8 +26,8 @@ For a `clap def` program, its message points at the source lines to fix.
 namespace Pipeline
 
 open Lean Elab Term in
-/-- The line this term is written on. Expected messages count lines from such markers, so
-edits elsewhere in this file do not change them. -/
+/-- The line this term is written on, so that expected messages count lines from a marker and not
+from the top of the file. -/
 scoped elab "currentLine%" : term => do
   return mkNatLit ((← getFileMap).toPosition ((← getRef).getPos?.getD 0)).line
 
@@ -195,10 +195,10 @@ def normalizationOf (program : ClapM 7 Unit) (numVars : Nat) : Option (Quadratic
   let cs := constraintsOf program
   (cs.eq0s.zipIdx.forM fun (ref, i) => normalQuadratic numVars cs.σ i ref).run {} |>.toOption.map Prod.snd
 
-def exportedRows (program : ClapM 7 Unit) (inputs : Vector (ZMod 7) 3) := (compileProgram program inputs).toOption.map (·.r1cs.constraints)
+def exportedRows (program : ClapM 7 Unit) (inputs : Vector (ZMod 7) 3) := (compileProgram program inputs).toOption.map (·.constraints)
 def serializedWitness (program : ClapM 7 Unit) (inputs : Vector (ZMod 7) 3) : Option (Array Nat) := do
-  let compilation ← (compileProgram program inputs).toOption
-  return (compilation.toWtns (sourceWitnessOf program inputs)).elements
+  let r1cs ← (compileProgram program inputs).toOption
+  return (r1cs.toWtns (sourceWitnessOf program inputs)).elements
 
 /-- The `compile` error message for `program` with `numInputs` inputs, or "ok". -/
 def compiledMessage (program : ClapM 7 Unit) [HasTrace program]
@@ -352,7 +352,7 @@ example : compiledMessage isZeroOfProductProgram == lines ([needHeader 1,
 -- With xy shared as t, isZero's hint is u and its flag v. The witness generator fills its
 -- expression cache gate by gate, so isZero can read the share output t (below).
 example : (circuitOf isZeroSharedProgram).map gateName == #["share","isZero","eq0"] := by native_decide
-example : hasRows 7 (((constraintsOf isZeroSharedProgram).quadraticToR1CS 3 0 6).toOption.map (·.r1cs.constraints))
+example : hasRows 7 (((constraintsOf isZeroSharedProgram).quadraticToR1CS 3 0 6).toOption.map (·.constraints))
     #[(x,y,t), (-u,t,v-1), (v,t,0), (v-1,1,0)] := by native_decide
 
 -- `compile` counts the witness slots from the gates; they match the witness generator's trace.

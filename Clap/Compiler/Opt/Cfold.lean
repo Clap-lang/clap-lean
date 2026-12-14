@@ -1,4 +1,5 @@
-import Clap.Compiler.Opt.Pass
+import Clap.Model.ConstraintSystem.toCs
+import Clap.Compiler.Loops
 
 /-!
 # Constant folding
