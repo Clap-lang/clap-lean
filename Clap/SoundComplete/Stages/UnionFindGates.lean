@@ -5,26 +5,11 @@ import Clap.SoundComplete.Stages.UnionFindKeys
 namespace Clap.SoundComplete
 
 open ConstraintSystem
-open EvalSt (stepConstraint stepOutputs)
+open EvalSt (stepConstraint)
 
 variable {p : ℕ}
 
 /-! ### Witnesses of gates with the same shape -/
-
-/-- The fpmul step depends only on the values of its limbs. -/
-theorem fpMulUnsafe_values [Fact p.Prime] {k : ℕ} {cache cache' : ValueCache p}
-    (tr : Array (ZMod p)) (w : ℕ) {a b p' a' b' p'' : Vector ExprRef k}
-    (ha : a.map (cache[·]!.get!) = a'.map (cache'[·]!.get!))
-    (hb : b.map (cache[·]!.get!) = b'.map (cache'[·]!.get!))
-    (hp : p'.map (cache[·]!.get!) = p''.map (cache'[·]!.get!)) :
-    WitnessGenerator.fpMulUnsafe cache tr w a b p' =
-      WitnessGenerator.fpMulUnsafe cache' tr w a' b' p'' := by
-  have hs : ∀ v v' : Vector ExprRef k, v.map (cache[·]!.get!) = v'.map (cache'[·]!.get!) →
-      ∀ i : Fin k, cache[v[i]]!.get! = cache'[v'[i]]!.get! := fun v v' h i ↦ by
-    have := congrArg (fun u : Vector (ZMod p) k ↦ u[i]) h
-    simpa only [Fin.getElem_fin, Vector.getElem_map] using this
-  simp only [WitnessGenerator.fpMulUnsafe, WitnessGenerator.rangeCheckInputs, rangeCheckVec_eq,
-    WitnessGenerator.polyMult, ha, hb, hp, hs a a' ha, hs b b' hb, hs p' p'' hp]
 
 /-- Gates with the same shape and the same operand values have the same witness. -/
 theorem gateWitness_shape_congr [Fact p.Prime] {g g' : Gate} {val val' : ExprRef → ZMod p}
@@ -46,18 +31,8 @@ theorem gateWitness_shape_congr [Fact p.Prime] {g g' : Gate} {val val' : ExprRef
     have hvec : ∀ (v v' : Vector ExprRef k), v.toList.map val = v'.toList.map val' →
         v.map val = v'.map val' := fun v v' h ↦ Vector.toList_inj.mp (by
         rw [Vector.toList_map, Vector.toList_map]; exact h)
-    have hc : ∀ (a b c v : Vector ExprRef k) (f : ExprRef → ZMod p), (v = a ∨ v = b ∨ v = c) →
-        v.map ((valCache f (argsEnd (.fpmul w k a b c)))[·]!.get!) = v.map f :=
-      fun a b c v f hv ↦ map_read fun e he ↦ getElem?_valCache_argsEnd (by
-        rcases hv with rfl | rfl | rfl <;> simp only [Gate.args, List.append_assoc,
-          List.mem_append, Vector.mem_toList_iff, he, true_or, or_true])
-    show WitnessGenerator.fpMulUnsafe _ #[] w a b p' =
-      WitnessGenerator.fpMulUnsafe _ #[] w a' b' p''
-    apply fpMulUnsafe_values
-    · rw [hc a b p' a val (.inl rfl), hc a' b' p'' a' val' (.inl rfl), hvec a a' ha]
-    · rw [hc a b p' b val (.inr (.inl rfl)), hc a' b' p'' b' val' (.inr (.inl rfl)), hvec b b' hb]
-    · rw [hc a b p' p' val (.inr (.inr rfl)), hc a' b' p'' p'' val' (.inr (.inr rfl)),
-        hvec p' p'' hp]
+    rw [gateWitness_fpmul_block, gateWitness_fpmul_block, hvec a a' ha, hvec b b' hb,
+      hvec p' p'' hp]
 
 /-! ### Repeated gates -/
 
@@ -124,33 +99,17 @@ theorem _root_.Clap.Opt.UnionFind.evalCoeffs_constants [Fact p.Prime] {w : ℕ �
   split
   · rename_i outputs heq
     obtain ⟨vs, hvs, rfl⟩ := Option.map_eq_some_iff.mp heq
-    obtain ⟨h1, h2⟩ := mapM_eq_some_mem _ _ vs hvs
+    obtain ⟨hout, hsome⟩ := Opt.UnionFind.evalGate_constants hvs fun _ _ ↦ rfl
     have hval : ∀ e ∈ Gate.args g, ((F e).bind Opt.constantOf?).getD 0 = val e := by
       intro e he
-      obtain ⟨y, -, hxy⟩ :=
-        h2 (e, F e) ((mem_zip_map_self F (Gate.args g) (e, F e)).mpr ⟨he, rfl⟩)
-      obtain ⟨c, hc, -⟩ := Option.map_eq_some_iff.mp hxy
+      obtain ⟨c, hc⟩ := Option.isSome_iff_exists.mp (hsome e he)
       obtain ⟨f, hf, hfc⟩ := Option.bind_eq_some_iff.mp hc
       have := termsValue_of_constantOf? w hfc
       rw [h0, mul_one, hF e he f hf] at this
       rw [hc, Option.getD_some, this]
-    have hout : Opt.UnionFind.evalGate g vs = gateWitness g val := by
-      rw [evalGate_eq_gateWitness (val := fun e ↦ ((F e).bind Opt.constantOf?).getD 0)
-        (fun y hy ↦ ?_) (fun e he ↦ ?_)]
-      · exact gateWitness_congr hval
-      · obtain ⟨x, hx, hxy⟩ := h1 y hy
-        obtain ⟨-, hx2⟩ := (mem_zip_map_self F (Gate.args g) x).mp hx
-        obtain ⟨c, hc, rfl⟩ := Option.map_eq_some_iff.mp hxy
-        rw [← hx2, hc]
-        rfl
-      · obtain ⟨y, hy, hxy⟩ :=
-          h2 (e, F e) ((mem_zip_map_self F (Gate.args g) (e, F e)).mpr ⟨he, rfl⟩)
-        obtain ⟨c, -, rfl⟩ := Option.map_eq_some_iff.mp hxy
-        exact ⟨c, hy⟩
-    rw [hout]
-    refine foldIdx_of_inv (Q := fun eqs : Array (Coefficients p) ↦ ∀ e ∈ eqs, evalCoeffs w e = 0)
-      (fun _ eqs ↦ ∀ e ∈ eqs, evalCoeffs w e = 0) (fun e he ↦ absurd he (Array.not_mem_empty e))
-      (fun i hi eqs heqs e he ↦ ?_) fun _ h ↦ h
+    rw [hout, gateWitness_congr hval]
+    refine foldIdx_inv (fun eqs : Array (Coefficients p) ↦ ∀ e ∈ eqs, evalCoeffs w e = 0)
+      (fun e he ↦ absurd he (Array.not_mem_empty e)) fun i hi eqs heqs e he ↦ ?_
     rcases Array.mem_push.mp he with he | rfl
     · exact heqs e he
     · have ht := hs i (size_gateWitness g val ▸ hi)
@@ -204,9 +163,8 @@ theorem _root_.Clap.Opt.UnionFind.WidthsSound.overlap [Fact p.Prime] {σ : HashC
     have hbefore := hw ids before hb
     refine ⟨?_, ?_⟩
     · dsimp only
-      refine foldIdx_of_inv (Q := fun eqs : Array (Coefficients p) ↦ ∀ e ∈ eqs, evalCoeffs w e = 0)
-        (fun _ eqs ↦ ∀ e ∈ eqs, evalCoeffs w e = 0) (fun e he ↦ absurd he (Array.not_mem_empty e))
-        (fun i hi eqs heqs ↦ ?_) fun _ h ↦ h
+      refine foldIdx_inv (fun eqs : Array (Coefficients p) ↦ ∀ e ∈ eqs, evalCoeffs w e = 0)
+        (fun e he ↦ absurd he (Array.not_mem_empty e)) fun i hi eqs heqs ↦ ?_
       obtain ⟨v₁, hv₁, hlt₁, hs₁⟩ := hbefore before[i] (Array.getElem_mem hi)
       rw [hids] at hv₁
       obtain rfl := (List.cons.inj hv₁).1
@@ -243,22 +201,6 @@ theorem _root_.Clap.Opt.UnionFind.WidthsSound.overlap [Fact p.Prime] {σ : HashC
         · exact (hw' ▸ hins) ids' before' h' x hx
 
 /-! ### The gate sweep -/
-
-/-- Folding `max m (r + 1)` over `l` from `m` gives at least `m`. -/
-theorem le_foldl_max_succ : ∀ (l : List ℕ) (m : ℕ), m ≤ l.foldl (fun m r ↦ max m (r + 1)) m
-  | [], _ => le_rfl
-  | a :: l, m => (le_max_left m (a + 1)).trans (le_foldl_max_succ l _)
-
-/-- Folding `max m (r + 1)` over `l` gives more than every member of `l`. -/
-theorem lt_foldl_max_succ : ∀ (l : List ℕ) (m r : ℕ), r ∈ l →
-    r < l.foldl (fun m r ↦ max m (r + 1)) m
-  | [], _, _, h => absurd h List.not_mem_nil
-  | a :: l, m, r, h => by
-    rw [List.foldl_cons]
-    rcases List.mem_cons.mp h with rfl | h
-    · exact Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le (Nat.lt_succ_self r) (le_max_right m (r + 1)))
-        (le_foldl_max_succ l _)
-    · exact lt_foldl_max_succ l _ r h
 
 /-- The id that `gateSweep` reads for node `r` is worth `r` when `r` is walked or past the heap. -/
 theorem _root_.Clap.Opt.UnionFind.KeysSound.nodeVal_getD [Fact p.Prime] {σ : HashConsSt p}
@@ -314,7 +256,7 @@ theorem _root_.Clap.Opt.UnionFind.Fixes.gateSweep [Fact p.Prime] {circuit : Circ
       nodeVal σ w (keys'.ids[r]?.getD (σ.size + r)) = val i r := by
     intro r hr'
     rw [hk'.nodeVal_getD ?_, hops i hi r hr']
-    have := lt_foldl_max_succ _ 0 r hr'
+    have := lt_foldl_max_key (fun r ↦ r) (fun m r ↦ max m (r + 1)) (fun _ _ ↦ rfl) 0 _ r hr'
     by_cases h : σ.size ≤ r
     · exact .inl h
     · exact .inr (by omega)
@@ -371,17 +313,8 @@ theorem fullWires_honestTrace_block [Fact p.Prime] {circuit : Circuit} {σ : Has
     fullWires (honestTrace circuit σ x.toArray) (Circuit.numVars (circuit.take i) n + 1 + t) =
       (gateWitness circuit[i] fun e ↦
         ([[traceStore x.toArray, σ, n|circuit.take i]ₑ.varStore, σ|e]).getD 0)[t]?.getD 0 := by
-  obtain ⟨rest, h⟩ := honestTrace_block (n := n) (x := x) (σ := σ) hi
-  have hsize : (honestTrace (circuit.take i) σ x.toArray).size =
-      Circuit.numVars (circuit.take i) n := by
-    rw [size_honestTrace, Vector.size_toArray]
-  have hlt : t < (gateWitness circuit[i]
-      fun e ↦ ([[traceStore x.toArray, σ, n|circuit.take i]ₑ.varStore, σ|e]).getD 0).size := by
-    rw [size_gateWitness]
-    exact ht
   rw [fullWires, if_neg (by omega), show Circuit.numVars (circuit.take i) n + 1 + t - 1 =
-    (honestTrace (circuit.take i) σ x.toArray).size + t by rw [hsize]; omega, h,
-    getElem?_append_mid _ _ _ hlt]
+    Circuit.numVars (circuit.take i) n + t by omega, getElem?_honestTrace_block hi ht]
 
 /-- On the honest trace and the heap of `toCs`, each operand of gate `i` has its model value. -/
 theorem nodeVal_honestTrace [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n : ℕ}
@@ -390,56 +323,12 @@ theorem nodeVal_honestTrace [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt 
     nodeVal (circuit.toCs σ n).σ (fullWires (honestTrace circuit σ x.toArray)) e =
       ([[traceStore x.toArray, σ, n|circuit.take i]ₑ.varStore, σ|e]).getD 0 := by
   obtain ⟨σs, rows, h0, hN, hrun, hmono, hmem⟩ := toCs_blocks circuit σ n
-  have hsize : ∀ i, (honestTrace (circuit.take i) σ x.toArray).size =
-      Circuit.numVars (circuit.take i) n := fun i ↦ by
-    rw [size_honestTrace, Vector.size_toArray]
-  have hout : ∀ j (hjs : j < circuit.size) t (ht : t < circuit[j].numAllocStep),
-      (honestTrace circuit σ x.toArray)[Circuit.numVars (circuit.take j) n +
-        outputOffset circuit[j] + t]? =
-        some (stepOutputs circuit[j]
-          fun e ↦ ([[traceStore x.toArray, σ, n|circuit.take j]ₑ.varStore, σ|e]).getD 0)[t] := by
-    intro j hjs t ht
-    obtain ⟨rest, h⟩ := honestTrace_block (x := x) (σ := σ) hjs
-    have hlt : outputOffset circuit[j] + t < (gateWitness circuit[j]
-        fun e ↦ ([[traceStore x.toArray, σ, n|circuit.take j]ₑ.varStore, σ|e]).getD 0).size := by
-      have := outputOffset_add_le circuit[j]
-      rw [size_gateWitness]
-      omega
-    rw [h, ← hsize j, Nat.add_assoc, getElem?_append_mid _ _ _ hlt, gateWitness_output _ _ ht]
-  have hxT : ∀ i (hi : i < n), (honestTrace circuit σ x.toArray)[i]? = some x[i] := fun i hi ↦ by
-    rw [honestTrace_inputs _ _ _ (by rw [Vector.size_toArray]; exact hi)]
-    simp only [Vector.size_toArray, hi, getElem?_pos, Vector.getElem_toArray]
   have hx0 : MonotonicExt (remapVars (offsetIdx circuit) n σ) (circuit.toCs σ n).σ := by
     rw [← h0, ← hN]
     exact hmono 0 circuit.size (Nat.zero_le _) le_rfl
-  have hop := operandsEval_of_varStore hr hi
-    (varStore_take hr hxT hi.le fun j _ hjs t ht ↦ hout j hjs t ht) hx0
-  refine nodeVal_of_eval (fun s y hs ↦ ?_) e _ (hop e he).2
+  refine nodeVal_of_eval (fun s y hs ↦ ?_) e _ (operandsEval_honestTrace hr x hi hx0 e he).2
   rw [getElem?_traceStore] at hs
   simp only [fullWires, Nat.add_eq_zero_iff, one_ne_zero, and_false, ↓reduceIte,
     add_tsub_cancel_right, hs, Option.getD_some]
-
-/-- When the model accepts `x` each gate's step constraint holds on the model's operand values. -/
-theorem stepConstraint_of_model {circuit : Circuit} {σ : HashConsSt p} {n : ℕ}
-    {x : Vector (ZMod p) n} (hc : [traceStore x.toArray, σ, n|circuit]ₑ.constraints) {i : ℕ}
-    (hi : i < circuit.size) :
-    stepConstraint circuit[i]
-      fun e ↦ ([[traceStore x.toArray, σ, n|circuit.take i]ₑ.varStore, σ|e]).getD 0 := by
-  have h1 := constraints_take_of_le (Nat.succ_le_of_lt hi) le_rfl (by rw [take_size_eq]; exact hc)
-  rw [take_succ_eq_push hi, eval_push] at h1
-  exact (EvalSt.constraints_step_iff.mp h1).2.2
-
-/-- When the model accepts `x`, `gateSweep` keeps `Fixes` on the honest trace of `x`. -/
-theorem fixes_gateSweep_honest [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n : ℕ}
-    (hr : circuit.ReadsAllocated σ n) {x : Vector (ZMod p) n}
-    (hc : [traceStore x.toArray, σ, n|circuit]ₑ.constraints) {θ : Opt.UnionFind.Subst p}
-    (hθ : Opt.UnionFind.Fixes (fullWires (honestTrace circuit σ x.toArray)) θ.forms) :
-    Opt.UnionFind.Fixes (fullWires (honestTrace circuit σ x.toArray))
-      (Opt.UnionFind.gateSweep circuit (circuit.toCs σ n).σ n θ).1.forms :=
-  Opt.UnionFind.Fixes.gateSweep (if_pos rfl)
-    (fun i e ↦ ([[traceStore x.toArray, σ, n|circuit.take i]ₑ.varStore, σ|e]).getD 0)
-    (fun _ hi _ he ↦ nodeVal_honestTrace hr x hi he)
-    (fun _ hi _ ht ↦ fullWires_honestTrace_block x hi ht)
-    (fun _ hi ↦ stepConstraint_of_model hc hi) hθ
 
 end Clap.SoundComplete

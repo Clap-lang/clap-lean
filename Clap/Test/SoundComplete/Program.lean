@@ -13,8 +13,6 @@ open Clap.SoundComplete Clap.Serialize Clap.Lang HashConsM
 
 variable {p : ℕ}
 
-instance [Fact p.Prime] : p.AtLeastTwo := ⟨(Fact.out : p.Prime).two_le⟩
-
 /-! ### `rangeCheckedLessThanProgram` -/
 
 section RangeCheckedLessThan

@@ -37,6 +37,20 @@ theorem foldRange_and_iff (lo hi : ℕ) (f : ℕ → Bool) :
   rw [foldRange_go_and hi f _ lo true rfl]
   simp
 
+/-- An and-loop over the entries of an array is true exactly when its test holds at each entry. -/
+theorem foldRange_and_getElem?_iff {α : Type} (a : Array α) (f : α → Bool) :
+    Opt.foldRange 0 a.size true (fun ok i ↦ ok && a[i]?.all f) = true ↔ ∀ x ∈ a, f x = true := by
+  rw [foldRange_and_iff, Array.forall_mem_iff_forall_getElem]
+  simp only [Nat.zero_le, true_implies]
+  exact forall₂_congr fun i hi ↦ by rw [Array.getElem?_eq_getElem hi, Option.all_some]
+
+/-- The same loop when it reads each entry with `a[i]!`. -/
+theorem foldRange_and_getElem!_iff {α : Type} [Inhabited α] (a : Array α) (f : α → Bool) :
+    Opt.foldRange 0 a.size true (fun ok i ↦ ok && f a[i]!) = true ↔ ∀ x ∈ a, f x = true := by
+  rw [foldRange_and_iff, Array.forall_mem_iff_forall_getElem]
+  simp only [Nat.zero_le, true_implies]
+  exact forall₂_congr fun i hi ↦ by rw [getElem!_pos a i hi]
+
 /-! ### Mirrors -/
 
 /-- `RowsHold`, evaluating each row on its own. -/
@@ -45,27 +59,19 @@ def rowsHoldB (Γ : VarStore p) (σ : HashConsSt p) (rows : Array ExprRef) : Boo
 
 theorem rowsHoldB_iff {Γ : VarStore p} {σ : HashConsSt p} {rows : Array ExprRef} :
     rowsHoldB Γ σ rows = true ↔ RowsHold Γ σ rows := by
-  rw [rowsHoldB, foldRange_and_iff]
-  simp only [beq_iff_eq, Nat.zero_le, true_implies]
-  constructor
-  · intro h c hc
-    obtain ⟨i, hi, rfl⟩ := Array.mem_iff_getElem.mp hc
-    have := h i hi
-    rwa [getElem!_pos rows i hi] at this
-  · intro h i hi
-    rw [getElem!_pos rows i hi]
-    exact h _ (Array.getElem_mem hi)
+  rw [rowsHoldB, foldRange_and_getElem!_iff rows fun c ↦ [Γ, σ|c] == some 0]
+  simp only [beq_iff_eq, RowsHold]
 
 /-- `RowsHold`, reading every row from one cache over the whole heap. -/
 def rowsHoldFastB (Γ : VarStore p) (σ : HashConsSt p) (rows : Array ExprRef) : Bool :=
   let cache := Expr.evalWithCache Γ #[] ⦃σ.size - 1, σ⦄
   Opt.foldRange 0 rows.size true fun ok i ↦ ok && (cache[rows[i]!]? == some (some 0))
 
-theorem rowsHoldFastB_eq {Γ : VarStore p} {σ : HashConsSt p} (hσ : 0 < σ.size)
-    (rows : Array ExprRef) : rowsHoldFastB Γ σ rows = rowsHoldB Γ σ rows := by
+theorem rowsHoldFastB_eq {Γ : VarStore p} {σ : HashConsSt p} (rows : Array ExprRef) :
+    rowsHoldFastB Γ σ rows = rowsHoldB Γ σ rows := by
   have key : ∀ c, ((Expr.evalWithCache Γ #[] ⦃σ.size - 1, σ⦄)[c]? == some (some 0)) =
       ([Γ, σ|c] == some 0) := fun c ↦ by
-    rw [getElem?_evalWithCache_last hσ]
+    rw [getElem?_evalWithCache_last]
     split
     · simp
     · rename_i hc
@@ -73,9 +79,9 @@ theorem rowsHoldFastB_eq {Γ : VarStore p} {σ : HashConsSt p} (hσ : 0 < σ.siz
       rfl
   simp only [rowsHoldFastB, rowsHoldB, key]
 
-theorem rowsHoldFastB_iff {Γ : VarStore p} {σ : HashConsSt p} (hσ : 0 < σ.size)
-    {rows : Array ExprRef} : rowsHoldFastB Γ σ rows = true ↔ RowsHold Γ σ rows := by
-  rw [rowsHoldFastB_eq hσ, rowsHoldB_iff]
+theorem rowsHoldFastB_iff {Γ : VarStore p} {σ : HashConsSt p} {rows : Array ExprRef} :
+    rowsHoldFastB Γ σ rows = true ↔ RowsHold Γ σ rows := by
+  rw [rowsHoldFastB_eq, rowsHoldB_iff]
 
 /-- `SlotsHold`. -/
 def slotsHoldB (Γ : VarStore p) (s : ℕ) (vs : Array (ZMod p)) : Bool :=
@@ -101,17 +107,10 @@ def operandsEvalB (Γ : VarStore p) (σ : HashConsSt p) (g : Gate) (val : ExprRe
 
 theorem operandsEvalB_iff {Γ : VarStore p} {σ : HashConsSt p} {g : Gate} {val : ExprRef → ZMod p} :
     operandsEvalB Γ σ g val = true ↔ OperandsEval Γ σ g val := by
-  rw [operandsEvalB, foldRange_and_iff]
-  simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, Nat.zero_le, true_implies,
-    OperandsEval, HasVal]
-  constructor
-  · intro h e he
-    obtain ⟨i, hi, rfl⟩ := Array.mem_iff_getElem.mp (List.mem_toArray.mpr he)
-    have := h i hi
-    rwa [getElem!_pos _ i hi] at this
-  · intro h i hi
-    rw [getElem!_pos _ i hi]
-    exact h _ (List.mem_toArray.mp (Array.getElem_mem hi))
+  rw [operandsEvalB,
+    foldRange_and_getElem!_iff _ fun e ↦ decide (e < σ.size) && ([Γ, σ|e] == some (val e))]
+  simp only [List.mem_toArray, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, OperandsEval,
+    HasVal]
 
 local instance instDecidableStepConstraint (g : Gate) (val : ExprRef → ZMod p) :
     Decidable (stepConstraint g val) := by
@@ -138,9 +137,9 @@ def gateSoundB (Γ : VarStore p) (σ σ' : HashConsSt p) (s : ℕ) (g : Gate) (v
   !operandsEvalB Γ σ g val || !rowsHoldFastB Γ σ' rows || stepHoldsB Γ s g val
 
 theorem gateSoundB_iff {Γ : VarStore p} {σ σ' : HashConsSt p} {s : ℕ} {g : Gate}
-    {val : ExprRef → ZMod p} {rows : Array ExprRef} (hσ' : 0 < σ'.size) :
+    {val : ExprRef → ZMod p} {rows : Array ExprRef} :
     gateSoundB Γ σ σ' s g val rows = true ↔ GateSound Γ σ σ' s g val rows := by
-  rw [GateSound, ← operandsEvalB_iff, ← rowsHoldFastB_iff hσ', ← stepHoldsB_iff, gateSoundB]
+  rw [GateSound, ← operandsEvalB_iff, ← rowsHoldFastB_iff, ← stepHoldsB_iff, gateSoundB]
   cases operandsEvalB Γ σ g val <;> cases rowsHoldFastB Γ σ' rows <;> simp
 
 /-- `GateComplete`. -/
@@ -150,10 +149,10 @@ def gateCompleteB [Fact p.Prime] (Γ : VarStore p) (σ σ' : HashConsSt p) (s : 
     !slotsHoldB Γ s (gateWitness g val) || rowsHoldFastB Γ σ' rows
 
 theorem gateCompleteB_iff [Fact p.Prime] {Γ : VarStore p} {σ σ' : HashConsSt p} {s : ℕ} {g : Gate}
-    {val : ExprRef → ZMod p} {rows : Array ExprRef} (hσ' : 0 < σ'.size) :
+    {val : ExprRef → ZMod p} {rows : Array ExprRef} :
     gateCompleteB Γ σ σ' s g val rows = true ↔ GateComplete Γ σ σ' s g val rows := by
   rw [GateComplete, ← operandsEvalB_iff, ← decide_eq_true_iff (p := stepConstraint g val),
-    ← slotsHoldB_iff, ← rowsHoldFastB_iff hσ', gateCompleteB]
+    ← slotsHoldB_iff, ← rowsHoldFastB_iff, gateCompleteB]
   cases operandsEvalB Γ σ g val <;> cases decide (stepConstraint g val) <;>
     cases slotsHoldB Γ s (gateWitness g val) <;> simp
 

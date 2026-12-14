@@ -121,13 +121,9 @@ theorem honest_carries [Fact p.Prime] {w k : ℕ}
       vpoly a * vpoly b - vpoly p' * vpoly q - vpoly r)
     (c : ℕ → ZMod p)
     (hc : ∀ i, c i = (WitnessGenerator.carry w ((List.range (2 * k - 1)).map t) 0).getD i 0) :
-    (∀ i < 2 * k - 1 - 1, (if i = 0 then t i else t i + c (i - 1)) = 2 ^ w * c i) ∧
-      (∀ i < 2 * k - 1 - 1, (c i + ((2 * k - 1 : ℕ) : ZMod p) * 2 ^ (w + 1)).val <
-        2 ^ (w + Nat.clog 2 (2 * k - 1) + 2)) ∧
-      t (2 * k - 1 - 1) + (if 2 * k - 1 = 1 then 0 else c (2 * k - 1 - 2)) = 0 := by
+    CarriesHold w (2 * k - 1) t c := by
   have h2 := zmod_two_pow_ne_zero (p := p) (w := w) ((Nat.pow_lt_pow_right (by norm_num)
     (show w < 2 * w + Nat.clog 2 (2 * k - 1) + 4 by omega)).trans_le hp)
-  have heq := carry_heq h2 t c hc
-  exact ⟨heq, carry_rows_of_divMod hp hk a b p' q r ha hb hp' hq hr hdiv t c ht heq⟩
+  exact carry_rows_of_divMod hp hk a b p' q r ha hb hp' hq hr hdiv t c ht (carry_heq h2 t c hc)
 
 end Clap.SoundComplete

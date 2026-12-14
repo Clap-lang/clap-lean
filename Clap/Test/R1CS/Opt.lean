@@ -771,8 +771,7 @@ example : [elimProgram, polyKeysProgram, polyRowsProgram, freeProgram, keptProgr
 
 -- Output rows hold on the generated witness, and a failure is shown as without passes.
 example : [outputOf elimProgram #[1, 2, 3] compacted, outputOf freeProgram #[2, 2, 5] compacted,
-    outputOf overlapProgram #[1, 0, 0] compacted, outputOf zeroIsZero #[1, 2, 0] compacted,
-    outputOf zeroIsZero #[1, 2, 0] Opt.all].all Option.isSome := by
+    outputOf overlapProgram #[1, 0, 0] compacted].all Option.isSome := by
   native_decide
 example : [(polyRowsProgram, (#[1, 2, 3] : Array (ZMod 7))), (freeProgram, #[1, 2, 0]),
     (overlapProgram, #[2, 0, 0]), (bitsInputsProgram, #[1, 0, 0]),

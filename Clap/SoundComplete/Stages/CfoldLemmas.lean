@@ -10,15 +10,6 @@ variable {p : ℕ}
 
 /-! ### Values of nodes -/
 
-/-- `f <$> a <*> b` is `some v` exactly when `a` and `b` hold values that `f` takes to `v`. -/
-theorem seq_map_eq_some_iff {f : ZMod p → ZMod p → ZMod p} {a b : Option (ZMod p)} {v : ZMod p} :
-    f <$> a <*> b = some v ↔ ∃ x y, a = some x ∧ b = some y ∧ f x y = v := by
-  cases a <;> cases b <;>
-    simp only [Option.map_eq_map, Option.map_none, Option.map_some, Option.seq_some, reduceCtorEq,
-      Option.some.injEq, false_and, and_false, and_self, exists_const, iff_false, exists_and_left,
-      ↓existsAndEq, true_and, exists_eq_left'] <;>
-    intro h <;> cases h
-
 /-- A constant node is worth its constant under every store. -/
 theorem eval_of_getElem?_c {Γ : VarStore p} {σ : HashConsSt p} {r : ExprRef} {k : ZMod p}
     (h : σ.exprs[r]? = some (.c k)) : [Γ, σ|r] = some k := by
@@ -36,7 +27,7 @@ theorem eval_binary_eq_some [Fact p.Prime] {Γ : VarStore p} {σ : HashConsSt p}
     (hl : l < σ.size) (hr : r < σ.size) (h : [Γ, σ|i] = some x) :
     ∃ a b, [Γ, σ|l] = some a ∧ [Γ, σ|r] = some b ∧ Opt.Cfold.apply op a b = x := by
   rw [eval_binary (σ := σ) (va := [Γ, σ|l]) (vb := [Γ, σ|r]) ⟨hl, rfl⟩ ⟨hr, rfl⟩
-    (MonotonicExt.refl σ) hi hd, seq_map_eq_some_iff] at h
+    (MonotonicExt.refl σ) hi hd, ← Option.map₂_def, Option.map₂_eq_some_iff] at h
   obtain ⟨a, b, ha, hb, rfl⟩ := h
   exact ⟨a, b, ha, hb, by cases op <;> rfl⟩
 
@@ -162,20 +153,11 @@ theorem _root_.Clap.Opt.Cfold.foldHeap_spec [Fact p.Prime] (σ : HashConsSt p) :
       · dsimp only
         rcases hm : (HashConsM.mkConstant k).run heap with ⟨ref, heap'⟩
         dsimp only
-        have hx : MonotonicExt heap heap' := by
-          have := HashConsM.isPrefixOf_of_wellFormed (σ := heap)
-            (HashConsM.wellFormed_mkConstant (c := k))
-          rw [HashConsM.getHashConsState, hm] at this
-          exact this
-        have href : ref < heap'.size := by
-          have := HashConsM.getResult_lt_getHashConsState_size_mkConstant (σ := heap) (c := k)
-          rw [HashConsM.getResult, HashConsM.getHashConsState, hm] at this
-          exact this
-        refine ⟨Array.size_push .., h.push hx href fun Γ x hv ↦ ?_⟩
+        have hs := fun Γ ↦ (spec_mkConstant Γ k heap).of_run hm
+        refine ⟨Array.size_push .., h.push (hs ∅).1 (hs ∅).2.1 fun Γ x hv ↦ ?_⟩
         obtain ⟨a, b, ha, hb, rfl⟩ := hops Γ x hv
-        have hk := (spec_mkConstant Γ k heap).2.2
-        rw [hm] at hk
-        rw [hk, Opt.Cfold.apply_of_rule_eq_const (eq_of_getElem?_c ha) (eq_of_getElem?_c hb) hrule]
+        rw [(hs Γ).2.2,
+          Opt.Cfold.apply_of_rule_eq_const (eq_of_getElem?_c ha) (eq_of_getElem?_c hb) hrule]
       · dsimp only
         refine ⟨Array.size_push .., h.push (MonotonicExt.refl heap) (h.lt l hl) fun Γ x hv ↦ ?_⟩
         obtain ⟨a, b, ha, hb, rfl⟩ := hops Γ x hv
@@ -191,11 +173,10 @@ theorem _root_.Clap.Opt.Cfold.foldHeap_spec [Fact p.Prime] (σ : HashConsSt p) :
             fun Γ x hv ↦ ?_⟩
           rw [eval_eq_some_of_wellFormed_of_isPrefixOf (result := refs.size) hi h.ext]
           exact hv
-        · have hs := spec_saveExpr_binary (op := op) (h.lt l hl) (h.lt r hr)
-          rcases hm : (HashConsM.saveExpr (.binary_op refs[l] refs[r] op)).run heap with
+        · rcases hm : (HashConsM.saveExpr (.binary_op refs[l] refs[r] op)).run heap with
             ⟨ref, heap'⟩
-          rw [MonotonicSpec, hm] at hs
-          dsimp only at hs ⊢
+          have hs := (spec_saveExpr_binary (op := op) (h.lt l hl) (h.lt r hr)).of_run hm
+          dsimp only
           refine ⟨Array.size_push .., h.push hs.1 hs.2.1 fun Γ x hv ↦ ?_⟩
           obtain ⟨a, b, ha, hb, rfl⟩ := hops Γ x hv
           exact hs.2.2 Γ a b ha hb
@@ -204,54 +185,5 @@ theorem _root_.Clap.Opt.Cfold.foldHeap_spec [Fact p.Prime] (σ : HashConsSt p) :
         fun Γ x hv ↦ ?_⟩
       rw [eval_eq_some_of_wellFormed_of_isPrefixOf (result := refs.size) hi h.ext]
       exact hv
-
-/-! ### The pass -/
-
-/-- `b` is in `mapLoop as f` exactly when it is `f a` for some `a` in `as`. -/
-theorem _root_.Clap.Opt.mem_mapLoop {α β : Type} {as : Array α} {f : α → β} {b : β} :
-    b ∈ Opt.mapLoop as f ↔ ∃ a ∈ as, f a = b := by
-  have h := Opt.foldIdx_induction (as := as) (init := (.emptyWithCapacity as.size : Array β))
-    (f := fun out a _ ↦ out.push (f a)) (fun i out ↦ out.toList = (as.toList.take i).map f)
-    (by simp only [Array.emptyWithCapacity_eq, Array.toList_empty, List.take_zero, List.map_nil])
-    fun i hi out hout ↦ by
-      simp only [Array.toList_push, hout, List.map_take, List.take_add_one, Array.length_toList,
-        hi, getElem?_pos, Array.getElem_toList, Option.toList_some, List.map_append, List.map_cons,
-        List.map_nil]
-  rw [Opt.mapLoop, ← Array.mem_toList_iff, h,
-    List.take_of_length_le (by simp only [Array.length_toList, Std.le_refl]), List.mem_map]
-  simp only [Array.mem_toList_iff]
-
-/-- When the assertions read slots of `T`, `run` keeps the system's satisfaction on `T`. -/
-theorem _root_.Clap.Opt.Cfold.run_sat [Fact p.Prime] {cs : ConstraintSystem p}
-    {T : Array (ZMod p)} (h : cs.VarsBelow T.size) : (Opt.Cfold.run cs).1.Sat T ↔ cs.Sat T := by
-  unfold Opt.Cfold.run
-  dsimp only
-  split_ifs
-  · obtain ⟨hsize, hinv⟩ := Opt.Cfold.foldHeap_spec cs.σ
-    rcases hf : Opt.Cfold.foldHeap cs.σ with ⟨refs, heap, origins⟩
-    rw [hf] at hsize hinv
-    dsimp only at hsize hinv ⊢
-    unfold ConstraintSystem.Sat
-    have key : ∀ e ∈ cs.eq0s,
-        [traceStore T, heap|refs[e]?.getD 0] = [traceStore T, cs.σ|e] := by
-      intro e he
-      obtain ⟨hlt, hvars⟩ := h e he
-      have hsome : ([traceStore T, cs.σ|e]).isSome := by
-        rw [eval_isSome_iff hlt]
-        intro v hv
-        exact mem_traceStore_iff.mpr (hvars hv)
-      obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp hsome
-      have he' : e < refs.size := by rw [hsize]; exact hlt
-      rw [Array.getElem?_eq_getElem he', Option.getD_some, hx]
-      exact hinv.value _ e he' x hx
-    constructor
-    · intro hs e he
-      rw [← key e he]
-      exact hs _ (Opt.mem_mapLoop.mpr ⟨e, he, rfl⟩)
-    · intro hs e' he'
-      obtain ⟨e, he, rfl⟩ := Opt.mem_mapLoop.mp he'
-      rw [key e he]
-      exact hs e he
-  · exact Iff.rfl
 
 end Clap.SoundComplete

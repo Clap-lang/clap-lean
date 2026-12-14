@@ -4,21 +4,13 @@ import Clap.SoundComplete.Gates.IsZero
 import Clap.SoundComplete.Gates.Num2bits
 import Clap.SoundComplete.Gates.FpMul
 import Clap.Compiler.Opt.UnionFind
+import Clap.SoundComplete.Loops
 
 namespace Clap.SoundComplete
 
 open WitnessGenerator (fillCache runStep)
 
 variable {p : ℕ}
-
-/-- A loop whose body yields at every element returns its start value. -/
-theorem forIn_eq_pure {m : Type → Type} [Monad m] [LawfulMonad m] {α β : Type} (b : β)
-    (f : α → β → m (ForInStep β)) :
-    ∀ l : List α, (∀ x ∈ l, f x b = pure (.yield b)) → forIn l b f = pure b
-  | [], _ => rfl
-  | x :: l, h => by
-    rw [List.forIn_cons, h x (by simp), pure_bind]
-    exact forIn_eq_pure b f l fun y hy ↦ h y (by simp [hy])
 
 /-- Reading the heap and then running `k` runs `k` on that heap. -/
 theorem run_get_bind {α : Type} (k : HashConsSt p → ExceptT String (HashConsM p) α)
@@ -89,16 +81,6 @@ theorem runStep_witness {cache : ValueCache p} {done i : ℕ} {trace : Array (ZM
 /-! ### unionFind's constants -/
 
 omit [Fact p.Prime] in
-/-- Seeding a cache keeps its size. -/
-theorem size_seed (f : ValueCache p → ExprRef × ZMod p → ValueCache p)
-    (hf : ∀ c r v, f c (r, v) = c.set! r (some v)) :
-    ∀ (values : List (ExprRef × ZMod p)) (c : ValueCache p), (values.foldl f c).size = c.size
-  | [], _ => rfl
-  | (r, v) :: values, c => by
-    rw [List.foldl_cons, size_seed f hf values, hf, Array.set!_eq_setIfInBounds,
-      Array.size_setIfInBounds]
-
-omit [Fact p.Prime] in
 /-- A seeded ref holds the value it was seeded with. -/
 theorem getElem?_seed (f : ValueCache p → ExprRef × ZMod p → ValueCache p)
     (hf : ∀ c r v, f c (r, v) = c.set! r (some v)) {e : ExprRef} {u : ZMod p} :
@@ -128,25 +110,10 @@ theorem getElem?_seed (f : ValueCache p → ExprRef × ZMod p → ValueCache p)
         · exact h
 
 omit [Fact p.Prime] in
-theorem le_foldl_max (f : ℕ → ExprRef × ZMod p → ℕ) (hf : ∀ m r v, f m (r, v) = max m (r + 1)) :
-    ∀ (m : ℕ) (values : List (ExprRef × ZMod p)), m ≤ values.foldl f m
-  | _, [] => Nat.le_refl _
-  | m, (r, v) :: values => by
-    rw [List.foldl_cons]
-    exact Nat.le_trans (by rw [hf]; exact Nat.le_max_left _ _) (le_foldl_max f hf _ values)
-
-omit [Fact p.Prime] in
 theorem lt_foldl_max (f : ℕ → ExprRef × ZMod p → ℕ) (hf : ∀ m r v, f m (r, v) = max m (r + 1)) :
     ∀ (m : ℕ) (values : List (ExprRef × ZMod p)) (x : ExprRef × ZMod p), x ∈ values →
-      x.1 < values.foldl f m
-  | _, [], _, hx => absurd hx List.not_mem_nil
-  | m, (r, v) :: values, x, hx => by
-    rw [List.foldl_cons]
-    rcases List.mem_cons.mp hx with rfl | hx
-    · refine Nat.lt_of_lt_of_le ?_ (le_foldl_max f hf _ values)
-      rw [hf]
-      exact Nat.lt_of_lt_of_le (Nat.lt_succ_self r) (Nat.le_max_right _ _)
-    · exact lt_foldl_max f hf _ values x hx
+      x.1 < values.foldl f m :=
+  lt_foldl_max_key Prod.fst f fun m x ↦ hf m x.1 x.2
 
 /-- unionFind's step on constant operands gives the gate's witness. -/
 theorem evalGate_eq_gateWitness {g : Gate} {values : List (ExprRef × ZMod p)}

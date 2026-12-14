@@ -37,13 +37,10 @@ theorem eq0_complete [Fact p.Prime]
 
 /-- extends the heap and takes no slots, and its row reads only the operand. -/
 theorem eq0_valid (hrun : (ConstraintSystem.eq0 #[] s e).run σ = ((rows, s'), σ')) :
-    MonotonicExt σ σ' ∧ s' = s + ConstraintSystem.gateSlots (.eq0 e) ∧
-      ((∀ x ∈ Gate.args (.eq0 e), x < σ.size) →
-        (∀ c ∈ rows, c < σ'.size) ∧ ∀ c ∈ rows, ∀ x ∈ ⦃c, σ'⦄.varSet,
-          (s ≤ x ∧ x < s + ConstraintSystem.gateSlots (.eq0 e)) ∨
-            ∃ a ∈ Gate.args (.eq0 e), x ∈ ⦃a, σ⦄.varSet) := by
+    GateValid σ σ' s s' (.eq0 e) rows := by
   obtain ⟨rfl, rfl, rfl⟩ := eq0_of_run hrun
-  refine ⟨MonotonicExt.refl _, rfl, fun hrefs ↦ valid_of_varsIn fun c hc ↦ ?_⟩
+  refine ⟨MonotonicExt.refl _, rfl, fun hrefs ↦
+    valid_of_varsIn Array.empty_append.symm fun c hc ↦ ?_⟩
   obtain rfl : c = e := by simpa using hc
   exact varsIn_operand (by simp [Gate.args])
     (hrefs c (by simp [Gate.args]))

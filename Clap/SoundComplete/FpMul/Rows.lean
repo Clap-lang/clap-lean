@@ -561,17 +561,15 @@ end Values
 /-! ### Growth of the heap -/
 
 /-- `allocUnchecked` extends the heap. -/
-theorem wellFormed_allocUnchecked {n m : ℕ} {σ : HashConsSt p} :
-    (allocUnchecked (p := p) n m).wellFormed σ := by
-  suffices h : MonotonicSpec (allocUnchecked (p := p) n m) σ fun _ _ ↦ True from h.1
+theorem spec_allocUnchecked_ext {n m : ℕ} {σ : HashConsSt p} :
+    MonotonicSpec (allocUnchecked (p := p) n m) σ fun _ _ ↦ True := by
   unfold allocUnchecked
   exact (MonotonicSpec.ofFnM (R := fun _ _ _ ↦ True) (fun _ _ _ _ _ _ ↦ trivial) _
     (fun _ _ ↦ MonotonicSpec.of_wellFormed wellFormed_mkVar) σ).bind fun _ _ _ _ ↦ .pure trivial
 
 /-- `rangeCheckVec` extends the heap. -/
-theorem wellFormed_rangeCheckVec {k : ℕ} {cs : Array ExprRef} {n w : ℕ} {vec : Vector ExprRef k}
-    {σ : HashConsSt p} : (rangeCheckVec cs n w vec).wellFormed σ := by
-  suffices h : MonotonicSpec (rangeCheckVec cs n w vec) σ fun _ _ ↦ True from h.1
+theorem spec_rangeCheckVec_ext {k : ℕ} {cs : Array ExprRef} {n w : ℕ} {vec : Vector ExprRef k}
+    {σ : HashConsSt p} : MonotonicSpec (rangeCheckVec cs n w vec) σ fun _ _ ↦ True := by
   unfold rangeCheckVec
   rw [← Vector.foldrM_toList]
   refine MonotonicSpec.foldrM (P := fun _ _ ↦ True) (fun _ _ _ ↦ True) (fun _ _ _ _ _ ↦ trivial)
@@ -582,34 +580,31 @@ theorem wellFormed_rangeCheckVec {k : ℕ} {cs : Array ExprRef} {n w : ℕ} {vec
     exact .pure trivial
 
 /-- `rangeCheckInputs` extends the heap. -/
-theorem wellFormed_rangeCheckInputs {k : ℕ} {cs : Array ExprRef} {n w : ℕ}
+theorem spec_rangeCheckInputs_ext {k : ℕ} {cs : Array ExprRef} {n w : ℕ}
     {a b p' : Vector ExprRef k} {σ : HashConsSt p} :
-    (rangeCheckInputs cs n w a b p').wellFormed σ := by
-  suffices h : MonotonicSpec (rangeCheckInputs cs n w a b p') σ fun _ _ ↦ True from h.1
+    MonotonicSpec (rangeCheckInputs cs n w a b p') σ fun _ _ ↦ True := by
   unfold rangeCheckInputs
-  refine (MonotonicSpec.of_wellFormed wellFormed_rangeCheckVec).bind fun _ r₁ _ _ ↦ ?_
+  refine spec_rangeCheckVec_ext.bind fun _ r₁ _ _ ↦ ?_
   rcases r₁ with ⟨_, _⟩
-  refine (MonotonicSpec.of_wellFormed wellFormed_rangeCheckVec).bind fun _ r₂ _ _ ↦ ?_
+  refine spec_rangeCheckVec_ext.bind fun _ r₂ _ _ ↦ ?_
   rcases r₂ with ⟨_, _⟩
-  refine (MonotonicSpec.of_wellFormed wellFormed_rangeCheckVec).bind fun _ r₃ _ _ ↦ ?_
+  refine spec_rangeCheckVec_ext.bind fun _ r₃ _ _ ↦ ?_
   rcases r₃ with ⟨_, _⟩
   exact .pure trivial
 
 /-- `allocRangeChecked` extends the heap. -/
-theorem wellFormed_allocRangeChecked {cs : Array ExprRef} {n k w : ℕ} {σ : HashConsSt p} :
-    (allocRangeChecked cs n k w).wellFormed σ := by
-  suffices h : MonotonicSpec (allocRangeChecked cs n k w) σ fun _ _ ↦ True from h.1
+theorem spec_allocRangeChecked_ext {cs : Array ExprRef} {n k w : ℕ} {σ : HashConsSt p} :
+    MonotonicSpec (allocRangeChecked cs n k w) σ fun _ _ ↦ True := by
   unfold allocRangeChecked
-  refine (MonotonicSpec.of_wellFormed wellFormed_allocUnchecked).bind fun _ r₁ _ _ ↦ ?_
+  refine spec_allocUnchecked_ext.bind fun _ r₁ _ _ ↦ ?_
   rcases r₁ with ⟨_, _⟩
-  refine (MonotonicSpec.of_wellFormed wellFormed_rangeCheckVec).bind fun _ r₂ _ _ ↦ ?_
+  refine spec_rangeCheckVec_ext.bind fun _ r₂ _ _ ↦ ?_
   rcases r₂ with ⟨_, _⟩
   exact .pure trivial
 
 /-- `evalPoly` extends the heap. -/
-theorem wellFormed_evalPoly {k : ℕ} {coeffs : Vector ExprRef k} {x : ZMod p} {σ : HashConsSt p} :
-    (evalPoly coeffs x).wellFormed σ := by
-  suffices h : MonotonicSpec (evalPoly coeffs x) σ fun _ _ ↦ True from h.1
+theorem spec_evalPoly_ext {k : ℕ} {coeffs : Vector ExprRef k} {x : ZMod p} {σ : HashConsSt p} :
+    MonotonicSpec (evalPoly coeffs x) σ fun _ _ ↦ True := by
   unfold evalPoly
   exact (MonotonicSpec.of_wellFormed wellFormed_mkConstant).bind fun σ₁ _ _ _ ↦
     MonotonicSpec.foldrM (P := fun _ _ ↦ True) (fun _ _ _ ↦ True) (fun _ _ _ _ _ ↦ trivial)
@@ -618,11 +613,10 @@ theorem wellFormed_evalPoly {k : ℕ} {coeffs : Vector ExprRef k} {x : ZMod p} {
           MonotonicSpec.of_wellFormed wellFormed_mkAdd) _ _ σ₁ (fun _ _ ↦ trivial) trivial
 
 /-- `polyMult` extends the heap. -/
-theorem wellFormed_polyMult {k : ℕ} {cs : Array ExprRef} {n : ℕ} {a b : Vector ExprRef k}
-    {σ : HashConsSt p} : (polyMult cs n a b).wellFormed σ := by
-  suffices h : MonotonicSpec (polyMult cs n a b) σ fun _ _ ↦ True from h.1
+theorem spec_polyMult_ext {k : ℕ} {cs : Array ExprRef} {n : ℕ} {a b : Vector ExprRef k}
+    {σ : HashConsSt p} : MonotonicSpec (polyMult cs n a b) σ fun _ _ ↦ True := by
   unfold polyMult assertPolyEqProd
-  refine (MonotonicSpec.of_wellFormed wellFormed_allocUnchecked).bind fun σ₁ r₁ _ _ ↦ ?_
+  refine spec_allocUnchecked_ext.bind fun σ₁ r₁ _ _ ↦ ?_
   rcases r₁ with ⟨_, _⟩
   dsimp only
   rw [Array.mapM_eq_mapM_toList]
@@ -630,38 +624,37 @@ theorem wellFormed_polyMult {k : ℕ} {cs : Array ExprRef} {n : ℕ} {a b : Vect
     (MonotonicSpec.map ((MonotonicSpec.mapM (P := fun _ _ ↦ True) (R := fun _ _ _ ↦ True)
       (fun _ _ _ _ _ ↦ trivial) (fun _ _ _ _ _ _ ↦ trivial) (fun _ _ _ ↦ ?_) _ σ₁
       fun _ _ ↦ trivial).imp fun _ _ _ _ ↦ trivial)) fun _ _ _ _ ↦ .pure trivial
-  exact (MonotonicSpec.of_wellFormed wellFormed_evalPoly).bind fun _ _ _ _ ↦
-    (MonotonicSpec.of_wellFormed wellFormed_evalPoly).bind fun _ _ _ _ ↦
+  exact spec_evalPoly_ext.bind fun _ _ _ _ ↦
+    spec_evalPoly_ext.bind fun _ _ _ _ ↦
     (MonotonicSpec.of_wellFormed wellFormed_mkMul).bind fun _ _ _ _ ↦
-    (MonotonicSpec.of_wellFormed wellFormed_evalPoly).bind fun _ _ _ _ ↦
+    spec_evalPoly_ext.bind fun _ _ _ _ ↦
     MonotonicSpec.of_wellFormed wellFormed_mkSub
 
 /-- `inner` extends the heap. -/
-theorem wellFormed_inner {k : ℕ} {cs : Array ExprRef} {ab t : Vector ExprRef (2 * k - 1)}
+theorem spec_inner_ext {k : ℕ} {cs : Array ExprRef} {ab t : Vector ExprRef (2 * k - 1)}
     {p' q r : Vector ExprRef k} {σ : HashConsSt p} :
-    (ConstraintSystem.inner cs ab t p' q r).wellFormed σ := by
-  suffices h : MonotonicSpec (ConstraintSystem.inner cs ab t p' q r) σ fun _ _ ↦ True from h.1
+    MonotonicSpec (ConstraintSystem.inner cs ab t p' q r) σ fun _ _ ↦ True := by
   unfold ConstraintSystem.inner
   refine MonotonicSpec.foldrM (P := fun _ _ ↦ True) (fun _ _ _ ↦ True) (fun _ _ _ _ _ ↦ trivial)
     (fun _ _ _ _ _ _ ↦ ?_) _ _ σ (fun _ _ ↦ trivial) trivial
-  exact (MonotonicSpec.of_wellFormed wellFormed_evalPoly).bind fun _ _ _ _ ↦
-    (MonotonicSpec.of_wellFormed wellFormed_evalPoly).bind fun _ _ _ _ ↦
+  exact spec_evalPoly_ext.bind fun _ _ _ _ ↦
+    spec_evalPoly_ext.bind fun _ _ _ _ ↦
     (MonotonicSpec.of_wellFormed wellFormed_mkMul).bind fun _ _ _ _ ↦
-    (MonotonicSpec.of_wellFormed wellFormed_evalPoly).bind fun _ _ _ _ ↦
+    spec_evalPoly_ext.bind fun _ _ _ _ ↦
     (MonotonicSpec.of_wellFormed wellFormed_mkAdd).bind fun _ _ _ _ ↦
-    (MonotonicSpec.of_wellFormed wellFormed_evalPoly).bind fun _ _ _ _ ↦
+    spec_evalPoly_ext.bind fun _ _ _ _ ↦
     (MonotonicSpec.of_wellFormed wellFormed_mkSub).bind fun _ _ _ _ ↦
-    (MonotonicSpec.of_wellFormed wellFormed_evalPoly).bind fun _ _ _ _ ↦
+    spec_evalPoly_ext.bind fun _ _ _ _ ↦
     (MonotonicSpec.of_wellFormed wellFormed_mkSub).bind fun _ _ _ _ ↦ .pure trivial
 
 /-- `check_carry_zero` extends the heap. -/
-theorem wellFormed_check_carry_zero {n : ℕ} {cs : Array ExprRef} {nc w : ℕ}
-    {t : Vector ExprRef n} {σ : HashConsSt p} : (check_carry_zero cs nc w t).wellFormed σ := by
-  suffices h : MonotonicSpec (check_carry_zero cs nc w t) σ fun _ _ ↦ True from h.1
+theorem spec_check_carry_zero_ext {n : ℕ} {cs : Array ExprRef} {nc w : ℕ}
+    {t : Vector ExprRef n} {σ : HashConsSt p} :
+    MonotonicSpec (check_carry_zero cs nc w t) σ fun _ _ ↦ True := by
   unfold check_carry_zero
   split
   · exact .pure trivial
-  refine (MonotonicSpec.of_wellFormed wellFormed_allocUnchecked).bind fun σ₁ r₁ _ _ ↦ ?_
+  refine spec_allocUnchecked_ext.bind fun σ₁ r₁ _ _ ↦ ?_
   rcases r₁ with ⟨_, _⟩
   dsimp only
   refine MonotonicSpec.bind (Q := fun _ _ ↦ True)
@@ -687,33 +680,29 @@ theorem wellFormed_check_carry_zero {n : ℕ} {cs : Array ExprRef} {nc w : ℕ}
     exact (MonotonicSpec.of_wellFormed wellFormed_mkAdd).bind fun _ _ _ _ ↦ .pure trivial
 
 /-- `mkNot` extends the heap. -/
-theorem wellFormed_mkNot {a : ExprRef} {σ : HashConsSt p} : (mkNot a).wellFormed σ := by
-  suffices h : MonotonicSpec (mkNot a) σ fun _ _ ↦ True from h.1
+theorem spec_mkNot_ext {a : ExprRef} {σ : HashConsSt p} :
+    MonotonicSpec (mkNot a) σ fun _ _ ↦ True := by
   unfold mkNot
   exact (MonotonicSpec.of_wellFormed wellFormed_mkConstant).bind fun _ _ _ _ ↦
     MonotonicSpec.of_wellFormed wellFormed_mkSub
 
 /-- `mkOr` extends the heap. -/
-theorem wellFormed_mkOr {a b : ExprRef} {σ : HashConsSt p} : (mkOr a b).wellFormed σ := by
-  suffices h : MonotonicSpec (mkOr a b) σ fun _ _ ↦ True from h.1
+theorem spec_mkOr_ext {a b : ExprRef} {σ : HashConsSt p} :
+    MonotonicSpec (mkOr a b) σ fun _ _ ↦ True := by
   unfold mkOr
   exact (MonotonicSpec.of_wellFormed wellFormed_mkAdd).bind fun _ _ _ _ ↦
     (MonotonicSpec.of_wellFormed wellFormed_mkMul).bind fun _ _ _ _ ↦
     MonotonicSpec.of_wellFormed wellFormed_mkSub
 
 /-- `check_lt_impl` extends the heap. -/
-theorem wellFormed_check_lt_impl {w : ℕ} :
+theorem spec_check_lt_impl_ext {w : ℕ} :
     ∀ {k : ℕ} {cs : Array ExprRef} {n s : ℕ} {isLt : ExprRef} {a b : Vector ExprRef k}
-      {σ : HashConsSt p}, (check_lt_impl cs n w s isLt a b).wellFormed σ
+      {σ : HashConsSt p}, MonotonicSpec (check_lt_impl cs n w s isLt a b) σ fun _ _ ↦ True
   | 0, cs, n, s, isLt, a, b, σ => by
-    suffices h : MonotonicSpec (check_lt_impl cs n w s isLt a b) σ fun _ _ ↦ True from h.1
     unfold check_lt_impl
     exact (MonotonicSpec.of_wellFormed wellFormed_mkConstant).bind fun _ _ _ _ ↦
       (MonotonicSpec.of_wellFormed wellFormed_mkSub).bind fun _ _ _ _ ↦ .pure trivial
   | k + 1, cs, n, s, isLt, a, b, σ => by
-    suffices h : MonotonicSpec (check_lt_impl cs n w s isLt a b) σ fun _ _ ↦ True by
-      unfold HashConsM.wellFormed HashConsM.getHashConsState
-      exact h.1
     unfold check_lt_impl
     dsimp only
     refine (MonotonicSpec.of_wellFormed wellFormed_mkConstant).bind fun _ _ _ _ ↦ ?_
@@ -727,50 +716,48 @@ theorem wellFormed_check_lt_impl {w : ℕ} :
     refine (MonotonicSpec.of_wellFormed wellFormed_mkSub).bind fun _ _ _ _ ↦ ?_
     refine (spec_isZero_numAlloc _ _ _ _).bind fun _ r2 _ _ ↦ ?_
     rcases r2 with ⟨_, _, _⟩
-    refine (MonotonicSpec.of_wellFormed wellFormed_mkNot).bind fun _ _ _ _ ↦ ?_
-    refine (MonotonicSpec.of_wellFormed wellFormed_mkOr).bind fun _ _ _ _ ↦ ?_
+    refine spec_mkNot_ext.bind fun _ _ _ _ ↦ ?_
+    refine spec_mkOr_ext.bind fun _ _ _ _ ↦ ?_
     refine (MonotonicSpec.of_wellFormed wellFormed_mkVar).bind fun _ _ _ _ ↦ ?_
     refine (MonotonicSpec.of_wellFormed wellFormed_mkSub).bind fun _ _ _ _ ↦ ?_
-    exact MonotonicSpec.of_wellFormed wellFormed_check_lt_impl
+    exact spec_check_lt_impl_ext
 
 /-- `check_lt` extends the heap. -/
-theorem wellFormed_check_lt {k : ℕ} {cs : Array ExprRef} {n w : ℕ} {a b : Vector ExprRef k}
-    {σ : HashConsSt p} : (check_lt cs n w a b).wellFormed σ := by
-  suffices h : MonotonicSpec (check_lt cs n w a b) σ fun _ _ ↦ True from h.1
+theorem spec_check_lt_ext {k : ℕ} {cs : Array ExprRef} {n w : ℕ} {a b : Vector ExprRef k}
+    {σ : HashConsSt p} : MonotonicSpec (check_lt cs n w a b) σ fun _ _ ↦ True := by
   unfold check_lt
   refine (MonotonicSpec.of_wellFormed wellFormed_mkConstant).bind fun _ _ _ _ ↦ ?_
-  refine (MonotonicSpec.of_wellFormed wellFormed_check_lt_impl).bind fun _ r _ _ ↦ ?_
+  refine spec_check_lt_impl_ext.bind fun _ r _ _ ↦ ?_
   rcases r with ⟨_, _⟩
   exact .pure trivial
 
 /-- `fpMul_impl` extends the heap. -/
-theorem wellFormed_fpMul_impl {n w k : ℕ} {a b p' : Vector ExprRef k} {σ : HashConsSt p} :
-    (fpMul_impl n w k a b p').wellFormed σ := by
-  suffices h : MonotonicSpec (fpMul_impl n w k a b p') σ fun _ _ ↦ True from h.1
+theorem spec_fpMul_impl_ext {n w k : ℕ} {a b p' : Vector ExprRef k} {σ : HashConsSt p} :
+    MonotonicSpec (fpMul_impl n w k a b p') σ fun _ _ ↦ True := by
   unfold fpMul_impl
-  refine (MonotonicSpec.of_wellFormed wellFormed_rangeCheckInputs).bind fun _ r₁ _ _ ↦ ?_
+  refine spec_rangeCheckInputs_ext.bind fun _ r₁ _ _ ↦ ?_
   rcases r₁ with ⟨_, _⟩
-  refine (MonotonicSpec.of_wellFormed wellFormed_polyMult).bind fun _ r₂ _ _ ↦ ?_
+  refine spec_polyMult_ext.bind fun _ r₂ _ _ ↦ ?_
   rcases r₂ with ⟨_, _, _⟩
-  refine (MonotonicSpec.of_wellFormed wellFormed_allocRangeChecked).bind fun _ r₃ _ _ ↦ ?_
+  refine spec_allocRangeChecked_ext.bind fun _ r₃ _ _ ↦ ?_
   rcases r₃ with ⟨_, _, _⟩
-  refine (MonotonicSpec.of_wellFormed wellFormed_allocRangeChecked).bind fun _ r₄ _ _ ↦ ?_
+  refine spec_allocRangeChecked_ext.bind fun _ r₄ _ _ ↦ ?_
   rcases r₄ with ⟨_, _, _⟩
-  refine (MonotonicSpec.of_wellFormed wellFormed_allocUnchecked).bind fun _ r₅ _ _ ↦ ?_
+  refine spec_allocUnchecked_ext.bind fun _ r₅ _ _ ↦ ?_
   rcases r₅ with ⟨_, _⟩
-  refine (MonotonicSpec.of_wellFormed wellFormed_inner).bind fun _ _ _ _ ↦ ?_
-  refine (MonotonicSpec.of_wellFormed wellFormed_check_carry_zero).bind fun _ r₇ _ _ ↦ ?_
+  refine spec_inner_ext.bind fun _ _ _ _ ↦ ?_
+  refine spec_check_carry_zero_ext.bind fun _ r₇ _ _ ↦ ?_
   rcases r₇ with ⟨_, _⟩
-  refine (MonotonicSpec.of_wellFormed wellFormed_check_lt).bind fun _ r₈ _ _ ↦ ?_
+  refine spec_check_lt_ext.bind fun _ r₈ _ _ ↦ ?_
   rcases r₈ with ⟨_, _⟩
   exact .pure trivial
 
 /-- fpmul's builder extends the heap. -/
-theorem wellFormed_fpMul {cs : Array ExprRef} {n w k : ℕ} {a b p' : Vector ExprRef k}
-    {σ : HashConsSt p} : (ConstraintSystem.fpMul cs n w k a b p').wellFormed σ := by
-  suffices h : MonotonicSpec (ConstraintSystem.fpMul cs n w k a b p') σ fun _ _ ↦ True from h.1
+theorem spec_fpMul_ext {cs : Array ExprRef} {n w k : ℕ} {a b p' : Vector ExprRef k}
+    {σ : HashConsSt p} :
+    MonotonicSpec (ConstraintSystem.fpMul cs n w k a b p') σ fun _ _ ↦ True := by
   unfold ConstraintSystem.fpMul
-  refine (MonotonicSpec.of_wellFormed wellFormed_fpMul_impl).bind fun _ r₁ _ _ ↦ ?_
+  refine spec_fpMul_impl_ext.bind fun _ r₁ _ _ ↦ ?_
   rcases r₁ with ⟨_, _, _⟩
   dsimp only
   split
@@ -801,19 +788,6 @@ theorem numAllocStep_fpMul_eq (w k : ℕ) :
     simp only [fpMul.numAllocStep, num2bits.numAllocStep, isZero.numAllocStep, h₁, h₂, h₃,
       Nat.add_sub_cancel, Nat.add_one_ne_zero, if_false]
     ring
-
-/-- isZero's output reads only its slot `n + 1`. -/
-theorem spec_isZero_output_vars (cs : Array ExprRef) (n : ℕ) (e : ExprRef) (σ : HashConsSt p)
-    (hn1 : n + 1 ∈ S) : MonotonicSpec (isZero cs n e) σ fun σ' res ↦ VarsIn σ' res.1 S := by
-  unfold isZero
-  refine (MonotonicSpec.of_wellFormed wellFormed_mkVar).bind fun σ₁ _ hx₁ _ ↦ ?_
-  refine (spec_mkVar_vars hn1 σ₁).bind fun σ₂ o hx₂ ho ↦ ?_
-  refine (MonotonicSpec.of_wellFormed wellFormed_mkConstant).bind fun σ₃ _ hx₃ _ ↦ ?_
-  refine (MonotonicSpec.of_wellFormed wellFormed_mkMul).bind fun σ₄ _ hx₄ _ ↦ ?_
-  refine (MonotonicSpec.of_wellFormed wellFormed_mkSub).bind fun σ₅ _ hx₅ _ ↦ ?_
-  refine (MonotonicSpec.of_wellFormed wellFormed_mkSub).bind fun σ₆ _ hx₆ _ ↦ ?_
-  refine (MonotonicSpec.of_wellFormed wellFormed_mkMul).bind fun σ₇ _ hx₇ _ ↦ ?_
-  exact .pure (by heap_mono)
 
 /-- `allocUnchecked`'s variables read only its slots. -/
 theorem spec_allocUnchecked_vars (n m : ℕ) (σ : HashConsSt p) (hS : ∀ i < m, n + i ∈ S) :
@@ -1146,13 +1120,11 @@ theorem spec_check_lt_impl_vars (w : ℕ) :
     subst hn1 hcs1
     refine (spec_mkSub_vars ((ha (Fin.last k)).mono (by heap_chain))
       ((hb (Fin.last k)).mono (by heap_chain))).bind fun σ₈ d2 hx₈ hd2 ↦ ?_
-    refine (((spec_isZero_numAlloc (cs ++ new1) (n + w) d2 σ₈).and
-      (spec_isZero_output_vars (cs ++ new1) (n + w) d2 σ₈
-        (mem_of_slots hS (by omega) (by omega)))).and
+    refine ((spec_isZero_numAlloc (cs ++ new1) (n + w) d2 σ₈).and
       (spec_isZero_vars (cs ++ new1) (n + w) σ₈ hd2 (mem_of_slots hS (by omega) (by omega))
         (mem_of_slots hS (by omega) (by omega)))).bind fun σ₉ r2 hx₉ h2 ↦ ?_
     rcases r2 with ⟨isz, cs2, n2⟩
-    obtain ⟨⟨hn2, ho⟩, new2, hcs2, hv2⟩ := h2
+    obtain ⟨hn2, ho, new2, hcs2, hv2⟩ := h2
     simp only at hn2 ho hcs2
     subst hn2 hcs2
     refine (spec_mkNot_vars σ₉ ho).bind fun σ₁₀ nt hx₁₀ hnt ↦ ?_

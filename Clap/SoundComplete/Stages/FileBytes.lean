@@ -1,4 +1,5 @@
 import Clap.SoundComplete.R1CSFile
+import Clap.SoundComplete.Loops
 
 /-! The bytes the writers emit, chunk by chunk in any monad, and the reader reading them back. -/
 
@@ -39,6 +40,16 @@ theorem pushField_data (out : ByteArray) (n limbs : ℕ) :
   | zero => simp [pushField, fieldLE]
   | succ l ih => simp [pushField, fieldLE, ih, pushU64_data]
 
+/-- Writing elements one at a time with `push` appends the bytes of each. -/
+theorem foldl_data {α : Type} (push : ByteArray → α → ByteArray) (enc : α → List UInt8)
+    (h : ∀ out x, (push out x).data.toList = out.data.toList ++ enc x) (l : List α)
+    (out : ByteArray) :
+    (l.foldl push out).data.toList = out.data.toList ++ (l.map enc).flatten := by
+  induction l generalizing out with
+  | nil => simp only [List.foldl_nil, List.map_nil, List.flatten_nil, List.append_nil]
+  | cons x xs ih =>
+    simp only [List.foldl_cons, ih, h, List.append_assoc, List.map_cons, List.flatten_cons]
+
 /-- A 32-bit number takes four bytes. -/
 @[simp] theorem length_u32le (x : UInt32) : (u32le x).length = 4 := rfl
 /-- A 64-bit number takes eight bytes. -/
@@ -75,51 +86,19 @@ def lcLE (fs : ℕ) (terms : Array (UInt32 × ℕ)) : List UInt8 :=
 def constraintLE (fs : ℕ) (c : Constraint) : List UInt8 :=
   lcLE fs c.termsA ++ lcLE fs c.termsB ++ lcLE fs c.termsC
 
-/-- Writing terms one at a time appends the bytes of each. -/
-theorem foldl_terms_data (fs : ℕ) (out : ByteArray) (l : List (UInt32 × ℕ)) :
-    (l.foldl (fun out (x : UInt32 × ℕ) ↦ pushField (pushU32 out x.1) x.2 (fs / 8)) out).data.toList
-      = out.data.toList ++ (l.map (termLE fs)).flatten := by
-  induction l generalizing out with
-  | nil => simp
-  | cons x xs ih => simp [ih, pushField_data, pushU32_data, termLE]
-
 /-- `Constraint.pushBytes` appends the bytes of the constraint. -/
 theorem pushBytes_data (fs : ℕ) (out : ByteArray) (c : Constraint) :
     (c.pushBytes fs out).data.toList = out.data.toList ++ constraintLE fs c := by
-  simp only [Constraint.pushBytes, constraintLE, lcLE, ← Array.foldl_toList, foldl_terms_data,
+  have hterm (out : ByteArray) (x : UInt32 × ℕ) :
+      (pushField (pushU32 out x.1) x.2 (fs / 8)).data.toList = out.data.toList ++ termLE fs x := by
+    rw [pushField_data, pushU32_data, termLE, List.append_assoc]
+  simp only [Constraint.pushBytes, constraintLE, lcLE, ← Array.foldl_toList, foldl_data _ _ hterm,
     pushU32_data, List.append_assoc]
 
 /-- `Constraint.pushBytes` on `a ++ b` keeps `a` in front. -/
 theorem pushBytes_append (fs : ℕ) (a b : ByteArray) (c : Constraint) :
     c.pushBytes fs (a ++ b) = a ++ c.pushBytes fs b :=
   eq_of_data_toList (by simp only [pushBytes_data, ByteArray.toList_data_append, List.append_assoc])
-
-/-- Writing constraints one at a time appends the bytes of each. -/
-theorem foldl_pushBytes_data (fs : ℕ) (out : ByteArray) (l : List Constraint) :
-    (l.foldl (fun out c ↦ c.pushBytes fs out) out).data.toList =
-      out.data.toList ++ (l.map (constraintLE fs)).flatten := by
-  induction l generalizing out with
-  | nil => simp only [List.foldl_nil, List.map_nil, List.flatten_nil, List.append_nil]
-  | cons x xs ih =>
-    simp only [List.foldl_cons, ih, pushBytes_data, List.append_assoc, List.map_cons,
-      List.flatten_cons]
-
-/-- Writing values one at a time appends the bytes of each. -/
-theorem foldl_pushField_data (limbs : ℕ) (out : ByteArray) (l : List ℕ) :
-    (l.foldl (fun out v ↦ pushField out v limbs) out).data.toList =
-      out.data.toList ++ (l.map fun v ↦ fieldLE v limbs).flatten := by
-  induction l generalizing out with
-  | nil => simp only [List.foldl_nil, List.map_nil, List.flatten_nil, List.append_nil]
-  | cons x xs ih =>
-    simp only [List.foldl_cons, ih, pushField_data, List.append_assoc, List.map_cons,
-      List.flatten_cons]
-
-/-- Writing 64-bit numbers one at a time appends the bytes of each. -/
-theorem foldl_pushU64_data (out : ByteArray) (l : List UInt64) :
-    (l.foldl pushU64 out).data.toList = out.data.toList ++ (l.map u64le).flatten := by
-  induction l generalizing out with
-  | nil => simp
-  | cons x xs ih => simp [ih, pushU64_data]
 
 /-- The bytes of a header, field by field. -/
 def headerLE (h : Header) : List UInt8 :=
@@ -147,13 +126,6 @@ theorem prologue_data (magic : String) (version n : UInt32) :
 /-- A term takes four bytes and eight for each word of its coefficient. -/
 theorem length_termLE (fs : ℕ) (t : UInt32 × ℕ) : (termLE fs t).length = 4 + 8 * (fs / 8) := by
   simp [termLE, length_fieldLE]
-
-/-- Summing a constant over a list gives the length times the constant. -/
-theorem sum_map_const {α : Type} (l : List α) (c : ℕ) :
-    (l.map fun _ ↦ c).sum = l.length * c := by
-  induction l with
-  | nil => simp
-  | cons x xs ih => simp [Nat.add_mul]; omega
 
 /-- A linear combination takes four bytes and the bytes of its terms. -/
 theorem length_lcLE (fs : ℕ) (terms : Array (UInt32 × ℕ)) :
@@ -263,20 +235,8 @@ theorem flush_append {α : Type} (push : ByteArray → α → ByteArray)
           ByteArray.empty from rfl, ByteArray.append_empty]
     · rw [flush_append push hpush xs, List.foldl_cons]
 
-/-- Appending each chunk to a list appends them all. -/
-theorem forM_modify_concat (l acc : List ByteArray) :
-    (l.forM (m := StateM (List ByteArray)) fun b ↦ modify (·.concat b)).run acc =
-      pure ((), acc ++ l) := by
-  induction l generalizing acc with
-  | nil =>
-    simp only [List.concat_eq_append, List.forM_eq_forM, List.forM_nil, StateT.run_pure,
-      List.append_nil]
-  | cons b l ih =>
-    simp only [List.forM, StateT.run_bind, StateT.run_modify, pure_bind, ih]
-    simp only [List.concat_eq_append, List.append_assoc, List.cons_append, List.nil_append]
-
 /-- The chunks `encode` emits, section by section. -/
-def _root_.Clap.Serialize.R1CSv1.chunkList (r : R1CSv1) : List ByteArray :=
+def _root_.Clap.Serialize.R1CSv1.chunks (r : R1CSv1) : List ByteArray :=
   [prologue "r1cs" 1 3, sectionHeader 2 r.constraintsByteSize] ++
     (flush (fun buf c ↦ c.pushBytes r.header.fieldElemSize.toNat buf) r.constraints.toList
       (.emptyWithCapacity chunkSize)).1 ++
@@ -285,10 +245,9 @@ def _root_.Clap.Serialize.R1CSv1.chunkList (r : R1CSv1) : List ByteArray :=
       sectionHeader 3 (8 * r.wireToLabelMap.size),
       r.wireToLabelMap.foldl pushU64 (.emptyWithCapacity (8 * r.wireToLabelMap.size))]
 
-/-- In any lawful monad `encode` emits `chunkList`. -/
-theorem _root_.Clap.Serialize.R1CSv1.encode_eq_chunkList {m : Type → Type} [Monad m]
-    [LawfulMonad m] (r : R1CSv1) (emit : ByteArray → m Unit) :
-    r.encode emit = r.chunkList.forM emit := by
+/-- In any lawful monad `encode` emits its chunks. -/
+theorem _root_.Clap.Serialize.R1CSv1.encode_eq_forM {m : Type → Type} [Monad m] [LawfulMonad m]
+    (r : R1CSv1) (emit : ByteArray → m Unit) : r.encode emit = r.chunks.forM emit := by
   have : r.encode emit = (do
       emit (prologue "r1cs" 1 3)
       emit (sectionHeader 2 r.constraintsByteSize)
@@ -301,40 +260,40 @@ theorem _root_.Clap.Serialize.R1CSv1.encode_eq_chunkList {m : Type → Type} [Mo
       emit (r.wireToLabelMap.foldl pushU64 (.emptyWithCapacity (8 * r.wireToLabelMap.size)))) :=
     rfl
   rw [this, ← Array.forIn_toList, forIn_flushStep]
-  simp only [List.forM_eq_forM, bind_pure_comp, bind_map_left, R1CSv1.chunkList, List.cons_append,
+  simp only [List.forM_eq_forM, bind_pure_comp, bind_map_left, R1CSv1.chunks, List.cons_append,
     List.nil_append, List.forM_cons, List.forM_append, List.forM_nil, id_map']
 
+/-- The header section of a witness. -/
+def _root_.Clap.Serialize.Witness.headerBytes (w : Witness) : ByteArray :=
+  pushU32 (pushField (pushU32 .empty w.n8) w.prime (w.n8.toNat / 8)) w.nVars
+
 /-- The chunks `Witness.encode` emits, section by section. -/
-def _root_.Clap.Serialize.Witness.chunkList (w : Witness) : List ByteArray :=
-  [prologue "wtns" 2 2, sectionHeader 1 (4 + w.n8.toNat + 4),
-    pushU32 (pushField (pushU32 .empty w.n8) w.prime (w.n8.toNat / 8)) w.nVars,
+def _root_.Clap.Serialize.Witness.chunks (w : Witness) : List ByteArray :=
+  [prologue "wtns" 2 2, sectionHeader 1 (4 + w.n8.toNat + 4), w.headerBytes,
     sectionHeader 2 (w.n8.toNat * w.elements.size)] ++
     (flush (fun buf v ↦ pushField buf v (w.n8.toNat / 8)) w.elements.toList
       (.emptyWithCapacity chunkSize)).1 ++
     [(flush (fun buf v ↦ pushField buf v (w.n8.toNat / 8)) w.elements.toList
       (.emptyWithCapacity chunkSize)).2]
 
-/-- In any lawful monad `Witness.encode` emits `chunkList`. -/
-theorem _root_.Clap.Serialize.Witness.encode_eq_chunkList {m : Type → Type} [Monad m]
+/-- In any lawful monad `Witness.encode` emits its chunks. -/
+theorem _root_.Clap.Serialize.Witness.encode_eq_forM {m : Type → Type} [Monad m]
     [LawfulMonad m] (w : Witness) (emit : ByteArray → m Unit) :
-    w.encode emit = w.chunkList.forM emit := by
+    w.encode emit = w.chunks.forM emit := by
   have : w.encode emit = (do
       emit (prologue "wtns" 2 2)
       emit (sectionHeader 1 (4 + w.n8.toNat + 4))
-      emit (pushU32 (pushField (pushU32 .empty w.n8) w.prime (w.n8.toNat / 8)) w.nVars)
+      emit w.headerBytes
       emit (sectionHeader 2 (w.n8.toNat * w.elements.size))
       let buf ← forIn w.elements (ByteArray.emptyWithCapacity chunkSize)
         (flushStep (fun buf v ↦ pushField buf v (w.n8.toNat / 8)) emit)
       emit buf) :=
     rfl
   rw [this, ← Array.forIn_toList, forIn_flushStep]
-  simp only [List.forM_eq_forM, bind_pure_comp, bind_map_left, Witness.chunkList, List.cons_append,
+  simp only [List.forM_eq_forM, bind_pure_comp, bind_map_left, Witness.chunks, List.cons_append,
     List.nil_append, List.forM_cons, List.forM_append, List.forM_nil, id_map']
 
 /-! ### Reading the bytes back -/
-
-/-- Binding a success runs the rest on its value. -/
-theorem ok_bind {α β ε : Type} (a : α) (f : α → Except ε β) : (Except.ok a >>= f) = f a := rfl
 
 /-- `readU8` reads the first byte. -/
 theorem readU8_run (b : UInt8) (rest : List UInt8) : readU8.run (b :: rest) = .ok (b, rest) := rfl

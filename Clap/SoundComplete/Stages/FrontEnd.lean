@@ -1,6 +1,7 @@
 import Clap.SoundComplete.R1CS
 import Clap.SoundComplete.MonotonicSpec
 import Clap.Compiler.Compile
+import Clap.SoundComplete.Loops
 
 /-! S0, the front end. `compile` and `compileWithWitness` as the pipeline they run, and the
 allocation check as the model's well-formedness. -/
@@ -8,8 +9,6 @@ allocation check as the model's well-formedness. -/
 namespace Clap.SoundComplete
 
 open Serialize ConstraintSystem
-
-universe u v
 
 variable {p : ℕ}
 
@@ -55,21 +54,6 @@ theorem runProgram_toClapM [Fact p.Prime] (ap : AllocatedProgram p) :
     rfl
   rw [runProgram_eq, hc]
   rfl
-
-/-- A bind of `Except` succeeds exactly when both of its steps do. -/
-theorem except_bind_eq_ok {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {b : β} :
-    x >>= f = .ok b ↔ ∃ a, x = .ok a ∧ f a = .ok b := by
-  cases x <;> simp [bind, Except.bind]
-
-/-- Renaming the error of `Except` keeps its success. -/
-theorem except_mapError_eq_ok {ε ε' α : Type} {x : Except ε α} {g : ε → ε'} {a : α} :
-    x.mapError g = .ok a ↔ x = .ok a := by
-  cases x <;> simp [Except.mapError]
-
-/-- A map of `Except` succeeds exactly when its argument does. -/
-theorem except_map_eq_ok {ε α β : Type} {x : Except ε α} {f : α → β} {b : β} :
-    f <$> x = .ok b ↔ ∃ a, x = .ok a ∧ f a = b := by
-  cases x <;> simp
 
 /-- `lowerWithPasses` succeeds with these results exactly when `Lowers` holds. -/
 theorem lowerWithPasses_eq_ok_iff [Fact p.Prime] {passes : Opt.Passes} {trace : Unit → Trace}
@@ -192,25 +176,6 @@ theorem checkOutput_ok {r : R1CSv1} {wt : Witness} (h : checkOutput r wt = .ok (
         exact (hq row rest hq').elim
   · obtain ⟨_, h1, -⟩ := except_bind_eq_ok.mp h
     exact nomatch h1
-
-/-- A property that every step of `foldIdx` keeps holds at its end. -/
-theorem _root_.Clap.Opt.foldIdx_induction {α : Type u} {β : Type v} {as : Array α} {init : β}
-    {f : β → α → ℕ → β} (P : ℕ → β → Prop) (h0 : P 0 init)
-    (hs : ∀ i (hi : i < as.size) acc, P i acc → P (i + 1) (f acc as[i] i)) :
-    P as.size (Opt.foldIdx as init f) := by
-  have key : ∀ n i acc, as.size - i = n → i ≤ as.size → P i acc →
-      P as.size (Opt.foldIdx.go as f i acc) := by
-    intro n
-    induction n with
-    | zero =>
-      intro i acc hn hi hp
-      rw [Opt.foldIdx.go, dif_neg (by omega)]
-      rwa [show as.size = i by omega]
-    | succ n ih =>
-      intro i acc hn hi hp
-      rw [Opt.foldIdx.go, dif_pos (by omega)]
-      exact ih (i + 1) _ (by omega) (by omega) (hs i (by omega) acc hp)
-  exact key _ 0 init rfl (Nat.zero_le _) h0
 
 /-- The children of a heap node come before it. -/
 theorem lt_of_deref_eq_binOp {σ : HashConsSt p} {e l r : ExprRef} {op : BinaryOp}
@@ -348,17 +313,5 @@ theorem readsAllocated_iff_wellFormed {circuit : Circuit} {σ : HashConsSt p} {n
     refine ⟨hrefs _ (Array.getElem_mem hi) e he', fun v hv ↦ ?_⟩
     have := (hvars i hi).2 e he' v hv
     rwa [Circuit.eval_numAlloc] at this
-
-/-- `foldIdx` is a fold over the elements and their indices. -/
-theorem _root_.Clap.Opt.foldIdx_eq {α : Type u} {β : Type v} (as : Array α) (init : β)
-    (f : β → α → ℕ → β) :
-    Opt.foldIdx as init f = as.toList.zipIdx.foldl (fun acc (a, i) ↦ f acc a i) init := by
-  have h := Opt.foldIdx_induction (as := as) (init := init) (f := f)
-    (fun i acc ↦ acc = (as.toList.zipIdx.take i).foldl (fun acc (a, i) ↦ f acc a i) init) rfl
-    fun i hi acc hacc ↦ by
-      have hz : as.toList.zipIdx[i]? = some (as[i], i) := by simp [hi]
-      rw [hacc, List.take_add_one, hz, List.foldl_append]
-      rfl
-  rw [h, List.take_of_length_le (by simp)]
 
 end Clap.SoundComplete

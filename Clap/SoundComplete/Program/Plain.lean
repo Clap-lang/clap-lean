@@ -21,26 +21,6 @@ theorem compile_congr [Fact p.Prime] {prog prog' : ClapM p Unit} [HasTrace prog]
       (σ := (runProgram q (nPub + nPrv)).2.1) (cs := (runProgram q (nPub + nPrv)).2.2) rfl
   rw [e prog, e prog', h]
 
-/-- Two programs with the same run give the same R1CS and witness, whatever their traced
-copies. -/
-theorem compileWithWitness_congr [Fact p.Prime] {prog prog' : ClapM p Unit} [HasTrace prog]
-    [HasTrace prog'] {pub prv : Array (ZMod p)} {passes : Opt.Passes} {r : R1CSv1} {wt : Witness}
-    (h : runProgram prog (pub ++ prv).size = runProgram prog' (pub ++ prv).size) :
-    compileWithWitness prog pub prv passes = .ok (r, wt) ↔
-      compileWithWitness prog' pub prv passes = .ok (r, wt) := by
-  have e : ∀ (q : ClapM p Unit) [HasTrace q],
-      compileWithWitness q pub prv passes = .ok (r, wt) ↔ _ :=
-    fun q _ ↦ compileWithWitness_eq_ok_iff (prog := q)
-      (circuit := (runProgram q (pub ++ prv).size).1) (σ := (runProgram q (pub ++ prv).size).2.1)
-      (cs := (runProgram q (pub ++ prv).size).2.2) rfl
-  rw [e prog, e prog', h]
-
-/-- A successful `compile` does not depend on the `HasTrace` instance. -/
-theorem compile_inst_irrel [Fact p.Prime] {prog : ClapM p Unit} (i₁ i₂ : HasTrace prog)
-    {nPub nPrv : ℕ} {passes : Opt.Passes} {r : R1CSv1} :
-    @compile p _ prog i₁ nPub nPrv passes = .ok r ↔ @compile p _ prog i₂ nPub nPrv passes = .ok r :=
-  @compile_congr p _ prog prog i₁ i₂ nPub nPrv passes r rfl
-
 /-! ### A plain program is `ap.toClapM` -/
 
 /-- Programs with the same runs are equal. -/
@@ -61,14 +41,5 @@ theorem run_liftM_bind {α β : Type} (x : HashConsM p α) (f : α → ClapM p �
       rw [ClapM.getResult_liftM, ClapM.getNumAlloc_liftM, ClapM.getHashConsState_liftM]; rfl)
   · exact (ClapM.getHashConsState_bind (action := liftM x) (function := f)).trans (by
       rw [ClapM.getResult_liftM, ClapM.getNumAlloc_liftM, ClapM.getHashConsState_liftM]; rfl)
-
-/-- Reading two inputs one `liftM` at a time is one lifted allocator. -/
-theorem liftM_bind_liftM {α β γ : Type} (x : HashConsM p α) (g : α → HashConsM p β)
-    (f : α → β → ClapM p γ) :
-    (liftM x >>= fun a ↦ liftM (g a) >>= f a) =
-      (liftM (x >>= fun a ↦ g a >>= fun b ↦ pure (a, b)) >>= fun r ↦ f r.1 r.2 : ClapM p γ) :=
-  clapM_ext fun n σ ↦ by
-    rw [run_liftM_bind, run_liftM_bind, run_liftM_bind]
-    rfl
 
 end Clap.SoundComplete

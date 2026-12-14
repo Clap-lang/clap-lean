@@ -345,9 +345,7 @@ theorem num2bits_sound [Fact p.Prime]
   intro hop hrows
   have he := hop e (by simp [Gate.args])
   obtain ⟨-, -, new, hnew, hvals⟩ := (spec_num2bits #[] s w σ he).of_run hrun
-  simp only [Array.empty_append] at hnew
-  subst hnew
-  have h0 := (forall₂_zero_iff hvals).mp fun r hr ↦ hrows r (Array.mem_def.mpr hr)
+  have h0 := (rowsHold_iff_of_vals hnew hvals).mp hrows
   obtain ⟨hc, hslots⟩ := num2bitsVals_zero_iff.mp h0
   refine ⟨hc, fun t ht ↦ ?_⟩
   simp only [Gate.numAllocStep] at ht
@@ -361,42 +359,29 @@ theorem num2bits_complete [Fact p.Prime]
   intro hop hstep hslots
   have he := hop e (by simp [Gate.args])
   obtain ⟨-, -, new, hnew, hvals⟩ := (spec_num2bits #[] s w σ he).of_run hrun
-  simp only [Array.empty_append] at hnew
-  subst hnew
   rw [gateWitness_num2bits] at hslots
   have hΓ : ∀ i (hi : i < w), Γ[s + i]? = some (num2bitsLsbPureV w (val e))[i] := fun i hi ↦ by
     exact hslots i (by simpa using hi)
-  intro c hc
-  exact (forall₂_zero_iff hvals).mpr (num2bitsVals_zero_iff.mpr ⟨hstep, hΓ⟩) c
-    (Array.mem_def.mp hc)
+  exact (rowsHold_iff_of_vals hnew hvals).mpr (num2bitsVals_zero_iff.mpr ⟨hstep, hΓ⟩)
 
 /-- extends the heap and takes `w` slots, and its rows read the operand and them. -/
 theorem num2bits_valid
     (hrun : (ConstraintSystem.num2bits #[] s w e).run σ = ((bits, rows, s'), σ')) :
-    MonotonicExt σ σ' ∧ s' = s + ConstraintSystem.gateSlots (.num2bits w e) ∧
-      ((∀ x ∈ Gate.args (.num2bits w e), x < σ.size) →
-        (∀ c ∈ rows, c < σ'.size) ∧ ∀ c ∈ rows, ∀ x ∈ ⦃c, σ'⦄.varSet,
-          (s ≤ x ∧ x < s + ConstraintSystem.gateSlots (.num2bits w e)) ∨
-            ∃ a ∈ Gate.args (.num2bits w e), x ∈ ⦃a, σ⦄.varSet) := by
+    GateValid σ σ' s s' (.num2bits w e) rows := by
   obtain ⟨hx, hs⟩ := (spec_num2bits_numAlloc #[] s w e σ).of_run hrun
   refine ⟨hx, by simpa [gateSlots, num2bits.numAllocStep] using hs, fun hrefs ↦ ?_⟩
   have he : VarsIn σ e (GateVars σ s (.num2bits w e)) := varsIn_operand
     (by simp [Gate.args]) (hrefs e (by simp [Gate.args]))
   obtain ⟨-, new, hnew, hrows⟩ := (spec_num2bits_vars #[] s w σ he fun i hi ↦
     slot_mem_gateVars (by omega) (by simp [gateSlots, num2bits.numAllocStep]; omega)).of_run hrun
-  simp only [Array.empty_append] at hnew
-  subst hnew
-  exact valid_of_varsIn hrows
+  exact valid_of_varsIn hnew hrows
 
 /-- appends its rows to the rows it is given. -/
 theorem num2bits_frame
     (hrun : (ConstraintSystem.num2bits #[] s w e).run σ = ((bits, rows, s'), σ'))
     (cs : Array ExprRef) :
-    (ConstraintSystem.num2bits cs s w e).run σ = ((bits, cs ++ rows, s'), σ') := by
-  rw [num2bits_eq_map]
-  simp only [HashConsM.run, StateT.run_map] at hrun ⊢
-  rw [hrun]
-  rfl
+    (ConstraintSystem.num2bits cs s w e).run σ = ((bits, cs ++ rows, s'), σ') :=
+  frame_of_eq_map (m := (ConstraintSystem.num2bits · s w e)) num2bits_eq_map hrun cs
 
 /-- From a cache that holds the operand's value, the witness generator writes the honest witness. -/
 theorem num2bits_witness [Fact p.Prime] {cache : ValueCache p} {val : ExprRef → ZMod p}

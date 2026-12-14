@@ -93,53 +93,13 @@ def AllocLays {α : Type} (conv : Conversion p α) (m : ℕ) (alloc : ℕ → Ha
     Prop :=
   ∀ k σ, MonotonicSpec (alloc k) σ fun σ' r ↦ r.2 = k + m ∧ Lays σ' (conv.toExprs r.1) k m
 
-/-- One allocator after another, with the results put together by `g`. -/
-theorem AllocLays.seq {α β γ : Type} {conv₁ : Conversion p α} {conv₂ : Conversion p β}
-    {conv : Conversion p γ} {m₁ m₂ : ℕ} {a₁ : ℕ → HashConsM p (α × ℕ)}
-    {a₂ : ℕ → HashConsM p (β × ℕ)} (h₁ : AllocLays conv₁ m₁ a₁) (h₂ : AllocLays conv₂ m₂ a₂)
-    {g : α → β → γ} (hg : ∀ x y, conv.toExprs (g x y) = conv₁.toExprs x ++ conv₂.toExprs y) :
-    AllocLays conv (m₁ + m₂) fun k ↦ do
-      let r₁ ← a₁ k
-      let r₂ ← a₂ r₁.2
-      return (g r₁.1 r₂.1, r₂.2) := fun k σ ↦
-  (h₁ k σ).bind fun σ₁ r₁ _ ⟨hk₁, hl₁⟩ ↦ (h₂ r₁.2 σ₁).bind fun σ₂ r₂ hx₂ ⟨hk₂, hl₂⟩ ↦
-    .pure ⟨by omega, by rw [hg]; exact (hl₁.mono hx₂).append (hk₁ ▸ hl₂)⟩
-
-/-- The same layout under a conversion with the same refs. -/
-theorem AllocLays.cast {α : Type} {conv conv' : Conversion p α} {m : ℕ}
-    {alloc : ℕ → HashConsM p (α × ℕ)} (h : AllocLays conv m alloc)
-    (he : ∀ a, conv'.toExprs a = conv.toExprs a) : AllocLays conv' m alloc := fun k σ ↦
-  (h k σ).imp fun _ _ _ h ↦ ⟨h.1, by rw [he]; exact h.2⟩
-
 theorem allocLays_mkInputF : AllocLays (p := p) F.conversion 1 mkInputF := fun k σ ↦
   (spec_mkVar_isVar k σ).bind fun _ _ _ h ↦ .pure ⟨rfl, .singleton h⟩
 
 theorem allocLays_mkInputFB : AllocLays (p := p) FB.conversion 1 mkInputFB := fun k σ ↦
   (spec_mkVar_isVar k σ).bind fun _ _ _ h ↦ .pure ⟨rfl, .singleton h⟩
 
-theorem allocLays_mkInputF8 : AllocLays (p := p) F8.conversion 1 mkInputF8 := fun k σ ↦
-  (spec_mkVar_isVar k σ).bind fun _ _ _ h ↦ .pure ⟨rfl, .singleton h⟩
-
 /-! ### `Vector.mapM` and `Vector.unzip` -/
-
-/-- A spec of the `mapM` of a vector's list is a spec of the vector's `mapM`. -/
-theorem MonotonicSpec.vector_mapM {α β : Type} {n : ℕ} {f : α → HashConsM p β} {v : Vector α n}
-    {σ : HashConsSt p} {Q : HashConsSt p → List β → Prop}
-    (h : MonotonicSpec (v.toList.mapM f) σ Q) :
-    MonotonicSpec (v.mapM f) σ fun σ' rs ↦ Q σ' rs.toList := by
-  have e : Vector.toArray <$> v.mapM f = List.toArray <$> v.toList.mapM f := by
-    rw [Vector.toArray_mapM, Array.mapM_eq_mapM_toList]
-    rfl
-  have e' : (Vector.toArray ((v.mapM f).run σ).1, ((v.mapM f).run σ).2) =
-      (List.toArray ((v.toList.mapM f).run σ).1, ((v.toList.mapM f).run σ).2) :=
-    congrArg (fun m : HashConsM p (Array β) ↦ m.run σ) e
-  obtain ⟨h₁, h₂⟩ := Prod.mk.inj e'
-  have h₃ : ((v.mapM f).run σ).1.toList = ((v.toList.mapM f).run σ).1 := by
-    rw [Vector.toList, h₁]
-  refine ⟨h₂ ▸ h.1, ?_⟩
-  show Q ((v.mapM f).run σ).2 ((v.mapM f).run σ).1.toList
-  rw [h₂, h₃]
-  exact h.2
 
 theorem flatten_map_singleton {α : Type} (l : List α) : (l.map fun x ↦ [x]).flatten = l := by
   rw [← List.flatMap_def, List.flatMap_singleton']
@@ -175,21 +135,6 @@ theorem allocLays_mkInputVectorF (n : ℕ) :
     AllocLays (p := p) FVec.conversion n (mkInputVectorF · n) := fun k σ ↦
   (spec_mapM_unzip_refs allocLays_mkInputF (fun _ ↦ rfl) n k σ).bind fun _ ⟨_, _⟩ _ h ↦
     .pure ⟨rfl, h⟩
-
-/-- `mkInputFString` lays out the data and then the length. -/
-theorem allocLays_mkInputFString (w : ℕ) :
-    AllocLays (p := p) FString.conversion (w + 1) (mkInputFString · w) := fun k σ ↦
-  (spec_mapM_unzip_refs allocLays_mkInputF8 (fun _ ↦ rfl) w k σ).bind fun _ ⟨_, _⟩ _ h ↦
-    (allocLays_mkInputF8 (k + w) _).bind fun _ ⟨_, _⟩ hx₂ ⟨hk, hl⟩ ↦
-      .pure ⟨by simpa [Nat.add_assoc] using hk, (h.mono hx₂).append hl⟩
-
-/-- `mkInputFBPaddedVector` lays out the data and then the length, stated on the refs. -/
-theorem spec_mkInputFBPaddedVector (w k : ℕ) (σ : HashConsSt p) :
-    MonotonicSpec (mkInputFBPaddedVector (p := p) k w) σ fun σ' r ↦
-      r.2 = k + (w + 1) ∧ Lays σ' (r.1.data.toList ++ [r.1.len]) k (w + 1) :=
-  (spec_mapM_unzip_refs allocLays_mkInputFB (fun _ ↦ rfl) w k σ).bind fun _ ⟨_, _⟩ _ h ↦
-    (allocLays_mkInputF8 (k + w) _).bind fun _ ⟨_, _⟩ hx₂ ⟨hk, hl⟩ ↦
-      .pure ⟨by simpa [Nat.add_assoc] using hk, (h.mono hx₂).append hl⟩
 
 /-! ### The layout of a program -/
 

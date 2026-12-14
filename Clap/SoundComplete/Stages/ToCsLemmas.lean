@@ -12,6 +12,7 @@ fold's blocks. -/
 namespace Clap.SoundComplete
 
 open ConstraintSystem
+open EvalSt (stepConstraint)
 
 variable {p : ℕ}
 
@@ -25,14 +26,6 @@ def buildGate (g : Gate) (cs : Array ExprRef) (s : ℕ) : HashConsM p (Array Exp
   | .isZero e => return (← ConstraintSystem.isZero cs s e).2
   | .num2bits w e => return (← ConstraintSystem.num2bits cs s w e).2
   | .fpmul w k a b p' => return (← ConstraintSystem.fpMul cs s w k a b p').2
-
-/-- `toCs` folds `buildGate` over the gates from the remapped heap. -/
-theorem toCs_eq (circuit : Circuit) (σ : HashConsSt p) (n : ℕ) :
-    circuit.toCs σ n =
-      ⟨((circuit.foldlM (fun acc g ↦ buildGate g acc.1 acc.2) (#[], n)).run
-          (remapVars (offsetIdx circuit) n σ)).1.1,
-        ((circuit.foldlM (fun acc g ↦ buildGate g acc.1 acc.2) (#[], n)).run
-          (remapVars (offsetIdx circuit) n σ)).2⟩ := rfl
 
 /-- A builder followed by a projection runs as the builder with its result projected. -/
 theorem run_snd {α β : Type} (m : HashConsM p (α × β)) (σ : HashConsSt p) :
@@ -82,10 +75,7 @@ theorem gate_complete [Fact p.Prime] {g : Gate}
 
 /-- The gate extends the heap and takes its slots, and its rows read its slots and operands. -/
 theorem gate_valid {g : Gate} (hrun : (buildGate g #[] s).run σ = ((rows, s'), σ')) :
-    MonotonicExt σ σ' ∧ s' = s + gateSlots g ∧
-      ((∀ x ∈ Gate.args g, x < σ.size) →
-        (∀ c ∈ rows, c < σ'.size) ∧ ∀ c ∈ rows, ∀ x ∈ ⦃c, σ'⦄.varSet,
-          (s ≤ x ∧ x < s + gateSlots g) ∨ ∃ a ∈ Gate.args g, x ∈ ⦃a, σ⦄.varSet) := by
+    GateValid σ σ' s s' g rows := by
   cases g with
   | eq0 e => exact eq0_valid hrun
   | share e => exact share_valid (run_of_run_snd hrun)
@@ -97,15 +87,11 @@ theorem gate_valid {g : Gate} (hrun : (buildGate g #[] s).run σ = ((rows, s'), 
 
 /-- The first `i + 1` elements are the first `i` with element `i` pushed. -/
 theorem take_succ_eq_push {α : Type} {as : Array α} {i : ℕ} (hi : i < as.size) :
-    as.take (i + 1) = (as.take i).push as[i] := by
-  rcases as with ⟨l⟩
-  simp only [List.size_toArray] at hi
-  rw [List.take_toArray, List.take_toArray, List.take_add_one, List.getElem?_eq_getElem hi,
-    Option.toList_some, List.getElem_toArray, List.push_toArray]
+    as.take (i + 1) = (as.take i).push as[i] :=
+  Array.extract_succ_right (Nat.succ_pos i) hi
 
 /-- Taking every element gives the array. -/
-theorem take_size_eq {α : Type} (as : Array α) : as.take as.size = as := by
-  rw [Array.take_eq_extract, Array.extract_size]
+theorem take_size_eq {α : Type} (as : Array α) : as.take as.size = as := Array.extract_size
 
 /-- The slots of the first `i + 1` gates are those of the first `i` and of gate `i`. -/
 theorem gateSlots_take_succ {circuit : Circuit} {i : ℕ} (hi : i < circuit.size) :
@@ -243,6 +229,16 @@ theorem constraints_take_of_le {Γ : VarStore p} {σ : HashConsSt p} {m : ℕ} {
     rw [take_succ_eq_push (by omega), eval_push] at h
     exact ih (by omega) (EvalSt.constraints_step_iff.mp h).1
 
+/-- When the model accepts `x` each gate's step constraint holds on the model's operand values. -/
+theorem stepConstraint_of_model {circuit : Circuit} {σ : HashConsSt p} {n : ℕ}
+    {x : Vector (ZMod p) n} (hc : [traceStore x.toArray, σ, n|circuit]ₑ.constraints) {i : ℕ}
+    (hi : i < circuit.size) :
+    stepConstraint circuit[i]
+      fun e ↦ ([[traceStore x.toArray, σ, n|circuit.take i]ₑ.varStore, σ|e]).getD 0 := by
+  have h1 := constraints_take_of_le (Nat.succ_le_of_lt hi) le_rfl (by rw [take_size_eq]; exact hc)
+  rw [take_succ_eq_push hi, eval_push] at h1
+  exact (EvalSt.constraints_step_iff.mp h1).2.2
+
 /-- An operand of gate `i` has a value in the model's store after the first `i` gates. -/
 theorem eval_operand {circuit : Circuit} {σ : HashConsSt p} {n : ℕ}
     (hr : circuit.ReadsAllocated σ n) (x : Vector (ZMod p) n) {i : ℕ} (hi : i < circuit.size)
@@ -260,17 +256,6 @@ theorem eval_operand {circuit : Circuit} {σ : HashConsSt p} {n : ℕ}
   obtain ⟨y, hy⟩ := Option.isSome_iff_exists.mp hs
   rw [hy]
   rfl
-
-/-- When the first component steps on its own, the first component of the fold is the fold of
-that step. -/
-theorem foldl_fst {α β γ : Type} {F : β × γ → α → β × γ} {f : β → α → β}
-    (hF : ∀ acc a, (F acc a).1 = f acc.1 a) (c : Array α) (init : β × γ) :
-    (c.foldl F init).1 = c.foldl f init.1 := by
-  rcases c with ⟨l⟩
-  simp only [List.foldl_toArray']
-  induction l generalizing init with
-  | nil => rfl
-  | cons a l ih => simp only [List.foldl_cons, ih, hF]
 
 /-! ### The fold of `toCs` -/
 

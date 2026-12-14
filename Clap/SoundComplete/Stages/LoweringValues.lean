@@ -1,7 +1,7 @@
-import Clap.SoundComplete.Stages.FrontEnd
+import Clap.SoundComplete.Stages.LoweringShapes
 
-/-! The lowering keeps the value of every node, so the row of each assertion holds exactly when
-the assertion is zero. -/
+/-! The lowering keeps the value and the shape of every node, so the row of each assertion is
+shaped and holds exactly when the assertion is zero. -/
 
 namespace Clap.SoundComplete
 
@@ -213,20 +213,20 @@ theorem shareLeft_sites {asn node lr rr : Nat} {op : BinaryOp} {b : Bool} {s s' 
   have := (reportSite_ok h₁).2.2.2.2 he
   simp only [Array.mk.injEq, reduceCtorEq, and_false] at this
 
-/-- The inverse of a nonzero constant is right, and the lookup keeps the memo, the rows, the sites
-and a clean state. -/
+/-- The inverse of a nonzero constant is right, and the lookup keeps the memo, the rows and a clean
+state. -/
 theorem inverseOf_ok {k v : ZMod p} {s s' : QuadraticSt p} (hk : k ≠ 0) (hc : Clean s)
     (h : (inverseOf k).run s = .ok (v, s')) :
-    k * v = 1 ∧ s'.memo = s.memo ∧ s'.rows = s.rows ∧ s'.sites = s.sites ∧ Clean s' := by
+    k * v = 1 ∧ s'.memo = s.memo ∧ s'.rows = s.rows ∧ Clean s' := by
   unfold inverseOf at h
   obtain ⟨_, _, ⟨⟩, h⟩ := run_bind_ok h
   split at h
   · rename_i hw
     cases h
-    exact ⟨hc.inverses k _ hw hk, rfl, rfl, rfl, hc⟩
+    exact ⟨hc.inverses k _ hw hk, rfl, rfl, hc⟩
   · obtain ⟨_, _, ⟨⟩, h⟩ := run_bind_ok h
     cases h
-    refine ⟨ZMod.mul_inv_of_unit k (Ne.isUnit hk), rfl, rfl, rfl, hc.assumed, ?_⟩
+    refine ⟨ZMod.mul_inv_of_unit k (Ne.isUnit hk), rfl, rfl, hc.assumed, ?_⟩
     intro k' w hw hk'
     rw [Std.HashMap.getElem?_insert] at hw
     split at hw
@@ -237,11 +237,10 @@ theorem inverseOf_ok {k v : ZMod p} {s s' : QuadraticSt p} (hk : k ≠ 0) (hc : 
       exact ZMod.mul_inv_of_unit k (Ne.isUnit hk)
     · exact hc.inverses k' w hw hk'
 
-/-- A step that kept the memo, the rows and the sites, and left the state clean. -/
+/-- A step that kept the memo and the rows, and left the state clean. -/
 structure Kept (s s' : QuadraticSt p) : Prop where
   memo : s'.memo = s.memo
   rows : s'.rows = s.rows
-  sites : s'.sites = s.sites
   clean : Clean s'
 
 /-- The share branch of two quadratic operands always reports a site, so a run without sites
@@ -263,94 +262,108 @@ theorem quadratic_pair_sites {n asn node lr rr : Nat} {op : BinaryOp} {x y : For
     obtain ⟨rfl, rfl⟩ := run_pure_ok h
     rwa [assumeShared_sites h₂]
 
-/-- Multiplying a well formed form by `k` gives a well formed form worth `k` times as much, and
-keeps the state. -/
-theorem mulByConstant_ok (ρ : Nat → ZMod p) {k : ZMod p} {x res : Form p} {s s' : QuadraticSt p}
-    (hc : Clean s) (hx : x.WF) (h : (mulByConstant k x).run s = .ok (res, s')) :
-    Kept s s' ∧ res.WF ∧ res.eval ρ = k * x.eval ρ := by
+/-- Multiplying a well formed shaped form by `k` gives a well formed shaped form worth `k` times as
+much, and keeps the state. -/
+theorem mulByConstant_ok (ρ : Nat → ZMod p) {m : Nat} {k : ZMod p} {x res : Form p}
+    {s s' : QuadraticSt p} (hc : Clean s) (hx : x.WF) (hxs : x.Shaped m)
+    (h : (mulByConstant k x).run s = .ok (res, s')) :
+    Kept s s' ∧ res.WF ∧ res.Shaped m ∧ res.eval ρ = k * x.eval ρ := by
   unfold mulByConstant at h
   split at h
   · rename_i hk
     obtain ⟨rfl, rfl⟩ := run_pure_ok h
     simp only [beq_iff_eq] at hk
     subst hk
-    exact ⟨⟨rfl, rfl, rfl, hc⟩, ScaledCoeffs.wf_ofCoeffs _, by simp [Form.eval, evalCoeffs]⟩
+    exact ⟨⟨rfl, rfl, hc⟩, ScaledCoeffs.wf_ofCoeffs _, shaped_nil m,
+      by simp [Form.eval, evalCoeffs]⟩
   · rename_i hk
     simp only [beq_iff_eq] at hk
     obtain ⟨kinv, s₁, h₁, h⟩ := run_bind_ok h
-    obtain ⟨hinv, hm, hr, hs, hc₁⟩ := inverseOf_ok hk hc h₁
-    have kept : Kept s s₁ := ⟨hm, hr, hs, hc₁⟩
+    obtain ⟨hinv, hm, hr, hc₁⟩ := inverseOf_ok hk hc h₁
+    have kept : Kept s s₁ := ⟨hm, hr, hc₁⟩
     rcases x with a | ⟨a, b, c⟩
     · obtain ⟨rfl, rfl⟩ := run_pure_ok h
-      exact ⟨kept, ScaledCoeffs.wf_smul hinv hx, ScaledCoeffs.eval_smul ρ k kinv a⟩
+      exact ⟨kept, ScaledCoeffs.wf_smul hinv hx, ScaledCoeffs.shaped_smul _ _ hxs,
+        ScaledCoeffs.eval_smul ρ k kinv a⟩
     · obtain ⟨rfl, rfl⟩ := run_pure_ok h
       obtain ⟨ha, hb, hc'⟩ := hx
-      refine ⟨kept, ⟨ScaledCoeffs.wf_smul hinv ha, hb, ScaledCoeffs.wf_smul hinv hc'⟩, ?_⟩
+      refine ⟨kept, ⟨ScaledCoeffs.wf_smul hinv ha, hb, ScaledCoeffs.wf_smul hinv hc'⟩,
+        ⟨ScaledCoeffs.shaped_smul _ _ hxs.1, hxs.2.1, ScaledCoeffs.shaped_smul _ _ hxs.2.2⟩, ?_⟩
       simp only [Form.eval, ScaledCoeffs.eval_smul]
       ring
 
-/-- A sum that leaves no share site is well formed and worth the sum of its operands, and keeps the
-state. -/
-theorem addQuadratic_ok (ρ : Nat → ZMod p) {n asn node lr rr : Nat} {x y res : Form p}
-    {s s' : QuadraticSt p} (hc : Clean s) (hx : x.WF) (hy : y.WF) (hlr : lr = rr → x = y)
+/-- A sum that leaves no share site is well formed, shaped and worth the sum of its operands, and
+keeps the state. -/
+theorem addQuadratic_ok (ρ : Nat → ZMod p) {m n asn node lr rr : Nat} {x y res : Form p}
+    {s s' : QuadraticSt p} (hc : Clean s) (hx : x.WF) (hy : y.WF) (hxs : x.Shaped m)
+    (hys : y.Shaped m) (hlr : lr = rr → x = y)
     (h : (addQuadratic n asn node lr rr x y).run s = .ok (res, s')) (hs' : s'.sites = #[]) :
-    Kept s s' ∧ res.WF ∧ res.eval ρ = x.eval ρ + y.eval ρ := by
+    Kept s s' ∧ res.WF ∧ res.Shaped m ∧ res.eval ρ = x.eval ρ + y.eval ρ := by
   unfold addQuadratic at h
   rcases x with a | ⟨a, b, c⟩ <;> rcases y with l | ⟨a', b', c'⟩
   · obtain ⟨rfl, rfl⟩ := run_pure_ok h
-    exact ⟨⟨rfl, rfl, rfl, hc⟩, ScaledCoeffs.wf_add hx hy, ScaledCoeffs.eval_add ρ hx hy⟩
+    exact ⟨⟨rfl, rfl, hc⟩, ScaledCoeffs.wf_add hx hy, ScaledCoeffs.shaped_add hxs hys,
+      ScaledCoeffs.eval_add ρ hx hy⟩
   · obtain ⟨rfl, rfl⟩ := run_pure_ok h
     obtain ⟨ha', hb', hc'⟩ := hy
-    refine ⟨⟨rfl, rfl, rfl, hc⟩, ⟨ha', hb', ScaledCoeffs.wf_sub hc' hx⟩, ?_⟩
+    refine ⟨⟨rfl, rfl, hc⟩, ⟨ha', hb', ScaledCoeffs.wf_sub hc' hx⟩,
+      ⟨hys.1, hys.2.1, ScaledCoeffs.shaped_sub hys.2.2 hxs⟩, ?_⟩
     simp only [Form.eval, ScaledCoeffs.eval_sub ρ hc' hx]
     ring
   · obtain ⟨rfl, rfl⟩ := run_pure_ok h
     obtain ⟨ha, hb, hc''⟩ := hx
-    refine ⟨⟨rfl, rfl, rfl, hc⟩, ⟨ha, hb, ScaledCoeffs.wf_sub hc'' hy⟩, ?_⟩
+    refine ⟨⟨rfl, rfl, hc⟩, ⟨ha, hb, ScaledCoeffs.wf_sub hc'' hy⟩,
+      ⟨hxs.1, hxs.2.1, ScaledCoeffs.shaped_sub hxs.2.2 hys⟩, ?_⟩
     simp only [Form.eval, ScaledCoeffs.eval_sub ρ hc'' hy]
     ring
   · dsimp only at h
     split at h
     · rename_i hl
-      obtain ⟨kept, hw, he⟩ := mulByConstant_ok ρ hc hx h
-      refine ⟨kept, hw, ?_⟩
+      obtain ⟨kept, hw, hsh, he⟩ := mulByConstant_ok ρ hc hx hxs h
+      refine ⟨kept, hw, hsh, ?_⟩
       rw [he, hlr (beq_iff_eq.mp hl)]
       ring
     · exact absurd hs' (quadratic_pair_sites hc _ _ h)
 
-/-- A difference that leaves no share site is well formed and worth the difference of its operands,
-and keeps the state. -/
-theorem subQuadratic_ok (ρ : Nat → ZMod p) {n asn node lr rr : Nat} {x y res : Form p}
-    {s s' : QuadraticSt p} (hc : Clean s) (hx : x.WF) (hy : y.WF) (hlr : lr = rr → x = y)
+/-- A difference that leaves no share site is well formed, shaped and worth the difference of its
+operands, and keeps the state. -/
+theorem subQuadratic_ok (ρ : Nat → ZMod p) {m n asn node lr rr : Nat} {x y res : Form p}
+    {s s' : QuadraticSt p} (hc : Clean s) (hx : x.WF) (hy : y.WF) (hxs : x.Shaped m)
+    (hys : y.Shaped m) (hlr : lr = rr → x = y)
     (h : (subQuadratic n asn node lr rr x y).run s = .ok (res, s')) (hs' : s'.sites = #[]) :
-    Kept s s' ∧ res.WF ∧ res.eval ρ = x.eval ρ - y.eval ρ := by
+    Kept s s' ∧ res.WF ∧ res.Shaped m ∧ res.eval ρ = x.eval ρ - y.eval ρ := by
   unfold subQuadratic at h
   rcases x with a | ⟨a, b, c⟩ <;> rcases y with l | ⟨a', b', c'⟩
   · obtain ⟨rfl, rfl⟩ := run_pure_ok h
-    exact ⟨⟨rfl, rfl, rfl, hc⟩, ScaledCoeffs.wf_sub hx hy, ScaledCoeffs.eval_sub ρ hx hy⟩
+    exact ⟨⟨rfl, rfl, hc⟩, ScaledCoeffs.wf_sub hx hy, ScaledCoeffs.shaped_sub hxs hys,
+      ScaledCoeffs.eval_sub ρ hx hy⟩
   · obtain ⟨rfl, rfl⟩ := run_pure_ok h
     obtain ⟨ha', hb', hc'⟩ := hy
-    refine ⟨⟨rfl, rfl, rfl, hc⟩,
-      ⟨ScaledCoeffs.wf_neg ha', hb', ScaledCoeffs.wf_neg (ScaledCoeffs.wf_add hc' hx)⟩, ?_⟩
+    refine ⟨⟨rfl, rfl, hc⟩,
+      ⟨ScaledCoeffs.wf_neg ha', hb', ScaledCoeffs.wf_neg (ScaledCoeffs.wf_add hc' hx)⟩,
+      ⟨ScaledCoeffs.shaped_neg hys.1, hys.2.1,
+        ScaledCoeffs.shaped_neg (ScaledCoeffs.shaped_add hys.2.2 hxs)⟩, ?_⟩
     simp only [Form.eval, ScaledCoeffs.eval_neg, ScaledCoeffs.eval_add ρ hc' hx]
     ring
   · obtain ⟨rfl, rfl⟩ := run_pure_ok h
     obtain ⟨ha, hb, hc''⟩ := hx
-    refine ⟨⟨rfl, rfl, rfl, hc⟩, ⟨ha, hb, ScaledCoeffs.wf_add hc'' hy⟩, ?_⟩
+    refine ⟨⟨rfl, rfl, hc⟩, ⟨ha, hb, ScaledCoeffs.wf_add hc'' hy⟩,
+      ⟨hxs.1, hxs.2.1, ScaledCoeffs.shaped_add hxs.2.2 hys⟩, ?_⟩
     simp only [Form.eval, ScaledCoeffs.eval_add ρ hc'' hy]
     ring
   · dsimp only at h
     split at h
     · rename_i hl
       obtain ⟨rfl, rfl⟩ := run_pure_ok h
-      refine ⟨⟨rfl, rfl, rfl, hc⟩, ScaledCoeffs.wf_ofCoeffs _, ?_⟩
+      refine ⟨⟨rfl, rfl, hc⟩, ScaledCoeffs.wf_ofCoeffs _, shaped_nil m, ?_⟩
       rw [hlr (beq_iff_eq.mp hl), sub_self]
       rfl
     · exact absurd hs' (quadratic_pair_sites hc _ _ h)
 
 /-- A product of two non-constant operands is rank-1 only when both are linear. -/
-theorem mulTail_ok (ρ : Nat → ZMod p) {n asn node lr rr : Nat} {x y res : Form p}
-    {s s' : QuadraticSt p} (hc : Clean s) (hx : x.WF) (hy : y.WF) (hlr : lr = rr → x = y)
+theorem mulTail_ok (ρ : Nat → ZMod p) {m n asn node lr rr : Nat} {x y res : Form p}
+    {s s' : QuadraticSt p} (hc : Clean s) (hx : x.WF) (hy : y.WF) (hxs : x.Shaped m)
+    (hys : y.Shaped m) (hlr : lr = rr → x = y)
     (h : (do
       let s ← get
       reportSite asn node BinaryOp.mul
@@ -361,7 +374,7 @@ theorem mulTail_ok (ρ : Nat → ZMod p) {n asn node lr rr : Nat} {x y res : For
       pure (Sum.inr { A := a, B := b, C := ScaledCoeffs.ofCoeffs [] }) :
         QuadraticM p (Form p)).run s = .ok (res, s'))
     (hs' : s'.sites = #[]) :
-    Kept s s' ∧ res.WF ∧ res.eval ρ = x.eval ρ * y.eval ρ := by
+    Kept s s' ∧ res.WF ∧ res.Shaped m ∧ res.eval ρ = x.eval ρ * y.eval ρ := by
   obtain ⟨_, _, ⟨⟩, h⟩ := run_bind_ok h
   obtain ⟨_, s₁, h₁, h⟩ := run_bind_ok h
   obtain ⟨a, s₂, h₂, h⟩ := run_bind_ok h
@@ -370,9 +383,9 @@ theorem mulTail_ok (ρ : Nat → ZMod p) {n asn node lr rr : Nat} {x y res : For
   obtain ⟨hm, hr, has, hi, hsites⟩ := reportSite_ok h₁
   have hs₁ : s₁.sites = #[] := by
     rw [← assumeShared_sites h₂, ← assumeShared_sites h₃]; exact hs'
-  obtain ⟨hs0, hops⟩ := hsites hs₁
-  have kept : Kept s s₁ := ⟨hm, hr, by rw [hs₁, hs0],
-    ⟨fun r ↦ has ▸ hc.assumed r, fun k v hv ↦ hc.inverses k v (hi ▸ hv)⟩⟩
+  obtain ⟨-, hops⟩ := hsites hs₁
+  have kept : Kept s s₁ :=
+    ⟨hm, hr, ⟨fun r ↦ has ▸ hc.assumed r, fun k v hv ↦ hc.inverses k v (hi ▸ hv)⟩⟩
   have hnot : ∀ r, s.assumed.contains r = false := fun r ↦ by
     simpa [Std.HashMap.contains_iff_mem] using hc.assumed r
   simp only [hnot, Bool.not_false, Bool.and_true, Array.append_eq_empty_iff, ite_eq_right_iff]
@@ -382,43 +395,37 @@ theorem mulTail_ok (ρ : Nat → ZMod p) {n asn node lr rr : Nat} {x y res : For
   · rcases y with b' | q'
     · obtain ⟨rfl, rfl⟩ := assumeShared_inl h₂
       obtain ⟨rfl, rfl⟩ := assumeShared_inl h₃
-      exact ⟨kept, ⟨hx, hy, ScaledCoeffs.wf_ofCoeffs _⟩, by simp [Form.eval, evalCoeffs]⟩
+      exact ⟨kept, ⟨hx, hy, ScaledCoeffs.wf_ofCoeffs _⟩, ⟨hxs, hys, shaped_nil m⟩,
+        by simp [Form.eval, evalCoeffs]⟩
     · simp at hyl
       exact absurd (hlr hyl.symm) (by simp)
   · simp at hxl
 
-/-- A product that leaves no share site is well formed and worth the product of its operands, and
-keeps the state. -/
-theorem mulQuadratic_ok (ρ : Nat → ZMod p) (hρ : ρ 0 = 1) {n asn node lr rr : Nat}
+/-- A multiple by the constant of a constant linear form is worth its product with that form. -/
+theorem constantFactor_ok (ρ : Nat → ZMod p) (hρ : ρ 0 = 1) {m : Nat} {a : ScaledCoeffs p}
+    {k : ZMod p} (hk : a.constantValue? = some k) {y res : Form p} {s s' : QuadraticSt p}
+    (hc : Clean s) (hy : y.WF) (hys : y.Shaped m)
+    (h : (mulByConstant k y).run s = .ok (res, s')) :
+    Kept s s' ∧ res.WF ∧ res.Shaped m ∧ res.eval ρ = Form.eval ρ (.inl a) * y.eval ρ := by
+  obtain ⟨kept, hw, hsh, he⟩ := mulByConstant_ok ρ hc hy hys h
+  refine ⟨kept, hw, hsh, ?_⟩
+  rw [he]; simp only [Form.eval, ScaledCoeffs.eval_of_constantValue? ρ hk, hρ]; ring
+
+/-- A product that leaves no share site is well formed, shaped and worth the product of its
+operands, and keeps the state. -/
+theorem mulQuadratic_ok (ρ : Nat → ZMod p) (hρ : ρ 0 = 1) {m n asn node lr rr : Nat}
     {x y res : Form p} {s s' : QuadraticSt p} (hc : Clean s) (hx : x.WF) (hy : y.WF)
-    (hlr : lr = rr → x = y)
+    (hxs : x.Shaped m) (hys : y.Shaped m) (hlr : lr = rr → x = y)
     (h : (mulQuadratic n asn node lr rr x y).run s = .ok (res, s')) (hs' : s'.sites = #[]) :
-    Kept s s' ∧ res.WF ∧ res.eval ρ = x.eval ρ * y.eval ρ := by
+    Kept s s' ∧ res.WF ∧ res.Shaped m ∧ res.eval ρ = x.eval ρ * y.eval ρ := by
   unfold mulQuadratic at h
   dsimp only at h
-  split at h
-  · rename_i a
-    split at h
-    · rename_i k hk
-      obtain ⟨kept, hw, he⟩ := mulByConstant_ok ρ hc hy h
-      refine ⟨kept, hw, ?_⟩
-      rw [he]; simp only [Form.eval, ScaledCoeffs.eval_of_constantValue? ρ hk, hρ]; ring
-    · split at h
-      · split at h
-        · rename_i b k hk
-          obtain ⟨kept, hw, he⟩ := mulByConstant_ok ρ hc hx h
-          refine ⟨kept, hw, ?_⟩
-          rw [he]; simp only [Form.eval, ScaledCoeffs.eval_of_constantValue? ρ hk, hρ]; ring
-        · exact mulTail_ok ρ hc hx hy hlr h hs'
-      · exact mulTail_ok ρ hc hx hy hlr h hs'
-  · split at h
-    · split at h
-      · rename_i b k hk
-        obtain ⟨kept, hw, he⟩ := mulByConstant_ok ρ hc hx h
-        refine ⟨kept, hw, ?_⟩
-        rw [he]; simp only [Form.eval, ScaledCoeffs.eval_of_constantValue? ρ hk, hρ]; ring
-      · exact mulTail_ok ρ hc hx hy hlr h hs'
-    · exact mulTail_ok ρ hc hx hy hlr h hs'
+  repeat' split at h
+  all_goals first
+    | with_reducible exact mulTail_ok ρ hc hx hy hxs hys hlr h hs'
+    | with_reducible exact constantFactor_ok ρ hρ ‹_› hc hy hys h
+    | obtain ⟨kept, hw, hsh, he⟩ := constantFactor_ok ρ hρ ‹_› hc hx hxs h
+      exact ⟨kept, hw, hsh, he.trans (mul_comm _ _)⟩
 
 omit [Fact (Nat.Prime p)] in
 /-- A `modify` that succeeds applies its function to the state. -/
@@ -569,38 +576,39 @@ section Loop
 
 variable (σ : HashConsSt p) (numVars : Nat) (Γ : VarStore p) (ρ : Nat → ZMod p)
 
-/-- Every memo entry is the value of its node. -/
+/-- Every memo entry is shaped and is the value of its node. -/
 def MemoOK (s : QuadraticSt p) : Prop :=
-  ∀ ref f, s.memo[ref]? = some f → f.WF ∧ Expr.evalRec Γ ⦃ref, σ⦄ = some (f.eval ρ)
+  ∀ ref f, s.memo[ref]? = some f →
+    f.WF ∧ f.Shaped numVars ∧ Expr.evalRec Γ ⦃ref, σ⦄ = some (f.eval ρ)
 
 /-- Every pending `finish` frame is the node it names. -/
 def FramesOK (frames : List QuadraticFrame) : Prop :=
   ∀ ref l r op, QuadraticFrame.finish ref l r op ∈ frames → σ[ref]? = some (.binary_op l r op)
 
-/-- Row `j` is the row of assertion `j`. -/
+/-- Row `j` is the shaped row of assertion `j`. -/
 def RowsOK (eq0s : Array ExprRef) (rows : Array (NormalQuadratic p)) : Prop :=
-  ∀ (j : Nat) (row : NormalQuadratic p), rows[j]? = some row →
+  ∀ (j : Nat) (row : NormalQuadratic p), rows[j]? = some row → row.Shaped numVars ∧
     ∃ ref v, eq0s[j]? = some ref ∧ Expr.evalRec Γ ⦃ref, σ⦄ = some v ∧
       (evalCoeffs ρ row.A * evalCoeffs ρ row.B = evalCoeffs ρ row.C ↔ v = 0)
 
-variable {σ Γ ρ}
+variable {σ numVars Γ ρ}
 
-/-- Inserting a well formed form with the value of its node keeps `MemoOK`. -/
-theorem memoOK_insert {s : QuadraticSt p} (hm : MemoOK σ Γ ρ s) {ref : Nat} {f : Form p}
-    (hf : f.WF) (he : Expr.evalRec Γ ⦃ref, σ⦄ = some (f.eval ρ)) :
-    MemoOK σ Γ ρ { s with memo := s.memo.insert ref f } := by
+/-- Inserting a well formed shaped form with the value of its node keeps `MemoOK`. -/
+theorem memoOK_insert {s : QuadraticSt p} (hm : MemoOK σ numVars Γ ρ s) {ref : Nat} {f : Form p}
+    (hf : f.WF) (hsh : f.Shaped numVars) (he : Expr.evalRec Γ ⦃ref, σ⦄ = some (f.eval ρ)) :
+    MemoOK σ numVars Γ ρ { s with memo := s.memo.insert ref f } := by
   intro ref' f' h
   simp only [Std.HashMap.getElem?_insert, beq_iff_eq] at h
   split at h
   · rename_i hr
     subst hr
     cases h
-    exact ⟨hf, he⟩
+    exact ⟨hf, hsh, he⟩
   · exact hm ref' f' h
 
 /-- `MemoOK` reads only the memo. -/
-theorem memoOK_of_memo {s s' : QuadraticSt p} (hm : MemoOK σ Γ ρ s) (he : s'.memo = s.memo) :
-    MemoOK σ Γ ρ s' := by
+theorem memoOK_of_memo {s s' : QuadraticSt p} (hm : MemoOK σ numVars Γ ρ s)
+    (he : s'.memo = s.memo) : MemoOK σ numVars Γ ρ s' := by
   intro ref f h
   rw [he] at h
   exact hm ref f h
@@ -617,6 +625,8 @@ theorem deref_of_getElem? {ref : Nat} {e : CacheExpr p} (h : σ[ref]? = some e) 
     Expr.deref ⦃ref, σ⦄ = some e := by
   rw [getElem?_eq] at h
   exact h
+
+variable (numVars)
 
 /-- No sites after the traversal means no sites before. -/
 theorem loop_mono (assertion : Nat) (frames : List QuadraticFrame) (s s' : QuadraticSt p)
@@ -670,8 +680,8 @@ theorem loop_mono (assertion : Nat) (frames : List QuadraticFrame) (s s' : Quadr
 theorem loop_ok (hρ : ρ 0 = 1) (hΓ : ∀ i < numVars, Γ[i]? = some (ρ (i + 1))) (assertion : Nat)
     (frames : List QuadraticFrame) (s s' : QuadraticSt p)
     (h : (normalQuadraticLoop σ numVars assertion frames).run s = .ok ((), s'))
-    (hs' : s'.sites = #[]) (hc : Clean s) (hm : MemoOK σ Γ ρ s) (hf : FramesOK σ frames) :
-    Clean s' ∧ MemoOK σ Γ ρ s' ∧ s'.rows = s.rows := by
+    (hs' : s'.sites = #[]) (hc : Clean s) (hm : MemoOK σ numVars Γ ρ s) (hf : FramesOK σ frames) :
+    Clean s' ∧ MemoOK σ numVars Γ ρ s' ∧ s'.rows = s.rows := by
   fun_induction normalQuadraticLoop σ numVars assertion frames generalizing s s'
   case case1 =>
     obtain ⟨-, rfl⟩ := run_pure_ok h
@@ -685,10 +695,10 @@ theorem loop_ok (hρ : ρ 0 = 1) (hΓ : ∀ i < numVars, Γ[i]? = some (ρ (i + 
       · rename_i form' hform'
         obtain ⟨_, s₁, h₁, h⟩ := run_bind_ok h
         cases run_modify_ok h₁
-        obtain ⟨hw, he⟩ := hm ref form hform
+        obtain ⟨hw, hsh, he⟩ := hm ref form hform
         obtain ⟨hw', he'⟩ := Form.normalized?_spec ρ hw hform'
-        have hm₁ : MemoOK σ Γ ρ { s with memo := s.memo.insert ref form' } :=
-          memoOK_insert hm hw' (by rw [he, he'])
+        have hm₁ : MemoOK σ numVars Γ ρ { s with memo := s.memo.insert ref form' } :=
+          memoOK_insert hm hw' (Form.shaped_normalized? hsh hform') (by rw [he, he'])
         obtain ⟨h₂, h₃, h₄⟩ := ih2 _ _ h hs' ⟨hc.assumed, hc.inverses⟩ hm₁ (framesOK_tail hf)
         exact ⟨h₂, h₃, h₄⟩
       · exact ih2 _ _ h hs' hc hm (framesOK_tail hf)
@@ -697,9 +707,9 @@ theorem loop_ok (hρ : ρ 0 = 1) (hΓ : ∀ i < numVars, Γ[i]? = some (ρ (i + 
       · rename_i k hk
         obtain ⟨_, s₁, h₁, h⟩ := run_bind_ok h
         cases run_modify_ok h₁
-        have hm₁ : MemoOK σ Γ ρ
+        have hm₁ : MemoOK σ numVars Γ ρ
             { s with memo := s.memo.insert ref (.inl (.ofCoeffs (constantCoeffs k))) } := by
-          refine memoOK_insert hm (ScaledCoeffs.wf_ofCoeffs _) ?_
+          refine memoOK_insert hm (ScaledCoeffs.wf_ofCoeffs _) (shaped_constantCoeffs numVars k) ?_
           rw [Clap.evalRec_c (deref_of_getElem? hk)]
           simp only [Form.eval, ScaledCoeffs.eval_ofCoeffs, constantCoeffs, eval_insertCoeff, hρ]
           simp [evalCoeffs]
@@ -710,9 +720,9 @@ theorem loop_ok (hρ : ρ 0 = 1) (hΓ : ∀ i < numVars, Γ[i]? = some (ρ (i + 
         · rename_i hlt
           obtain ⟨_, s₁, h₁, h⟩ := run_bind_ok h
           cases run_modify_ok h₁
-          have hm₁ : MemoOK σ Γ ρ
+          have hm₁ : MemoOK σ numVars Γ ρ
               { s with memo := s.memo.insert ref (.inl (.ofCoeffs (variableCoeffs i))) } := by
-            refine memoOK_insert hm (ScaledCoeffs.wf_ofCoeffs _) ?_
+            refine memoOK_insert hm (ScaledCoeffs.wf_ofCoeffs _) (shaped_variableCoeffs hlt) ?_
             rw [Clap.evalRec_v (deref_of_getElem? hi), hΓ i hlt]
             simp [Form.eval, variableCoeffs, evalCoeffs]
           obtain ⟨h₂, h₃, h₄⟩ := ih2 _ _ h hs' ⟨hc.assumed, hc.inverses⟩ hm₁ (framesOK_tail hf)
@@ -731,8 +741,8 @@ theorem loop_ok (hρ : ρ 0 = 1) (hΓ : ∀ i < numVars, Γ[i]? = some (ρ (i + 
     · rename_i a b ha hb
       dsimp only at h
       have hd := deref_of_getElem? (hf ref l r op List.mem_cons_self)
-      obtain ⟨hwa, hea⟩ := hm l a ha
-      obtain ⟨hwb, heb⟩ := hm r b hb
+      obtain ⟨hwa, hsa, hea⟩ := hm l a ha
+      obtain ⟨hwb, hsb, heb⟩ := hm r b hb
       have hlr : l = r → a = b := by
         rintro rfl
         rw [ha] at hb
@@ -743,17 +753,14 @@ theorem loop_ok (hρ : ρ 0 = 1) (hΓ : ∀ i < numVars, Γ[i]? = some (ρ (i + 
         cases run_modify_ok h₂
         have hs₂ := loop_mono numVars assertion rest _ _ h hs'
         have hs₁ : s₁.sites = #[] := hs₂
-        obtain ⟨kept, hw, he⟩ : Kept s s₁ ∧ res.WF ∧ _ := by
+        obtain ⟨kept, hw, hsh, he⟩ : Kept s s₁ ∧ res.WF ∧ res.Shaped numVars ∧ _ := by
           first
-            | exact addQuadratic_ok ρ hc hwa hwb hlr h₁ hs₁
-            | exact subQuadratic_ok ρ hc hwa hwb hlr h₁ hs₁
-            | exact mulQuadratic_ok ρ hρ hc hwa hwb hlr h₁ hs₁
-        have hm₂ : MemoOK σ Γ ρ { s₁ with memo := s₁.memo.insert ref res } := by
-          refine memoOK_insert (memoOK_of_memo hm kept.memo) hw ?_
-          first
-            | rw [Clap.evalRec_eq_of_deref_eq_some_add hd]
-            | rw [Clap.evalRec_eq_of_deref_eq_some_sub hd]
-            | rw [Clap.evalRec_eq_of_deref_eq_some_mul hd]
+            | exact addQuadratic_ok ρ hc hwa hwb hsa hsb hlr h₁ hs₁
+            | exact subQuadratic_ok ρ hc hwa hwb hsa hsb hlr h₁ hs₁
+            | exact mulQuadratic_ok ρ hρ hc hwa hwb hsa hsb hlr h₁ hs₁
+        have hm₂ : MemoOK σ numVars Γ ρ { s₁ with memo := s₁.memo.insert ref res } := by
+          refine memoOK_insert (memoOK_of_memo hm kept.memo) hw hsh ?_
+          rw [evalRec_binOp hd]
           simp only at hea heb ⊢
           rw [hea, heb, he]
           rfl
@@ -773,13 +780,13 @@ theorem row_holds_iff (hρ : ρ 0 = 1) {f : Form p} (hw : f.WF) :
       eval_insertCoeff, hρ, evalCoeffs]
   · simp [Form.toNormal, Form.eval, ScaledCoeffs.eval, sub_eq_zero]
 
-/-- One assertion adds one row, which holds exactly when the assertion's node is zero. -/
+/-- One assertion adds one shaped row, which holds exactly when the assertion's node is zero. -/
 theorem normalQuadratic_ok (hρ : ρ 0 = 1) (hΓ : ∀ i < numVars, Γ[i]? = some (ρ (i + 1)))
     {asn ref : Nat} {s s' : QuadraticSt p}
     (h : (normalQuadratic numVars σ asn ref).run s = .ok ((), s'))
-    (hs' : s'.sites = #[]) (hc : Clean s) (hm : MemoOK σ Γ ρ s) :
-    Clean s' ∧ MemoOK σ Γ ρ s' ∧ ∃ row v, s'.rows = s.rows.push row ∧
-      Expr.evalRec Γ ⦃ref, σ⦄ = some v ∧
+    (hs' : s'.sites = #[]) (hc : Clean s) (hm : MemoOK σ numVars Γ ρ s) :
+    Clean s' ∧ MemoOK σ numVars Γ ρ s' ∧ ∃ row v, s'.rows = s.rows.push row ∧
+      row.Shaped numVars ∧ Expr.evalRec Γ ⦃ref, σ⦄ = some v ∧
         (evalCoeffs ρ row.A * evalCoeffs ρ row.B = evalCoeffs ρ row.C ↔ v = 0) := by
   unfold normalQuadratic at h
   obtain ⟨x, s₁, h₁, h⟩ := run_bind_ok h
@@ -794,9 +801,13 @@ theorem normalQuadratic_ok (hρ : ρ 0 = 1) (hΓ : ∀ i < numVars, Γ[i]? = som
       intro _ _ _ _ hmem
       simp at hmem
     obtain ⟨hc₀, hm₀, hrows₀⟩ := loop_ok numVars hρ hΓ asn _ s _ h₀ hs' hc hm hframes
-    obtain ⟨hw, he⟩ := hm₀ ref f hf
-    exact ⟨⟨hc₀.assumed, hc₀.inverses⟩, memoOK_of_memo hm₀ rfl, _, _,
-      congrArg (Array.push · _) hrows₀, he, row_holds_iff hρ hw⟩
+    obtain ⟨hw, hsh, he⟩ := hm₀ ref f hf
+    refine ⟨⟨hc₀.assumed, hc₀.inverses⟩, memoOK_of_memo hm₀ rfl, _, _,
+      congrArg (Array.push · _) hrows₀, ?_, he, row_holds_iff hρ hw⟩
+    rcases f with a | ⟨a, b, c⟩
+    · exact ⟨ScaledCoeffs.shaped_toCoeffs hsh, shaped_constantCoeffs _ _, shaped_nil _⟩
+    · exact ⟨ScaledCoeffs.shaped_toCoeffs hsh.1, ScaledCoeffs.shaped_toCoeffs hsh.2.1,
+        ScaledCoeffs.shaped_toCoeffs hsh.2.2⟩
   · cases h₁
 
 /-- No sites after lowering one assertion means no sites before. -/
@@ -829,13 +840,13 @@ theorem lowerAssertions_mono (eq0s : Array ExprRef) (i : Nat) (st st' : Quadrati
 theorem lowerAssertions_ok (hρ : ρ 0 = 1) (hΓ : ∀ i < numVars, Γ[i]? = some (ρ (i + 1)))
     (eq0s : Array ExprRef) (i : Nat) (st st' : QuadraticSt p)
     (h : lowerAssertions σ numVars eq0s i st = .ok st') (hs' : st'.sites = #[])
-    (hc : Clean st) (hm : MemoOK σ Γ ρ st) (hi : st.rows.size = i) (hr : RowsOK σ Γ ρ eq0s st.rows)
-    (hle : i ≤ eq0s.size) :
-    st'.rows.size = eq0s.size ∧ RowsOK σ Γ ρ eq0s st'.rows := by
+    (hc : Clean st) (hm : MemoOK σ numVars Γ ρ st) (hi : st.rows.size = i)
+    (hr : RowsOK σ numVars Γ ρ eq0s st.rows) (hle : i ≤ eq0s.size) :
+    st'.rows.size = eq0s.size ∧ RowsOK σ numVars Γ ρ eq0s st'.rows := by
   fun_induction lowerAssertions σ numVars eq0s i st
   case case1 j st hj st₁ hrun ih =>
     have hs₁ := lowerAssertions_mono numVars eq0s (j + 1) st₁ st' h hs'
-    obtain ⟨hc₁, hm₁, row, v, hrows, hv, hholds⟩ :=
+    obtain ⟨hc₁, hm₁, row, v, hrows, hsh, hv, hholds⟩ :=
       normalQuadratic_ok numVars hρ hΓ hrun hs₁ hc hm
     refine ih h hc₁ hm₁ (by simp [hrows, hi]) ?_ (by omega)
     intro k row' hk
@@ -843,7 +854,7 @@ theorem lowerAssertions_ok (hρ : ρ 0 = 1) (hΓ : ∀ i < numVars, Γ[i]? = som
     split at hk
     · rename_i hkj
       cases hk
-      refine ⟨eq0s[j], v, ?_, hv, hholds⟩
+      refine ⟨hsh, eq0s[j], v, ?_, hv, hholds⟩
       rw [hkj, hi]
       simp [hj]
     · exact hr k row' hk

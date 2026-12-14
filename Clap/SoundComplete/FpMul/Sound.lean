@@ -192,10 +192,7 @@ theorem carryStepVals_zero {nc w n i m : ℕ} {tv : ℕ → Option (ZMod p)} {t 
 overflow. -/
 theorem carryVals_zero {nc w n : ℕ} {tv : ℕ → Option (ZMod p)} {t : ℕ → ZMod p} (hn : 0 < n)
     (ht : ∀ j < n, tv j = some (t j)) (h : ∀ v ∈ carryVals Γ nc w n tv, v = some 0) :
-    ∃ c : ℕ → ZMod p,
-      (∀ i < n - 1, (if i = 0 then t i else t i + c (i - 1)) = 2 ^ w * c i) ∧
-      (∀ i < n - 1, (c i + (n : ZMod p) * 2 ^ (w + 1)).val < 2 ^ (w + Nat.clog 2 n + 2)) ∧
-      t (n - 1) + (if n = 1 then 0 else c (n - 2)) = 0 := by
+    ∃ c, CarriesHold w n t c := by
   rw [carryVals, if_neg (by omega)] at h
   simp only [List.mem_append, List.mem_singleton, or_imp, forall_and, forall_eq] at h
   obtain ⟨hrows, hovf⟩ := h
@@ -278,24 +275,20 @@ theorem fpMulVals_sound {n w k : ℕ} {av bv pv : Vector (ZMod p) k}
   obtain ⟨ab, hab', habx⟩ := polyVals_zero hk hab
   obtain ⟨t, ht, htx⟩ :=
     innerVals_zero hk hab' (fun i ↦ rfl) (fun i ↦ (hq i).1) (fun i ↦ (hr i).1) hin
-  obtain ⟨c, heq, hrc, hbase⟩ := carryVals_zero (by omega) ht hc
+  obtain ⟨c, hcarry⟩ := carryVals_zero (by omega) ht hc
   have hmul := mul_eq_of_rows hw (fun i ↦ av[i]) (fun i ↦ bv[i]) (fun i ↦ pv[i]) q r t har hbr
     hpr (fun i ↦ (hq i).2) (fun i ↦ (hr i).2)
     (coeff_identity hkp _ _ _ _ _ ab (fun j ↦ t j) habx htx)
-    (carry_sum_eq_zero (by omega) hw t c heq hrc hbase)
+    (carry_sum_eq_zero (by omega) hw hcarry)
   have hQ := limbsSum_lt q fun i ↦ (hq i).2
   have hR : limbsVal w av * limbsVal w bv % limbsVal w pv = limbsSum w r := by
     change limbsSum w (fun i ↦ av[i]) * limbsSum w (fun i ↦ bv[i]) %
       limbsSum w (fun i ↦ pv[i]) = _
     rw [hmul, Nat.add_comm, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt hRP]
-  refine ⟨⟨fun x hx ↦ ?_, fun x hx ↦ ?_, fun x hx ↦ ?_, lt_of_le_of_lt (Nat.zero_le _) hRP, ?_,
-    hw⟩, fun j hj ↦ ?_⟩
-  · obtain ⟨i, hi, rfl⟩ := Vector.mem_iff_getElem.mp hx
-    exact har ⟨i, hi⟩
-  · obtain ⟨i, hi, rfl⟩ := Vector.mem_iff_getElem.mp hx
-    exact hbr ⟨i, hi⟩
-  · obtain ⟨i, hi, rfl⟩ := Vector.mem_iff_getElem.mp hx
-    exact hpr ⟨i, hi⟩
+  refine ⟨⟨Vector.forall_mem_iff_forall_getElem.mpr fun i hi ↦ har ⟨i, hi⟩,
+    Vector.forall_mem_iff_forall_getElem.mpr fun i hi ↦ hbr ⟨i, hi⟩,
+    Vector.forall_mem_iff_forall_getElem.mpr fun i hi ↦ hpr ⟨i, hi⟩,
+    lt_of_le_of_lt (Nat.zero_le _) hRP, ?_, hw⟩, fun j hj ↦ ?_⟩
   · change limbsSum w (fun i ↦ av[i]) * limbsSum w (fun i ↦ bv[i]) <
       limbsSum w (fun i ↦ pv[i]) * (2 ^ w) ^ k
     have := Nat.mul_le_mul_left (limbsSum w fun i ↦ pv[i]) (Nat.succ_le_of_lt hQ)

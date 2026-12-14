@@ -39,6 +39,23 @@ theorem compile_toClapM [Fact p.Prime] {ap : AllocatedProgram p} [HasTrace ap.to
   rw [hn] at hf hl
   exact ⟨firstUnallocatedRead_eq_none_iff.mp hf, hl⟩
 
+/-- The lowered rows on wires that carry `x` give the model's constraints at `x`. -/
+theorem model_of_base [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n : ℕ}
+    (hr : circuit.ReadsAllocated σ n) {passes : Opt.Passes} {nPub nPrv : ℕ}
+    {base : Array (NormalQuadratic p)}
+    (hlow : lowerRows (Opt.runCs passes (circuit.toCs σ n)).1 nPub nPrv (circuit.numVars n) =
+      .ok base)
+    {w : ℕ → ZMod p} (hw : Opt.Rows.Sat ⟨circuit.numVars n + 1, nPub + nPrv, base⟩ w)
+    {x : Vector (ZMod p) n} (hx : ∀ i (hi : i < n), w (i + 1) = x[i]) :
+    [traceStore x.toArray, σ, n|circuit]ₑ.constraints := by
+  have hvb : (circuit.toCs σ n).VarsBelow (traceOfWires w (circuit.numVars n)).size := by
+    rw [size_traceOfWires]
+    exact toCs_varsBelow hr
+  have hcs := (runCs_sat passes hvb).mp ((lowerRows_sat hlow w).mp hw).2
+  refine (toCs_sound hr (fun i hi ↦ ?_) hcs).1
+  have hiv : i < circuit.numVars n := Nat.lt_of_lt_of_le hi (Nat.le_add_right _ _)
+  simp [traceOfWires, hiv, hx i hi]
+
 /-- A witness of the R1CS gives the model's constraints at its input wires. -/
 theorem sound_core [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n nPub nPrv : ℕ}
     (hn : nPub + nPrv = n) (hr : circuit.ReadsAllocated σ n) {passes : Opt.Passes}
@@ -51,15 +68,8 @@ theorem sound_core [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n nPu
   rw [hpass] at hreach
   obtain ⟨back, hback, hbi⟩ := hreach.sound
   have hW : out.1.numWires < UInt32.size := hreach.numWires_le.trans_lt (lowerRows_wf hlow).2
-  have hbase := hback w ⟨hw.1, ((rowsToR1CS_sat hr1cs hreach.wf.2 hW w).mp hw).2⟩
-  have hcs' := ((lowerRows_sat hlow (back w)).mp hbase).2
-  have hvb : (circuit.toCs σ n).VarsBelow (traceOfWires (back w) (circuit.numVars n)).size := by
-    rw [size_traceOfWires]
-    exact toCs_varsBelow hr
-  refine (toCs_sound hr (fun i hi ↦ ?_) ((runCs_sat passes hvb).mp hcs')).1
-  have hiv : i < circuit.numVars n := Nat.lt_of_lt_of_le hi (Nat.le_add_right _ _)
-  have hb := hbi w (i + 1) (show i + 1 ≤ nPub + nPrv by omega)
-  simp [traceOfWires, hiv, hb]
+  exact model_of_base hr hlow (hback w ⟨hw.1, ((rowsToR1CS_sat hr1cs hreach.wf.2 hW w).mp hw).2⟩)
+    fun i hi ↦ by simp [hbi w (i + 1) (show i + 1 ≤ nPub + nPrv by omega)]
 
 /-- The model's constraints at `x` give the lowered rows on ONE and the honest trace. -/
 theorem base_of_model [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n : ℕ}
@@ -127,13 +137,7 @@ theorem witness_core [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n n
   refine ⟨(rowsToR1CS_sat hr1cs hreach.wf.2 hW _).mpr ⟨?_, fun q hq ↦ ?_⟩, fun i hi ↦ ?_⟩
   · rw [hval 0 (by omega), hreach.wire_inputs 0 (Nat.zero_le _)]
     simp [fullWires]
-  · refine (holds_congr fun t ht ↦ hval t.1 ?_).mpr (hout.2 q hq)
-    obtain ⟨hA, hB, hC⟩ := hreach.wf.2 q hq
-    simp only [List.mem_append] at ht
-    rcases ht with (ht | ht) | ht
-    · exact (hA.2 t ht).1
-    · exact (hB.2 t ht).1
-    · exact (hC.2 t ht).1
+  · exact (holds_congr fun t ht ↦ hval t.1 (hreach.wf.lt_numWires hq ht)).mpr (hout.2 q hq)
   · rw [hval (i + 1) (by omega), hreach.wire_inputs (i + 1) (show i + 1 ≤ nPub + nPrv by omega)]
     simp [fullWires]
 
@@ -165,21 +169,9 @@ theorem model_of_compileWithWitness [Fact p.Prime] {prog : ClapM p Unit} [HasTra
   have hr := firstUnallocatedRead_eq_none_iff.mp hf
   rw [toWg_run? hr] at hwg
   obtain rfl := (Except.ok.inj hwg).symm
-  have hT := size_honestTrace (prog.getCircuit (pub ++ prv).size {})
-    (prog.getHashConsState (pub ++ prv).size {}) (pub ++ prv)
-  have hcs' := ((lowerRows_sat hlow _).mp
-    ⟨by simp [fullWires], firstFailingQuadratic_eq_none_iff.mp hffq⟩).2
-  rw [← hT] at hcs'
-  erw [traceOfWires_fullWires] at hcs'
-  have hvb : ((prog.getCircuit (pub ++ prv).size {}).toCs
-      (prog.getHashConsState (pub ++ prv).size {}) (pub ++ prv).size).VarsBelow
-        (honestTrace (prog.getCircuit (pub ++ prv).size {})
-          (prog.getHashConsState (pub ++ prv).size {}) (pub ++ prv)).size := by
-    rw [hT]
-    exact toCs_varsBelow hr
-  exact (toCs_sound hr (x := (pub ++ prv).toVector) (fun i hi ↦ by
-    rw [honestTrace_inputs _ _ _ hi]
-    simp) ((runCs_sat passes hvb).mp hcs')).1
+  exact model_of_base hr hlow (x := (pub ++ prv).toVector)
+    ⟨by simp [fullWires], firstFailingQuadratic_eq_none_iff.mp hffq⟩
+    fun i hi ↦ by simp [fullWires, honestTrace_inputs _ _ _ hi, Array.getElem?_eq_getElem hi]
 
 /-! ### The compiler theorems -/
 

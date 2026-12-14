@@ -1,6 +1,5 @@
 import Clap.Compiler.Compile
 import Clap.Test.R1CS.Lowering
-import Clap.Test.R1CS.Remap
 import Clap.Test.R1CS.Witness
 
 /-!
@@ -525,19 +524,6 @@ example : (compile linearCopy 3 0).toOption == (compile linearProgram 3 0).toOpt
 def cubicCopy : ClapM 7 Unit := plainCubicProgram
 instance : HasTrace cubicCopy := ⟨cubicProgram.traced⟩
 example : compiledMessage cubicCopy == compiledMessage cubicProgram := by native_decide
-
-/-! ### Variables to trace slots -/
-
-def remapPrograms : List (ClapM 7 Unit) :=
-  [sharedProgram, dotSharedProgram, chainProgram, bitsProgram, isZeroProgram, isZeroSharedProgram]
-
-example : remapPrograms.all (Remap.remapsAgree ∘ circuitOf) := by native_decide
--- The whole remapped heap, too.
-example : remapPrograms.all fun program ↦
-    let σ := program.getHashConsState 3 {}
-    (offsetHashConsState 3 σ (circuitOf program)).exprs ==
-      (offsetHashConsStateRef 3 σ (circuitOf program)).exprs := by
-  native_decide
 
 /-! ### fpmul
 

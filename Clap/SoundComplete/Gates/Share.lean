@@ -48,9 +48,7 @@ theorem share_sound (hrun : (ConstraintSystem.share #[] s e).run σ = ((v, rows,
   intro hop hrows
   have he := hop e (by simp [Gate.args])
   obtain ⟨-, -, -, new, hnew, hvals⟩ := (spec_share #[] s σ he).of_run hrun
-  simp only [Array.empty_append] at hnew
-  subst hnew
-  have h0 := (forall₂_zero_iff hvals).mp fun r hr ↦ hrows r (Array.mem_def.mpr hr)
+  have h0 := (rowsHold_iff_of_vals hnew hvals).mp hrows
   obtain ⟨a, ha, hs⟩ := osub_eq_zero.mp (h0 _ (List.mem_singleton_self _))
   cases ha
   refine ⟨trivial, fun t ht ↦ ?_⟩
@@ -64,20 +62,13 @@ theorem share_complete [Fact p.Prime]
   intro hop _ hslots
   have he := hop e (by simp [Gate.args])
   obtain ⟨-, -, -, new, hnew, hvals⟩ := (spec_share #[] s σ he).of_run hrun
-  simp only [Array.empty_append] at hnew
-  subst hnew
   rw [gateWitness_share] at hslots
   have hs : Γ[s]? = some (val e) := by simpa using hslots 0 (by simp)
-  intro c hc
-  exact (forall₂_zero_iff hvals).mpr (by simp [shareVals, hs]) c (Array.mem_def.mp hc)
+  exact (rowsHold_iff_of_vals hnew hvals).mpr (by simp [shareVals, hs])
 
 /-- extends the heap and takes one slot, and its row reads the operand and that slot. -/
 theorem share_valid (hrun : (ConstraintSystem.share #[] s e).run σ = ((v, rows, s'), σ')) :
-    MonotonicExt σ σ' ∧ s' = s + ConstraintSystem.gateSlots (.share e) ∧
-      ((∀ x ∈ Gate.args (.share e), x < σ.size) →
-        (∀ c ∈ rows, c < σ'.size) ∧ ∀ c ∈ rows, ∀ x ∈ ⦃c, σ'⦄.varSet,
-          (s ≤ x ∧ x < s + ConstraintSystem.gateSlots (.share e)) ∨
-            ∃ a ∈ Gate.args (.share e), x ∈ ⦃a, σ⦄.varSet) := by
+    GateValid σ σ' s s' (.share e) rows := by
   have hext : MonotonicSpec (ConstraintSystem.share #[] s e) σ fun _ res ↦ res.2.2 = s + 1 := by
     unfold ConstraintSystem.share
     exact (MonotonicSpec.of_wellFormed wellFormed_mkVar).bind fun _ _ _ _ ↦
@@ -88,18 +79,13 @@ theorem share_valid (hrun : (ConstraintSystem.share #[] s e).run σ = ((v, rows,
     (by simp [Gate.args]) (hrefs e (by simp [Gate.args]))
   obtain ⟨-, new, hnew, hrows⟩ := (spec_share_vars #[] s σ he
     (slot_mem_gateVars le_rfl (by simp [gateSlots, share.numAllocStep]))).of_run hrun
-  simp only [Array.empty_append] at hnew
-  subst hnew
-  exact valid_of_varsIn hrows
+  exact valid_of_varsIn hnew hrows
 
 /-- appends its row to the rows it is given. -/
 theorem share_frame (hrun : (ConstraintSystem.share #[] s e).run σ = ((v, rows, s'), σ'))
     (cs : Array ExprRef) :
-    (ConstraintSystem.share cs s e).run σ = ((v, cs ++ rows, s'), σ') := by
-  rw [share_eq_map]
-  simp only [HashConsM.run, StateT.run_map] at hrun ⊢
-  rw [hrun]
-  rfl
+    (ConstraintSystem.share cs s e).run σ = ((v, cs ++ rows, s'), σ') :=
+  frame_of_eq_map (m := (ConstraintSystem.share · s e)) share_eq_map hrun cs
 
 /-- From a cache that holds the operand's value, the witness generator writes the honest witness. -/
 theorem share_witness [Fact p.Prime] {cache : ValueCache p} {val : ExprRef → ZMod p}

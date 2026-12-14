@@ -1,5 +1,5 @@
-import Clap.SoundComplete.Stages.Compact
-import Clap.SoundComplete.Stages.Duplicates
+import Clap.SoundComplete.Stages.Lowering
+import Clap.SoundComplete.Stages.Forms
 
 /-! The rows `freeRows` drops, how `extend` solves them, and the facts that make it a rows pass. -/
 
@@ -10,36 +10,6 @@ open ConstraintSystem
 variable {p : ℕ}
 
 /-! ### Values under one changed wire -/
-
-/-- The value of `a` reads `f` only at the wires of `a`. -/
-theorem termsValue_congr {f g : ℕ → ZMod p} {a : Coefficients p} (h : ∀ t ∈ a, f t.1 = g t.1) :
-    termsValue f a = termsValue g a := by
-  unfold termsValue
-  rw [List.map_congr_left fun t ht ↦ by rw [h t ht]]
-
-/-- Changing a wire that is not in `a` keeps the value of `a`. -/
-theorem termsValue_update_of_not_mem (f : ℕ → ZMod p) {v : ℕ} (x : ZMod p) {a : Coefficients p}
-    (h : ∀ t ∈ a, t.1 ≠ v) : termsValue (Function.update f v x) a = termsValue f a :=
-  termsValue_congr fun t ht ↦ Function.update_of_ne (h t ht) x f
-
-/-- In sorted terms with the term `(v, c)`, moving `v` from 0 to `x` adds `c * x` to the value. -/
-theorem termsValue_update (f : ℕ → ZMod p) {v : ℕ} (x : ZMod p) {c : ZMod p} :
-    ∀ {a : Coefficients p}, a.Pairwise (fun s t ↦ s.1 < t.1) → (v, c) ∈ a →
-      termsValue (Function.update f v x) a = termsValue (Function.update f v 0) a + c * x
-  | [], _, h => by simp only [List.not_mem_nil] at h
-  | (i, d) :: a, hs, h => by
-    rw [List.pairwise_cons] at hs
-    rw [termsValue_cons, termsValue_cons]
-    rcases List.mem_cons.mp h with h | h
-    · obtain ⟨rfl, rfl⟩ := Prod.mk.inj h
-      have hne : ∀ t ∈ a, t.1 ≠ v := fun t ht ↦ Nat.ne_of_gt (hs.1 t ht)
-      rw [termsValue_update_of_not_mem f x hne, termsValue_update_of_not_mem f 0 hne]
-      simp only [Function.update_self]
-      ring
-    · have hi : i ≠ v := Nat.ne_of_lt (hs.1 _ h)
-      rw [termsValue_update f x hs.2 h]
-      simp only [Function.update_of_ne hi]
-      ring
 
 /-- The value of `A * B - C` for the row `q` under `w`. -/
 def rowValue [Fact p.Prime] (q : NormalQuadratic p) (w : ℕ → ZMod p) : ZMod p :=
@@ -59,10 +29,9 @@ theorem rowValue_congr [Fact p.Prime] {q : NormalQuadratic p} {f g : ℕ → ZMo
     (h : ∀ i ∈ rowWires q, f i = g i) : rowValue q f = rowValue q g := by
   have hm : ∀ t ∈ q.A ++ q.B ++ q.C, f t.1 = g t.1 := fun t ht ↦ h _ (List.mem_map_of_mem ht)
   unfold rowValue
-  simp only [evalCoeffs_eq_termsValue]
-  rw [termsValue_congr fun t ht ↦ hm t (List.mem_append_left _ (List.mem_append_left _ ht)),
-    termsValue_congr fun t ht ↦ hm t (List.mem_append_left _ (List.mem_append_right _ ht)),
-    termsValue_congr fun t ht ↦ hm t (List.mem_append_right _ ht)]
+  rw [evalCoeffs_congr fun t ht ↦ hm t (List.mem_append_left _ (List.mem_append_left _ ht)),
+    evalCoeffs_congr fun t ht ↦ hm t (List.mem_append_left _ (List.mem_append_right _ ht)),
+    evalCoeffs_congr fun t ht ↦ hm t (List.mem_append_right _ ht)]
 
 /-- When ONE is 1 the value of `q` is affine in wire `v` with a nonzero slope. -/
 def SolvableIn [Fact p.Prime] (q : NormalQuadratic p) (v : ℕ) : Prop :=
@@ -82,88 +51,6 @@ theorem mem_rowWires_of_solvableIn [Fact p.Prime] {q : NormalQuadratic p} {v : �
   have := h (fun _ ↦ 1) rfl 1
   rw [key, key, mul_one] at this
   exact hs (by linear_combination -this)
-
-/-! ### Canonical forms are sorted -/
-
-/-- A form that `isCanonical` accepts has strictly increasing wires. -/
-theorem sortedCoeffs_of_isCanonical :
-    ∀ {a : Coefficients p}, Opt.isCanonical a = true → SortedCoeffs a
-  | [], _ => List.Pairwise.nil
-  | [_], _ => List.pairwise_singleton _ _
-  | (i, c) :: (j, d) :: rest, h => by
-    simp only [Opt.isCanonical, Bool.and_eq_true, bne_iff_ne, ne_eq, decide_eq_true_eq] at h
-    have ih := sortedCoeffs_of_isCanonical h.2
-    unfold SortedCoeffs at ih ⊢
-    rw [List.pairwise_cons]
-    refine ⟨fun t ht ↦ ?_, ih⟩
-    rcases List.mem_cons.mp ht with rfl | ht
-    · exact h.1.2
-    · exact lt_trans h.1.2 (List.rel_of_pairwise_cons ih ht)
-
-/-- Folding sorted terms with the step of `sumSorted` keeps the wires strictly decreasing. -/
-theorem pairwise_foldl_merge (g : Coefficients p → ℕ × ZMod p → Coefficients p)
-    (hnil : ∀ t, g [] t = [t])
-    (hcons : ∀ j d rest t, g ((j, d) :: rest) t =
-      if (t.1 == j) = true then (j, d + t.2) :: rest else t :: (j, d) :: rest) :
-    ∀ (a acc : Coefficients p), a.Pairwise (fun s t ↦ s.1 ≤ t.1) →
-      acc.Pairwise (fun s t ↦ t.1 < s.1) → (∀ s ∈ acc.head?, ∀ t ∈ a, s.1 ≤ t.1) →
-      (a.foldl g acc).Pairwise (fun s t ↦ t.1 < s.1)
-  | [], _, _, hacc, _ => hacc
-  | t :: a, acc, ha, hacc, hhead => by
-    rw [List.pairwise_cons] at ha
-    rw [List.foldl_cons]
-    apply pairwise_foldl_merge g hnil hcons a _ ha.2
-    · rcases acc with _ | ⟨⟨j, d⟩, rest⟩
-      · rw [hnil]
-        exact List.pairwise_singleton _ _
-      · rw [hcons]
-        have hjt : j ≤ t.1 := hhead (j, d) rfl t (List.mem_cons_self ..)
-        split
-        · rename_i h
-          rw [List.pairwise_cons] at hacc ⊢
-          exact ⟨fun s hs ↦ hacc.1 s hs, hacc.2⟩
-        · rename_i h
-          have hlt : j < t.1 := lt_of_le_of_ne hjt fun e ↦ h (by rw [e, beq_self_eq_true])
-          rw [List.pairwise_cons]
-          refine ⟨fun s hs ↦ ?_, hacc⟩
-          rcases List.mem_cons.mp hs with rfl | hs
-          · exact hlt
-          · exact lt_trans (List.rel_of_pairwise_cons hacc hs) hlt
-    · intro s hs u hu
-      rcases acc with _ | ⟨⟨j, d⟩, rest⟩
-      · rw [hnil] at hs
-        obtain rfl := Option.some.inj hs
-        exact ha.1 u hu
-      · rw [hcons] at hs
-        split at hs
-        · rename_i h
-          obtain rfl := Option.some.inj hs
-          rw [beq_iff_eq] at h
-          exact h ▸ ha.1 u hu
-        · obtain rfl := Option.some.inj hs
-          exact ha.1 u hu
-
-/-- `sumSorted` of terms sorted by wire has strictly increasing wires. -/
-theorem sortedCoeffs_sumSorted [Fact p.Prime] {a : Coefficients p}
-    (h : a.Pairwise (fun s t ↦ s.1 ≤ t.1)) : SortedCoeffs (Opt.sumSorted a) := by
-  unfold Opt.sumSorted SortedCoeffs
-  dsimp only
-  rw [List.pairwise_reverse]
-  exact (pairwise_foldl_merge _ (fun _ ↦ rfl) (fun _ _ _ _ ↦ rfl) a [] h List.Pairwise.nil
-    (by simp only [List.head?_nil, Option.mem_def, reduceCtorEq, Prod.forall, IsEmpty.forall_iff,
-      implies_true])).filter _
-
-/-- `canonical` gives strictly increasing wires. -/
-theorem sortedCoeffs_canonical [Fact p.Prime] (a : Coefficients p) :
-    SortedCoeffs (Opt.canonical a) := by
-  unfold Opt.canonical
-  split
-  · exact sortedCoeffs_of_isCanonical ‹_›
-  · apply sortedCoeffs_sumSorted
-    exact (List.pairwise_mergeSort
-      (fun _ _ _ h₁ h₂ ↦ by simp_all only [Bool.not_eq_true, decide_eq_true_eq]; omega)
-      (fun _ _ ↦ by simp only [Bool.or_eq_true, decide_eq_true_eq]; omega) a).imp
-      fun h ↦ by simpa only [decide_eq_true_eq] using h
 
 /-! ### The free wire of a row -/
 
@@ -388,34 +275,6 @@ theorem _root_.Clap.Opt.wiresOf_spec {mark : Array ℕ} {stamp : ℕ} {q : Norma
 
 /-! ### Counting the live rows of each wire -/
 
-/-- Modifying the entries at distinct indices applies `f` once to each and keeps the rest. -/
-theorem getElem?_foldl_modify (f : ℕ → ℕ) :
-    ∀ (ws : List ℕ) (c : Array ℕ), ws.Nodup → ∀ k : ℕ,
-      (ws.foldl (fun c i ↦ c.modify i f) c)[k]? = if k ∈ ws then c[k]?.map f else c[k]?
-  | [], c, _, k => by simp only [List.foldl_nil, List.not_mem_nil, ↓reduceIte]
-  | i :: ws, c, h, k => by
-    rw [List.nodup_cons] at h
-    rw [List.foldl_cons, getElem?_foldl_modify f ws _ h.2 k]
-    simp only [Array.getElem?_modify, List.mem_cons]
-    by_cases hk : k = i
-    · subst hk
-      simp only [h.1, ↓reduceIte, or_false]
-    · simp only [Ne.symm hk, ↓reduceIte, hk, false_or]
-
-/-- Modifying entries keeps the size. -/
-theorem size_foldl_modify (f : ℕ → ℕ) :
-    ∀ (ws : List ℕ) (c : Array ℕ), (ws.foldl (fun c i ↦ c.modify i f) c).size = c.size
-  | [], _ => rfl
-  | i :: ws, c => by rw [List.foldl_cons, size_foldl_modify f ws, Array.size_modify]
-
-/-- The first part of a fold whose step modifies it by `f` is a fold of `modify`. -/
-theorem foldl_fst_eq {β γ : Type} (f : ℕ → ℕ) (g : Array ℕ × β × γ → ℕ → Array ℕ × β × γ)
-    (hg : ∀ acc i, (g acc i).1 = acc.1.modify i f) :
-    ∀ (ws : List ℕ) (acc : Array ℕ × β × γ),
-      (ws.foldl g acc).1 = ws.foldl (fun c i ↦ c.modify i f) acc.1
-  | [], _ => rfl
-  | i :: ws, acc => by rw [List.foldl_cons, List.foldl_cons, foldl_fst_eq f g hg ws, hg]
-
 /-- The wires of row `j`, or none past the end. -/
 def rowWiresAt (rows : Opt.Rows p) (j : ℕ) : List ℕ := (rows.rows[j]?.map rowWires).getD []
 
@@ -620,8 +479,9 @@ theorem _root_.Clap.Opt.FreeRows.loopInv_go [Fact p.Prime] {rows : Opt.Rows p} (
             have hd := h.drop hwf hq ha' hv
             rw [hw] at hd
             have hc : count' = ws.foldl (fun c i ↦ c.modify i (· - 1)) count :=
-              (congrArg Prod.fst hf).symm.trans
-                (foldl_fst_eq (· - 1) _ (fun ⟨c, b, s⟩ i ↦ by dsimp only; split <;> rfl) ws _)
+              (congrArg Prod.fst hf).symm.trans (List.foldl_hom Prod.fst
+                (g₂ := fun (c : Array ℕ) i ↦ c.modify i (· - 1)) fun x i ↦ by
+                  obtain ⟨c, b, s⟩ := x; dsimp only; split <;> rfl).symm
             rw [← hc] at hd
             exact Opt.FreeRows.loopInv_go hwf fuel _ _ _ _ _ _ hd
       · exact Opt.FreeRows.loopInv_go hwf fuel _ _ _ _ _ _ h
@@ -720,41 +580,17 @@ theorem _root_.Clap.Opt.FreeRows.drops_spec [Fact p.Prime] {rows : Opt.Rows p} (
 
 /-! ### The extended witness -/
 
-/-- A property that every step of `foldRange` keeps holds at its end. -/
-theorem foldRange_induction {β : Type} (P : ℕ → β → Prop) {n : ℕ} {init : β} {f : β → ℕ → β}
-    (h0 : P 0 init) (hs : ∀ k acc, k < n → P k acc → P (k + 1) (f acc k)) :
-    P n (Opt.foldRange 0 n init f) := by
-  have key : ∀ d i acc, n - i = d → i ≤ n → P i acc → P n (Opt.foldRange.go n f i acc) := by
-    intro d
-    induction d with
-    | zero =>
-      intro i acc hd hi hp
-      rw [Opt.foldRange.go, if_neg (by omega)]
-      rwa [show n = i by omega]
-    | succ d ih =>
-      intro i acc hd hi hp
-      rw [Opt.foldRange.go, if_pos (by omega)]
-      exact ih (i + 1) _ (by omega) (by omega) (hs i acc (by omega) hp)
-  exact key _ 0 init rfl (Nat.zero_le _) h0
-
 /-- Pushing `w i` for each `i` below `n` gives the first `n` values of `w`. -/
 theorem foldRange_push (w : ℕ → ZMod p) (n : ℕ) :
     (Opt.foldRange 0 n #[] fun a i ↦ a.push (w i)).size = n ∧
       ∀ i : ℕ, (Opt.foldRange 0 n #[] fun a i ↦ a.push (w i))[i]? =
         if i < n then some (w i) else none := by
-  refine foldRange_induction (fun k (a : Array (ZMod p)) ↦ a.size = k ∧
-    ∀ i : ℕ, a[i]? = if i < k then some (w i) else none)
-    ⟨rfl, fun i ↦ by simp only [List.size_toArray, List.length_nil, not_lt_zero,
-      not_false_eq_true, getElem?_neg, ↓reduceIte]⟩ ?_
-  intro k a _ ⟨hs, ha⟩
-  refine ⟨by rw [Array.size_push, hs], fun i ↦ ?_⟩
-  rw [Array.getElem?_push, hs, ha]
-  by_cases h : i = k
-  · subst h
-    simp only [↓reduceIte, lt_add_iff_pos_right, Order.lt_one_iff]
-  · by_cases h' : i < k
-    · simp only [h, ↓reduceIte, h', show i < k + 1 by omega]
-    · simp only [h, ↓reduceIte, h', show ¬i < k + 1 by omega]
+  rw [Opt.foldRange_eq, List.foldl_push_eq_append, Array.empty_append, Nat.sub_zero]
+  refine ⟨by rw [List.size_toArray, List.length_map, List.length_range'], fun i ↦ ?_⟩
+  rw [List.getElem?_toArray, List.getElem?_map]
+  split_ifs with h
+  · rw [List.getElem?_range' h, Option.map_some, Nat.zero_add, Nat.one_mul]
+  · rw [List.getElem?_eq_none (by rw [List.length_range']; omega), Option.map_none]
 
 /-- On well formed rows `extend` keeps the inputs and extends a witness of the kept rows to all. -/
 theorem _root_.Clap.Opt.FreeRows.extend_spec [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF)
@@ -870,25 +706,10 @@ theorem _root_.Clap.Opt.FreeRows.sound [Fact p.Prime] {rows : Opt.Rows p} (hwf :
   exact (Opt.FreeRows.extend_spec hwf w).2 h0 fun j q hq ha ↦
     hrows q (Opt.Rows.mem_select.mpr ⟨j, Opt.mem_trueIndices.mpr ha, hq⟩)
 
-/-- A witness of the input gives one of the output through the wire map. -/
-theorem _root_.Clap.Opt.FreeRows.complete [Fact p.Prime] {rows : Opt.Rows p} :
-    ∀ w, rows.Sat w → (Opt.FreeRows.run rows).1.Sat (w ∘ (Opt.FreeRows.run rows).2.wire) := by
-  intro w ⟨h0, hrows⟩
-  refine ⟨h0, fun q hq ↦ ?_⟩
-  obtain ⟨j, -, hj⟩ := Opt.Rows.mem_select.mp hq
-  exact hrows q (Array.mem_of_getElem? hj)
-
 /-- On well formed rows `extend` keeps ONE and the inputs. -/
 theorem _root_.Clap.Opt.FreeRows.back_inputs [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF) :
     ∀ w, ∀ i ≤ rows.numInputs, Opt.FreeRows.extend rows w i = w i :=
   fun w ↦ (Opt.FreeRows.extend_spec hwf w).1
-
-/-- On well formed rows the output is well formed. -/
-theorem _root_.Clap.Opt.FreeRows.wf [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF) :
-    (Opt.FreeRows.run rows).1.WF := by
-  refine ⟨hwf.1, fun q hq ↦ ?_⟩
-  obtain ⟨j, -, hj⟩ := Opt.Rows.mem_select.mp hq
-  exact hwf.2 q (Array.mem_of_getElem? hj)
 
 /-- On well formed rows `run` adds no row. -/
 theorem _root_.Clap.Opt.FreeRows.rows_size_le [Fact p.Prime] {rows : Opt.Rows p}

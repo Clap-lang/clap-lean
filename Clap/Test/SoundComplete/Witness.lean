@@ -55,18 +55,13 @@ def agrees [Fact p.Prime] (w k : ℕ) (ins : Array (ZMod p)) : Bool :=
       Opt.UnionFind.evalGateRef C.σ C.g values == some (Opt.UnionFind.evalGate C.g values)
   else false
 
-/-- The limbs of `A`, `B` and `P`, each in `k` limbs of `w` bits. -/
-def limbs [Fact p.Prime] (w k A B P : ℕ) : Array (ZMod p) :=
-  (natToLimbsV p w k A).toArray ++ (natToLimbsV p w k B).toArray ++ (natToLimbsV p w k P).toArray
-
-example : agrees 2 2 (limbs (p := 65537) 2 2 13 13 11) = true := by native_decide
-example : agrees 3 3 (limbs (p := 65537) 3 3 300 200 401) = true := by native_decide
-example : agrees 4 2 (limbs (p := 65537) 4 2 143 211 250) = true := by native_decide
-example : agrees 8 4 (limbs (p := 65537) 8 4 3000000000 4000000000 4294967291) = true := by
-  native_decide
+example : agrees 2 2 (limbIns 65537 2 2 13 13 11) = true := by native_decide
+example : agrees 3 3 (limbIns 65537 3 3 300 200 401) = true := by native_decide
+example : agrees 4 2 (limbIns 65537 4 2 143 211 250) = true := by native_decide
+example : agrees 8 4 (limbIns 65537 8 4 3000000000 4000000000 4294967291) = true := by native_decide
 -- The quotient does not fit, the modulus is 0, or a limb is out of range.
-example : agrees 4 1 (limbs (p := 65537) 4 1 15 15 1) = true := by native_decide
-example : agrees 4 2 (limbs (p := 65537) 4 2 100 200 0) = true := by native_decide
+example : agrees 4 1 (limbIns 65537 4 1 15 15 1) = true := by native_decide
+example : agrees 4 2 (limbIns 65537 4 2 100 200 0) = true := by native_decide
 example : agrees (p := 65537) 4 2 #[16, 3, 5, 17, 20, 1] = true := by native_decide
 -- No limbs, and limbs of no bits.
 example : agrees (p := 65537) 4 0 #[] = true := by native_decide

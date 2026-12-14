@@ -13,8 +13,6 @@ namespace Clap.SoundComplete
 
 open ConstraintSystem
 
-universe u
-
 variable {p : ℕ}
 
 /-- `w` is ONE then the honest trace on some inputs that the model accepts. -/
@@ -75,7 +73,11 @@ theorem unionFind_gateSweep [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt 
     (θ : Opt.UnionFind.Subst p) (hθ : Opt.UnionFind.Fixes w θ.forms) :
     Opt.UnionFind.Fixes w (Opt.UnionFind.gateSweep circuit (circuit.toCs σ n).σ n θ).1.forms := by
   obtain ⟨x, hx, rfl⟩ := hh
-  exact fixes_gateSweep_honest hr hx hθ
+  exact Opt.UnionFind.Fixes.gateSweep (if_pos rfl)
+    (fun i e ↦ ([[traceStore x.toArray, σ, n|circuit.take i]ₑ.varStore, σ|e]).getD 0)
+    (fun _ hi _ he ↦ nodeVal_honestTrace hr x hi he)
+    (fun _ hi _ ht ↦ fullWires_honestTrace_block x hi ht)
+    (fun _ hi ↦ stepConstraint_of_model hx hi) hθ
 
 /-- `unionFind` on the heap of `toCs` is complete for the honest witnesses of the circuit. -/
 theorem unionFind_complete [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n : ℕ}
@@ -99,15 +101,15 @@ theorem unionFind_pass [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n
 theorem duplicates_pass [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF) :
     RowsPass (fun _ ↦ True) Opt.Duplicates.run (fun _ w ↦ w) rows := by
   exact ⟨⟨Opt.Duplicates.sound, fun _ _ _ ↦ rfl, rfl, fun _ _ ↦ rfl, fun _ h ↦ h,
-    Opt.Duplicates.wf hwf, le_rfl, Opt.Duplicates.rows_size_le rows⟩,
-    fun w _ ↦ Opt.Duplicates.complete w⟩
+    Opt.Rows.select_wf hwf, le_rfl, Opt.Duplicates.rows_size_le rows⟩,
+    fun _ _ ↦ Opt.Rows.select_sat⟩
 
 /-- `freeRows` is a rows pass for every witness, with `extend` as its back map. -/
 theorem freeRows_pass [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF) :
     RowsPass (fun _ ↦ True) Opt.FreeRows.run Opt.FreeRows.extend rows := by
   exact ⟨⟨Opt.FreeRows.sound hwf, Opt.FreeRows.back_inputs hwf, rfl, fun _ _ ↦ rfl, fun _ h ↦ h,
-    Opt.FreeRows.wf hwf, le_rfl, Opt.FreeRows.rows_size_le hwf⟩,
-    fun w _ ↦ Opt.FreeRows.complete w⟩
+    Opt.Rows.select_wf hwf, le_rfl, Opt.FreeRows.rows_size_le hwf⟩,
+    fun _ _ ↦ Opt.Rows.select_sat⟩
 
 /-- `compact` is a rows pass for every witness, with `embed` as its back map. -/
 theorem compact_pass [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF) :
@@ -116,23 +118,6 @@ theorem compact_pass [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF) :
     Opt.Compact.wire_inputs hwf.1, Opt.Compact.wire_lt, Opt.Compact.wf hwf,
     Opt.Compact.numWires_le rows, Opt.Compact.rows_size_le rows⟩,
     fun w _ ↦ Opt.Compact.complete hwf w⟩
-
-/-- `foldRange` is a fold over `lo, …, hi - 1`. -/
-theorem _root_.Clap.Opt.foldRange_eq {β : Type u} (lo hi : ℕ) (init : β) (f : β → ℕ → β) :
-    Opt.foldRange lo hi init f = (List.range' lo (hi - lo)).foldl f init := by
-  have key : ∀ n i acc, hi - i = n →
-      Opt.foldRange.go hi f i acc = (List.range' i (hi - i)).foldl f acc := by
-    intro n
-    induction n with
-    | zero =>
-      intro i acc hn
-      rw [Opt.foldRange.go, if_neg (by omega), hn]
-      rfl
-    | succ n ih =>
-      intro i acc hn
-      rw [Opt.foldRange.go, if_pos (by omega), ih (i + 1) _ (by omega), hn, List.range'_succ,
-        List.foldl_cons, show hi - (i + 1) = n by omega]
-  exact key _ lo init rfl
 
 /-! ### The passes in order -/
 

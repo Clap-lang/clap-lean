@@ -12,36 +12,6 @@ variable {p : ℕ}
 
 /-! ### The honest block -/
 
-/-- The bits of each value of `v`, the last value first, as the range checks write them. -/
-def rcBits (w : ℕ) {k : ℕ} (v : Vector (ZMod p) k) : Array (ZMod p) :=
-  v.foldr (fun x trace ↦ trace ++ (num2bitsLsbPureV w x).toArray) #[]
-
-/-- The honest fpmul block on limb values, piece by piece. -/
-def fpMulBlock [Fact p.Prime] (w : ℕ) {k : ℕ} (av bv pv : Vector (ZMod p) k) :
-    Array (ZMod p) :=
-  let qv := natToLimbsV p w k (limbsVal w av * limbsVal w bv / limbsVal w pv)
-  let rv := EvalSt.fpMulPureV w k av bv pv
-  let ab := WitnessGenerator.toCompPoly av * WitnessGenerator.toCompPoly bv
-  let tv := (Vector.range (2 * k - 1)).map (ab - WitnessGenerator.toCompPoly pv *
-    WitnessGenerator.toCompPoly qv - WitnessGenerator.toCompPoly rv).coeff
-  rcBits w av ++ (rcBits w bv ++ (rcBits w pv ++ ((Array.range (2 * k - 1)).map ab.coeff ++
-    (qv.toArray ++ (rcBits w qv ++ (rv.toArray ++ (rcBits w rv ++ (tv.toArray ++
-      (WitnessGenerator.checkCarryZeroUnsafe #[] w tv ++
-        WitnessGenerator.checkLtUnsafe #[] w rv pv)))))))))
-
-/-- The fpmul witness is the honest block on the values the cache holds at the limbs. -/
-theorem fpMulUnsafe_slices [Fact p.Prime] {k : ℕ} (cache : ValueCache p) (w : ℕ)
-    (a b p' : Vector ExprRef k) :
-    WitnessGenerator.fpMulUnsafe cache #[] w a b p' =
-      fpMulBlock w (a.map (cache[·]!.get!)) (b.map (cache[·]!.get!))
-        (p'.map (cache[·]!.get!)) := by
-  simp only [fpMulBlock, rcBits, ← Array.append_assoc, ← bits_append,
-    ← checkCarryZeroUnsafe_append, ← checkLtUnsafe_append, Array.append_empty]
-  simp only [WitnessGenerator.fpMulUnsafe, WitnessGenerator.polyMult,
-    WitnessGenerator.rangeCheckInputs, rangeCheckVec_eq, WitnessGenerator.allocRangeCheckedUnsafe,
-    WitnessGenerator.allocUncheckedUnsafe, EvalSt.fpMulPureV, limbsVal, Vector.getElem_map,
-    Fin.getElem_fin]
-
 /-- The fpmul gate's witness is the honest block on the operand values. -/
 theorem gateWitness_fpmul_block [Fact p.Prime] {k : ℕ} (w : ℕ) (a b p' : Vector ExprRef k)
     (val : ExprRef → ZMod p) :
@@ -65,19 +35,6 @@ theorem SlotsHold.of_eq {Γ : VarStore p} {s s' : ℕ} {X : Array (ZMod p)} (h :
 theorem SlotsHold.vector {Γ : VarStore p} {s k : ℕ} {v : Vector (ZMod p) k}
     (h : SlotsHold Γ s v.toArray) (i : Fin k) : Γ[s + i]? = some v[i] := by
   simpa using h i (by simp)
-
-/-- The bits of a list of values take `w` slots per value. -/
-theorem size_foldr_bits (w : ℕ) : ∀ l : List (ZMod p),
-    (l.foldr (fun x trace ↦ trace ++ (num2bitsLsbPureV w x).toArray) #[]).size = l.length * w
-  | [] => by simp
-  | x :: l => by
-    simp only [List.foldr_cons, Array.size_append, size_foldr_bits w l, Vector.size_toArray,
-      List.length_cons]
-    ring
-
-/-- The bits of `v` take `k * w` slots. -/
-theorem size_rcBits (w : ℕ) {k : ℕ} (v : Vector (ZMod p) k) : (rcBits w v).size = k * w := by
-  rw [rcBits, ← Vector.foldr_toList, size_foldr_bits, Vector.length_toList]
 
 /-- check_lt's witness from a trace is that trace, then its witness from the empty trace. -/
 theorem check_lt_wg'_init (w k : ℕ) (tr : Array (ZMod p)) (L : ZMod p)
@@ -215,14 +172,11 @@ theorem carryRowsVals_complete {nc w n : ℕ} {tv : ℕ → Option (ZMod p)} {t 
 /-- Honest carries in the slots make check_carry_zero's rows zero. -/
 theorem carryVals_complete {nc w n : ℕ} {tv : ℕ → Option (ZMod p)} {t : ℕ → ZMod p}
     (hn : 0 < n) (hW : 2 ^ (w + Nat.clog 2 n + 2) ≤ p) (ht : ∀ j < n, tv j = some (t j))
-    {cs : List (ZMod p)} (hcs : cs.length = n - 1)
-    (heq : ∀ i < n - 1, (if i = 0 then t i else t i + cs.getD (i - 1) 0) = 2 ^ w * cs.getD i 0)
-    (hrc : ∀ i < n - 1,
-      (cs.getD i 0 + (n : ZMod p) * 2 ^ (w + 1)).val < 2 ^ (w + Nat.clog 2 n + 2))
-    (hbase : t (n - 1) + (if n = 1 then 0 else cs.getD (n - 2) 0) = 0)
+    {cs : List (ZMod p)} (hcs : cs.length = n - 1) (hcarry : CarriesHold w n t (cs.getD · 0))
     (hs : SlotsHold Γ nc (cs.toArray ++ (cs.map (· + 2 ^ (w + 1) * (n : ZMod p))).foldr
       (fun c trace ↦ trace ++ (num2bitsLsbPureV (w + Nat.clog 2 n + 2) c).toArray) #[])) :
     ∀ v ∈ carryVals Γ nc w n tv, v = some 0 := by
+  obtain ⟨heq, hrc, hbase⟩ := hcarry
   rw [slotsHold_append, List.size_toArray, hcs] at hs
   obtain ⟨hcarr, hbits⟩ := hs
   have hc : ∀ i < n - 1, Γ[nc + i]? = some (cs.getD i 0) := fun i hi ↦ by
@@ -324,27 +278,9 @@ theorem fpMulVals_complete {n w k : ℕ} {av bv pv : Vector (ZMod p) k}
       ∀ i : Fin k, v[i].val < 2 ^ w := fun v hv i ↦ hv _ (Vector.getElem_mem i.isLt)
   obtain ⟨hq, -⟩ := quotient_spec h
   obtain ⟨hr, hR⟩ := fpMulPureV_spec h
-  simp only [fpMulBlock] at hs
-  rw [slotsHold_append, size_rcBits] at hs
-  obtain ⟨hsa, hs⟩ := hs
-  rw [slotsHold_append, size_rcBits] at hs
-  obtain ⟨hsb, hs⟩ := hs
-  rw [slotsHold_append, size_rcBits] at hs
-  obtain ⟨hsp, hs⟩ := hs
-  rw [slotsHold_append, Array.size_map, Array.size_range] at hs
-  obtain ⟨hsab, hs⟩ := hs
-  rw [slotsHold_append, Vector.size_toArray] at hs
-  obtain ⟨hsq, hs⟩ := hs
-  rw [slotsHold_append, size_rcBits] at hs
-  obtain ⟨hsqb, hs⟩ := hs
-  rw [slotsHold_append, Vector.size_toArray] at hs
-  obtain ⟨hsr, hs⟩ := hs
-  rw [slotsHold_append, size_rcBits] at hs
-  obtain ⟨hsrb, hs⟩ := hs
-  rw [slotsHold_append, Vector.size_toArray] at hs
-  obtain ⟨hst, hs⟩ := hs
-  rw [slotsHold_append, WitnessGenerator.fpMul.checkCarryZeroUnsafe_trace_size] at hs
-  obtain ⟨hsc, hsl⟩ := hs
+  simp only [fpMulBlock, slotsHold_append, size_rcBits, Array.size_map, Array.size_range,
+    Vector.size_toArray, WitnessGenerator.fpMul.checkCarryZeroUnsafe_trace_size] at hs
+  obtain ⟨hsa, hsb, hsp, hsab, hsq, hsqb, hsr, hsrb, hst, hsc, hsl⟩ := hs
   set qv := natToLimbsV p w k (limbsVal w av * limbsVal w bv / limbsVal w pv) with hqv
   set rv := EvalSt.fpMulPureV w k av bv pv with hrv
   set T := WitnessGenerator.toCompPoly av * WitnessGenerator.toCompPoly bv -
@@ -381,11 +317,11 @@ theorem fpMulVals_complete {n w k : ℕ} {av bv pv : Vector (ZMod p) k}
     exact rcVals_complete hw hr (hsrb.of_eq (by omega))
   · exact innerVals_complete av bv pv qv rv habv (fun j ↦ htv j j.isLt) hqv' hrv'
   · rw [checkCarryZeroUnsafe_empty, Vector.toList_map, Vector.toList_range] at hsc
-    obtain ⟨heq, hrc, hbase⟩ := honest_carries h.2.2.2.2.2 hk (fun i ↦ av[i]) (fun i ↦ bv[i])
-      (fun i ↦ pv[i]) (fun i ↦ qv[i]) (fun i ↦ rv[i]) (hlimb av h.1) (hlimb bv h.2.1)
-      (hlimb pv h.2.2.1) (hlimb qv hq) (hlimb rv hr) (fpMulUnsafe_divMod h) T.coeff
-      (vpoly_toCompPoly_rows av bv pv qv rv) _ (fun _ ↦ rfl)
-    exact carryVals_complete (by omega) hW htv (by simp) heq hrc hbase (hsc.of_eq (by omega))
+    exact carryVals_complete (by omega) hW htv (by simp) (honest_carries h.2.2.2.2.2 hk
+      (fun i ↦ av[i]) (fun i ↦ bv[i]) (fun i ↦ pv[i]) (fun i ↦ qv[i]) (fun i ↦ rv[i])
+      (hlimb av h.1) (hlimb bv h.2.1) (hlimb pv h.2.2.1) (hlimb qv hq) (hlimb rv hr)
+      (fpMulUnsafe_divMod h) T.coeff (vpoly_toCompPoly_rows av bv pv qv rv) _ (fun _ ↦ rfl))
+      (hsc.of_eq (by omega))
   · refine ltVals_complete hw hrv' (fun _ ↦ rfl) (hlimb pv h.2.2.1) (Or.inr ⟨rfl, hRP⟩)
       (by simp) (hsl.of_eq ?_)
     simp only [WitnessGenerator.num2bits.trace_capacity, Array.size_empty,

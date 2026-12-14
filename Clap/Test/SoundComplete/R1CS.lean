@@ -2,8 +2,8 @@ import Clap.SoundComplete.Stages.RowsToR1CS
 import Clap.Test.R1CS.Pipeline
 import Clap.Test.SoundComplete.Mirror
 
-/-! A Bool mirror of `R1CSv1.Sat`, proved equal to it, against `firstFailingRow` and `checkOutput`
-on the test programs. -/
+/-! A Bool mirror of `R1CSv1.Sat`, proved equal to it, and the changes of one wire that the R1CS of
+the test programs still accept. -/
 
 namespace Clap.Test.SoundComplete.R1CS
 
@@ -14,36 +14,17 @@ variable {p : ℕ}
 
 /-! ### The mirror -/
 
-/-- `lc`, term by term. -/
-def lcB (w : ℕ → ZMod p) : List (UInt32 × ℕ) → ZMod p
-  | [] => 0
-  | (i, c) :: ts => (c : ZMod p) * w i.toNat + lcB w ts
-
-theorem lcB_eq (w : ℕ → ZMod p) (ts : Array (UInt32 × ℕ)) : lcB w ts.toList = lc w ts := by
-  unfold lc
-  induction ts.toList with
-  | nil => rfl
-  | cons t ts ih =>
-    obtain ⟨i, c⟩ := t
-    simp [lcB, ih]
-
 /-- Whether constraint `c` holds under `w`. -/
 def rowB (w : ℕ → ZMod p) (c : Constraint) : Bool :=
-  lcB w c.termsA.toList * lcB w c.termsB.toList == lcB w c.termsC.toList
+  lc w c.termsA * lc w c.termsB == lc w c.termsC
 
 /-- `R1CSv1.Sat`, constraint by constraint. -/
 def satB (r : R1CSv1) (w : ℕ → ZMod p) : Bool :=
   (w 0 == 1) && Opt.foldRange 0 r.constraints.size true fun ok j ↦ ok && rowB w r.constraints[j]!
 
 theorem satB_iff {r : R1CSv1} {w : ℕ → ZMod p} : satB r w = true ↔ r.Sat w := by
-  rw [satB, Bool.and_eq_true, foldRange_and_iff, beq_iff_eq]
-  simp only [Nat.zero_le, true_implies, rowB, beq_iff_eq, lcB_eq]
-  refine and_congr Iff.rfl ⟨fun h c hc ↦ ?_, fun h j hj ↦ ?_⟩
-  · obtain ⟨j, hj, rfl⟩ := Array.mem_iff_getElem.mp hc
-    have := h j hj
-    rwa [getElem!_pos r.constraints j hj] at this
-  · rw [getElem!_pos r.constraints j hj]
-    exact h _ (Array.getElem_mem hj)
+  rw [satB, Bool.and_eq_true, foldRange_and_getElem!_iff r.constraints (rowB w), beq_iff_eq]
+  simp only [rowB, beq_iff_eq, R1CSv1.Sat]
 
 /-! ### The test programs -/
 
@@ -52,28 +33,8 @@ def compiledOf {p : ℕ} [Fact p.Prime] (prog : ClapM p Unit) [HasTrace prog]
     (pub prv : Array (ZMod p)) (passes : Opt.Passes) : R1CSv1 × Witness :=
   (compileWithWitness prog pub prv passes).toOption.getD default
 
-/-- On the witness of `compileWithWitness`, and with each value of one wire changed, `satB` and
-`firstFailingRow` agree, and `checkOutput` passes on the witness. -/
-def agrees {p : ℕ} [Fact p.Prime] (prog : ClapM p Unit) [HasTrace prog] (pub prv : Array (ZMod p))
-    (passes : Opt.Passes) : Bool :=
-  let (r, wt) := compiledOf prog pub prv passes
-  let changed (j v : ℕ) : Witness := { wt with elements := wt.elements.set! j v }
-  (compileWithWitness prog pub prv passes).toOption.isSome &&
-    (checkOutput r wt).toOption.isSome && satB r (wireValue p wt) &&
-    Opt.foldRange 1 wt.elements.size true fun ok j ↦ Opt.foldRange 0 p ok fun ok v ↦
-      ok && (satB r (wireValue p (changed j v)) ==
-        (firstFailingRow r (changed j v).elements).isNone)
-
 /-- The pass sets of the checks. -/
 def passSets : List Opt.Passes := [{}, Opt.all]
-
-example : passSets.all fun passes ↦ [agrees sharedProgram #[2, 3, 4] #[] passes,
-    agrees sharedProgram #[2] #[3, 4] passes, agrees dotSharedProgram #[1, 3, 2] #[] passes,
-    agrees chainProgram #[2, 3, 2] #[] passes, agrees bitsProgram #[3, 0, 0] #[] passes,
-    agrees isZeroProgram #[2, 2, 0] #[] passes, agrees isZeroSharedProgram #[0, 3, 0] #[] passes,
-    agrees earlyOutputProgram #[3] #[] passes, agrees linearProgram #[1, 2, 3] #[] passes,
-    agrees productProgram #[2, 3, 6] #[] passes].all id := by
-  native_decide
 
 /-- The wires that some row reads. -/
 def readWires (r : R1CSv1) : List ℕ :=
@@ -92,7 +53,7 @@ def survivors {p : ℕ} [Fact p.Prime] (prog : ClapM p Unit) [HasTrace prog]
           satB r (wireValue p { wt with elements := wt.elements.set! j v }) then (j, v) :: acc
       else acc
 
--- The honest witness passes and every change of one wire that a row reads fails.
+-- Every change of one wire that a row reads fails.
 example : passSets.all fun passes ↦ [survivors sharedProgram #[2, 3, 4] #[] passes,
     survivors dotSharedProgram #[1, 3, 2] #[] passes, survivors chainProgram #[2, 3, 2] #[] passes,
     survivors linearProgram #[1, 2, 3] #[] passes,

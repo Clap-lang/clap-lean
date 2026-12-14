@@ -6,7 +6,7 @@ the slot layout. -/
 namespace Clap.SoundComplete
 
 open Serialize ConstraintSystem
-open EvalSt (stepConstraint stepOutputs)
+open EvalSt (stepOutputs)
 
 variable {p : ℕ}
 
@@ -67,16 +67,8 @@ theorem evalRec_remapVars {offsets : ℕ → ℕ} {n : ℕ} {σ : HashConsSt p} 
         obtain ⟨hl, hr⟩ := lt_of_deref_eq_binOp hd
         have el := ih l hl fun x hx ↦ h x ((varSet.mem_varSet_of_deref_binOp hd).mpr (.inl hx))
         have er := ih r hr fun x hx ↦ h x ((varSet.mem_varSet_of_deref_binOp hd).mpr (.inr hx))
-        cases op with
-        | add =>
-          rw [evalRec_eq_of_deref_eq_some_add hd', evalRec_eq_of_deref_eq_some_add hd]
-          simp only [el, er]
-        | sub =>
-          rw [evalRec_eq_of_deref_eq_some_sub hd', evalRec_eq_of_deref_eq_some_sub hd]
-          simp only [el, er]
-        | mul =>
-          rw [evalRec_eq_of_deref_eq_some_mul hd', evalRec_eq_of_deref_eq_some_mul hd]
-          simp only [el, er]
+        rw [evalRec_binOp hd', evalRec_binOp hd]
+        simp only [el, er]
 
 /-- A ref of the remapped heap has the value of the ref of `σ` under a store that reads each of its
 variables at the variable's new place. -/
@@ -132,9 +124,10 @@ theorem honestTrace_push [Fact p.Prime] (c : Circuit) (g : Gate) (σ : HashConsS
       gateWitness g fun e ↦ ([[traceStore xs, σ, xs.size|c]ₑ.varStore, σ|e]).getD 0 := by
   unfold honestTrace
   rw [Array.foldl_push]
-  have h1 := foldl_fst (F := fun (acc : EvalSt p × Array (ZMod p)) g ↦
+  have h1 := (Array.foldl_hom Prod.fst (g₁ := fun (acc : EvalSt p × Array (ZMod p)) g ↦
       (acc.1.step g σ, acc.2 ++ gateWitness g fun e ↦ ([acc.1.varStore, σ|e]).getD 0))
-    (f := fun st g ↦ st.step g σ) (fun _ _ ↦ rfl) c (⟨xs.size, traceStore xs, True⟩, xs)
+    (g₂ := fun st g ↦ st.step g σ) (xs := c) (init := (⟨xs.size, traceStore xs, True⟩, xs))
+    fun _ _ ↦ rfl).symm
   have h2 : c.foldl (fun st g ↦ st.step g σ) ⟨xs.size, traceStore xs, True⟩ =
       [traceStore xs, σ, xs.size|c]ₑ := rfl
   dsimp only
@@ -310,51 +303,73 @@ theorem honestTrace_block [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p}
   rw [take_size_eq, take_succ_eq_push hi, honestTrace_push, Vector.size_toArray] at h
   exact ⟨rest, h⟩
 
+/-- The honest trace holds gate `i`'s witness from the slot after the first `i` gates. -/
+theorem getElem?_honestTrace_block [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n : ℕ}
+    {x : Vector (ZMod p) n} {i : ℕ} (hi : i < circuit.size) {t : ℕ}
+    (ht : t < gateSlots circuit[i]) :
+    (honestTrace circuit σ x.toArray)[Circuit.numVars (circuit.take i) n + t]? =
+      (gateWitness circuit[i] fun e ↦
+        ([[traceStore x.toArray, σ, n|circuit.take i]ₑ.varStore, σ|e]).getD 0)[t]? := by
+  obtain ⟨rest, h⟩ := honestTrace_block (x := x) (σ := σ) hi
+  rw [h, getElem?_append_mid (by rw [size_honestTrace, Vector.size_toArray])
+    (by rwa [size_gateWitness])]
+
+/-- The honest trace of the first `i` gates holds the outputs of each earlier gate at their
+slots. -/
+theorem honestTrace_take_output [Fact p.Prime] {c : Circuit} {σ : HashConsSt p} {n : ℕ}
+    {x : Vector (ZMod p) n} {i : ℕ} (hi : i ≤ c.size) :
+    ∀ j, j < i → ∀ (hjs : j < c.size) t (ht : t < c[j].numAllocStep),
+      (honestTrace (c.take i) σ x.toArray)[Circuit.numVars (c.take j) n + outputOffset c[j] + t]? =
+        some (stepOutputs c[j]
+          fun e ↦ ([[traceStore x.toArray, σ, n|c.take j]ₑ.varStore, σ|e]).getD 0)[t] := by
+  intro j hj hjs t ht
+  obtain ⟨rest, h⟩ := honestTrace_take_prefix c σ x.toArray (Nat.succ_le_of_lt hj) hi
+  rw [take_succ_eq_push hjs, honestTrace_push, Vector.size_toArray] at h
+  have hsize : (honestTrace (c.take j) σ x.toArray).size = Circuit.numVars (c.take j) n := by
+    rw [size_honestTrace, Vector.size_toArray]
+  have hlt : outputOffset c[j] + t < (gateWitness c[j]
+      fun e ↦ ([[traceStore x.toArray, σ, n|c.take j]ₑ.varStore, σ|e]).getD 0).size := by
+    have := outputOffset_add_le c[j]
+    rw [size_gateWitness]
+    omega
+  rw [h, Nat.add_assoc, getElem?_append_mid hsize hlt, gateWitness_output _ _ ht]
+
+/-- The honest trace of `x` holds `x[i]` at slot `i`. -/
+theorem honestTrace_input [Fact p.Prime] (circuit : Circuit) (σ : HashConsSt p) {n : ℕ}
+    (x : Vector (ZMod p) n) : ∀ i (hi : i < n), (honestTrace circuit σ x.toArray)[i]? = some x[i] :=
+  fun i hi ↦ by
+    rw [honestTrace_inputs _ _ _ (by rw [Vector.size_toArray]; exact hi)]
+    simp only [Vector.size_toArray, hi, getElem?_pos, Vector.getElem_toArray]
+
+/-- On the honest trace each operand of gate `i` has its model value. -/
+theorem operandsEval_honestTrace [Fact p.Prime] {circuit : Circuit} {σ σ' : HashConsSt p} {n : ℕ}
+    (hr : circuit.ReadsAllocated σ n) (x : Vector (ZMod p) n) {i : ℕ} (hi : i < circuit.size)
+    (hx : MonotonicExt (remapVars (offsetIdx circuit) n σ) σ') :
+    OperandsEval (traceStore (honestTrace circuit σ x.toArray)) σ' circuit[i]
+      fun e ↦ ([[traceStore x.toArray, σ, n|circuit.take i]ₑ.varStore, σ|e]).getD 0 := by
+  have hout := honestTrace_take_output (c := circuit) (σ := σ) (x := x) le_rfl
+  rw [take_size_eq] at hout
+  exact operandsEval_of_varStore hr hi
+    (varStore_take hr (honestTrace_input _ _ x) hi.le fun j _ hjs ↦ hout j hjs hjs) hx
+
 /-- If the model's constraints hold at `x` then the rows of `toCs` hold on the honest trace. -/
 theorem toCs_complete [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n : ℕ}
     (hr : circuit.ReadsAllocated σ n) {x : Vector (ZMod p) n}
     (hc : [traceStore x.toArray, σ, n|circuit]ₑ.constraints) :
     (circuit.toCs σ n).Sat (honestTrace circuit σ x.toArray) := by
   obtain ⟨σs, rows, h0, hN, hrun, hmono, hmem⟩ := toCs_blocks circuit σ n
-  have hsize : ∀ i, (honestTrace (circuit.take i) σ x.toArray).size =
-      Circuit.numVars (circuit.take i) n := fun i ↦ by
-    rw [size_honestTrace, Vector.size_toArray]
-  have hout : ∀ j (hjs : j < circuit.size) t (ht : t < circuit[j].numAllocStep),
-      (honestTrace circuit σ x.toArray)[Circuit.numVars (circuit.take j) n +
-        outputOffset circuit[j] + t]? =
-        some (stepOutputs circuit[j]
-          fun e ↦ ([[traceStore x.toArray, σ, n|circuit.take j]ₑ.varStore, σ|e]).getD 0)[t] := by
-    intro j hjs t ht
-    obtain ⟨rest, h⟩ := honestTrace_block (x := x) (σ := σ) hjs
-    have hlt : outputOffset circuit[j] + t < (gateWitness circuit[j]
-        fun e ↦ ([[traceStore x.toArray, σ, n|circuit.take j]ₑ.varStore, σ|e]).getD 0).size := by
-      have := outputOffset_add_le circuit[j]
-      rw [size_gateWitness]
-      omega
-    rw [h, ← hsize j, Nat.add_assoc, getElem?_append_mid _ _ _ hlt, gateWitness_output _ _ ht]
-  have hxT : ∀ i (hi : i < n), (honestTrace circuit σ x.toArray)[i]? = some x[i] := fun i hi ↦ by
-    rw [honestTrace_inputs _ _ _ (by rw [Vector.size_toArray]; exact hi)]
-    simp only [Vector.size_toArray, hi, getElem?_pos, Vector.getElem_toArray]
   intro c hcm
   obtain ⟨i, hi, hci⟩ := (hmem c).mp hcm
   have hx0 : MonotonicExt (remapVars (offsetIdx circuit) n σ) (σs i) :=
     h0 ▸ hmono 0 i (Nat.zero_le i) hi.le
-  have hop := operandsEval_of_varStore hr hi
-    (varStore_take hr hxT hi.le fun j _ hjs t ht ↦ hout j hjs t ht) hx0
-  have hcon : stepConstraint circuit[i]
-      fun e ↦ ([[traceStore x.toArray, σ, n|circuit.take i]ₑ.varStore, σ|e]).getD 0 := by
-    have h1 := constraints_take_of_le (Nat.succ_le_of_lt hi) le_rfl
-      (by rw [take_size_eq]; exact hc)
-    rw [take_succ_eq_push hi, eval_push] at h1
-    exact (EvalSt.constraints_step_iff.mp h1).2.2
   have hslots : SlotsHold (traceStore (honestTrace circuit σ x.toArray))
       (Circuit.numVars (circuit.take i) n) (gateWitness circuit[i]
         fun e ↦ ([[traceStore x.toArray, σ, n|circuit.take i]ₑ.varStore, σ|e]).getD 0) := by
     intro j hj
-    obtain ⟨rest, h⟩ := honestTrace_block (x := x) (σ := σ) hi
-    rw [getElem?_traceStore, h, ← hsize i, getElem?_append_mid _ _ _ hj,
+    rw [getElem?_traceStore, getElem?_honestTrace_block hi (by rwa [size_gateWitness] at hj),
       Array.getElem?_eq_getElem hj]
-  have hrows := gate_complete (hrun i hi) _ _ hop hcon hslots
+  have hrows := gate_complete (hrun i hi) _ _ (operandsEval_honestTrace hr x hi hx0)
+    (stepConstraint_of_model hc hi) hslots
   rw [← hN]
   exact hrows.mono (hmono (i + 1) circuit.size (by omega) le_rfl) c hci
 
@@ -383,47 +398,5 @@ theorem toCs_varsBelow [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n
     obtain ⟨z, hz, rfl⟩ := hya
     exact Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le (varSlot_lt hi.le (hasub hz))
       (numVars_take_le (Nat.le_succ i) (by omega) n)) hB
-
-/-- A ref up to the evaluated one that is in the heap is in the cache. -/
-theorem lt_size_evalWithCache_of_le {Γ : VarStore p} {cache : ValueCache p} {e : Expr p}
-    {r : ℕ} (hr : r ≤ e.ref) (hσ : r < e.σ.size) :
-    r < (Expr.evalWithCache Γ cache e).size := by
-  fun_induction Expr.evalWithCache Γ cache e with
-  | case1 _ h => exact Nat.lt_of_le_of_lt hr h
-  | case2 _ _ hnone => exact Nat.lt_of_lt_of_le hσ (Array.getElem?_eq_none_iff.mp hnone)
-  | case3 _ _ _ _ _ ih => exact ih
-
-/-- The cache up to `m` holds the value of every ref of the heap up to `m`. -/
-theorem getElem?_evalWithCache_of_le {Γ : VarStore p} {σ : HashConsSt p} {m r : ℕ}
-    (hr : r ≤ m) :
-    (Expr.evalWithCache Γ #[] ⦃m, σ⦄)[r]? = if r < σ.size then some [Γ, σ|r] else none := by
-  split
-  · rename_i hσ
-    have hlt := lt_size_evalWithCache_of_le (Γ := Γ) (cache := #[]) (e := ⦃m, σ⦄) hr hσ
-    rw [Array.getElem?_eq_getElem hlt,
-      getElem_evalWithCache (Γ := Γ) (cache := #[]) (e := ⦃m, σ⦄)
-        (fun r hr ↦ absurd hr (Nat.not_lt_zero r)) r hlt]
-    exact congrArg some (eval_eq_evalRec (e := ⦃r, σ⦄) hσ).symm
-  · rename_i hσ
-    have hle := size_evalWithCache_le (Γ := Γ) (cache := #[]) (e := ⦃m, σ⦄) (Nat.zero_le _)
-    exact Array.getElem?_eq_none (by simp only at hle; omega)
-
-/-- `run` and `runSpec` agree. -/
-theorem run_eq_runSpec (cs : ConstraintSystem p) (T : Array (ZMod p)) :
-    cs.run T = cs.runSpec T := by
-  unfold ConstraintSystem.run ConstraintSystem.runSpec
-  cases hm : cs.eq0s.max? with
-  | none => simp [Array.max?_eq_none_iff.mp hm]
-  | some m =>
-    have hle : ∀ e ∈ cs.eq0s, e ≤ m := (Array.max?_eq_some_iff.mp hm).2
-    dsimp only
-    rw [Bool.eq_iff_iff, Array.all_eq_true', Array.all_eq_true']
-    refine forall₂_congr fun e he ↦ ?_
-    rw [getElem?_evalWithCache_of_le (hle e he)]
-    split
-    · simp
-    · rename_i hσ
-      rw [eval_eq_none_of_le (not_lt.mp hσ)]
-      simp
 
 end Clap.SoundComplete

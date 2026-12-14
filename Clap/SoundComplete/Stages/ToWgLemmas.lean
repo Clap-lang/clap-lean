@@ -13,65 +13,6 @@ variable {p : ℕ}
 
 /-! ### The loop and the step -/
 
-/-- A loop whose every step yields or fails, keeping the state, ends the same way. -/
-theorem forIn_ok_or_error {α ε σ : Type} (l : List α)
-    (f : α → PUnit → ExceptT ε (StateM σ) (ForInStep PUnit)) (s : σ)
-    (hf : ∀ a, (f a PUnit.unit).run.run s = (.ok (.yield PUnit.unit), s) ∨
-      ∃ e, (f a PUnit.unit).run.run s = (.error e, s)) :
-    (forIn l PUnit.unit f).run.run s = (.ok PUnit.unit, s) ∨
-      ∃ e, (forIn l PUnit.unit f).run.run s = (.error e, s) := by
-  induction l with
-  | nil => exact .inl rfl
-  | cons a l ih =>
-    rw [List.forIn_cons]
-    rcases hf a with h | ⟨e, h⟩
-    · simp only [ExceptT.run_bind, StateT.run_bind, h]
-      exact ih
-    · simp only [ExceptT.run_bind, StateT.run_bind, h]
-      exact .inr ⟨e, rfl⟩
-
-/-- A loop that yields or fails, followed by `pure v`, succeeds only with `v` and its state. -/
-theorem bind_pure_ok {ε σ α : Type} {x : ExceptT ε (StateM σ) PUnit} {v a : α} {s s' : σ}
-    (h : (x >>= fun _ ↦ pure v).run.run s = (.ok a, s'))
-    (hx : x.run.run s = (.ok PUnit.unit, s) ∨ ∃ e, x.run.run s = (.error e, s)) :
-    s' = s ∧ a = v := by
-  rcases hx with hx | ⟨e, hx⟩
-  · rw [ExceptT.run_bind, StateT.run_bind, hx] at h
-    change ((Except.ok v, s) : Except ε α × σ) = (Except.ok a, s') at h
-    simp only [Prod.mk.injEq, Except.ok.injEq] at h
-    exact ⟨h.2.symm, h.1.symm⟩
-  · rw [ExceptT.run_bind, StateT.run_bind, hx] at h
-    change ((Except.error e, s) : Except ε α × σ) = (Except.ok a, s') at h
-    simp only [Prod.mk.injEq, reduceCtorEq, false_and] at h
-
-/-- A step that succeeds keeps the heap and appends the gate's witness read from `stepCache`. -/
-theorem runStep_ok [Fact p.Prime] {cache : ValueCache p} {done i : ℕ} {trace : Array (ZMod p)}
-    {g : Gate} {σ σ' : HashConsSt p} {acc : ValueCache p × ℕ × Array (ZMod p)}
-    (h : (runStep (cache, done, trace) (g, i)).run.run σ = (.ok acc, σ')) :
-    σ' = σ ∧ acc = (stepCache σ trace cache done g, max done (argsEnd g),
-      WitnessGenerator.gateWitness (stepCache σ trace cache done g) trace g) := by
-  unfold runStep at h
-  dsimp only at h
-  rw [run_get_bind] at h
-  exact bind_pure_ok h (forIn_ok_or_error _ _ σ fun a ↦ by
-    split_ifs <;> first | exact .inr ⟨_, rfl⟩ | exact .inl rfl)
-
-/-- The witness generator only appends to the trace it gets. -/
-theorem gateWitness_append [Fact p.Prime] (cache : ValueCache p) (trace : Array (ZMod p))
-    (g : Gate) :
-    WitnessGenerator.gateWitness cache trace g =
-      trace ++ WitnessGenerator.gateWitness cache #[] g := by
-  cases g with
-  | eq0 e => simp only [WitnessGenerator.gateWitness, WitnessGenerator.eq0, Array.append_empty]
-  | share e =>
-    simp only [WitnessGenerator.gateWitness, WitnessGenerator.share, Array.push_eq_append,
-      Array.empty_append]
-  | isZero e =>
-    simp only [WitnessGenerator.gateWitness, WitnessGenerator.isZeroUnsafe, Array.empty_append]
-  | num2bits w e =>
-    simp only [WitnessGenerator.gateWitness, WitnessGenerator.num2bitsUnsafe, Array.empty_append]
-  | fpmul w k a b p' => exact fpMulUnsafe_append cache trace w a b p'
-
 /-- A property that each successful step keeps, on a heap that stays the same, holds where the loop
 ends. -/
 theorem runLoop_induction [Fact p.Prime] {c : Circuit} {σ : HashConsSt p}
@@ -95,44 +36,7 @@ theorem runLoop_induction [Fact p.Prime] {c : Circuit} {σ : HashConsSt p}
       exact ih (i + 1) acc' (by omega) (by omega) hp'
   exact key _ 0 acc₀ rfl (Nat.zero_le _) h0
 
-/-- A loop that succeeds ends with a trace that extends the one it started with. -/
-theorem runLoop_append [Fact p.Prime] {c : Circuit} {i : ℕ}
-    {acc acc' : ValueCache p × ℕ × Array (ZMod p)} {σ : HashConsSt p}
-    (h : runLoop c i acc σ = .ok acc') : ∃ w, acc'.2.2 = acc.2.2 ++ w := by
-  have key : ∀ k i (acc acc' : ValueCache p × ℕ × Array (ZMod p)) σ, c.size - i = k →
-      runLoop c i acc σ = .ok acc' → ∃ w, acc'.2.2 = acc.2.2 ++ w := by
-    intro k
-    induction k with
-    | zero =>
-      intro i acc acc' σ hk h
-      rw [runLoop, dif_neg (by omega)] at h
-      cases h
-      exact ⟨#[], Array.append_empty.symm⟩
-    | succ k ih =>
-      intro i acc acc' σ hk h
-      obtain ⟨cache, done, trace⟩ := acc
-      rw [runLoop, dif_pos (by omega)] at h
-      split at h
-      next acc1 σ1 hstep =>
-        obtain ⟨-, rfl⟩ := runStep_ok hstep
-        obtain ⟨w, hw⟩ := ih (i + 1) _ acc' σ1 (by omega) h
-        refine ⟨WitnessGenerator.gateWitness (stepCache σ trace cache done c[i]) #[] c[i] ++ w, ?_⟩
-        rw [hw, gateWitness_append, Array.append_assoc]
-      next => cases h
-  exact key _ i acc acc' σ rfl h
-
 /-! ### The cache -/
-
-/-- A loop in `Id` whose body always yields is a fold of the yielded values. -/
-theorem forIn_id_eq_foldl {α β : Type} (l : List α) (init : β) (f : α → β → Id (ForInStep β))
-    (hf : ∀ a b, ∃ b', f a b = .yield b') :
-    forIn l init f = l.foldl (fun b a ↦ (f a b).value) init := by
-  induction l generalizing init with
-  | nil => rfl
-  | cons a l ih =>
-    obtain ⟨b', hb⟩ := hf a init
-    rw [List.forIn_cons, List.foldl_cons, hb]
-    exact ih b'
 
 /-- The value `fillCache` stores for ref `r`. -/
 def nodeValue (σ : HashConsSt p) (s : Array (ZMod p)) (c : ValueCache p) (r : ℕ) :
@@ -226,14 +130,9 @@ def CacheSound (σ : HashConsSt p) (s : Array (ZMod p)) (c : ValueCache p) : Pro
 theorem seq_map_eq_some {α β γ : Type} {f : α → β → γ} {x x' : Option α} {y y' : Option β}
     {v : γ} (hx : ∀ a, x = some a → x' = some a) (hy : ∀ b, y = some b → y' = some b)
     (h : f <$> x <*> y = some v) : f <$> x' <*> y' = some v := by
-  cases x with
-  | none => cases h
-  | some a =>
-    cases y with
-    | none => cases h
-    | some b =>
-      rw [hx a rfl, hy b rfl]
-      exact h
+  rw [← Option.map₂_def, Option.map₂_eq_some_iff] at h ⊢
+  obtain ⟨a, b, ha, hb, rfl⟩ := h
+  exact ⟨a, b, hx a ha, hy b hb, rfl⟩
 
 /-- The value `fillCache` computes from a sound cache is the value of the ref on the trace. -/
 theorem nodeValue_sound {σ : HashConsSt p} {s : Array (ZMod p)} {c : ValueCache p}
@@ -256,14 +155,8 @@ theorem nodeValue_sound {σ : HashConsSt p} {s : Array (ZMod p)} {c : ValueCache
         Expr.evalRec (traceStore s) ⦃e, σ⦄ = some a := fun e he a ha ↦ by
       rw [← eval_eq_evalRec (e := ⦃e, σ⦄) (Nat.lt_trans he hlt)]
       exact hc e a (Option.join_eq_some_iff.mp ha)
-    rw [eval_eq_evalRec (e := ⦃r, σ⦄) hlt]
-    cases op
-    · rw [evalRec_eq_of_deref_eq_some_add (e := ⦃r, σ⦄) hd]
-      exact seq_map_eq_some (hsub l hl) (hsub r' hr) h
-    · rw [evalRec_eq_of_deref_eq_some_sub (e := ⦃r, σ⦄) hd]
-      exact seq_map_eq_some (hsub l hl) (hsub r' hr) h
-    · rw [evalRec_eq_of_deref_eq_some_mul (e := ⦃r, σ⦄) hd]
-      exact seq_map_eq_some (hsub l hl) (hsub r' hr) h
+    rw [eval_eq_evalRec (e := ⦃r, σ⦄) hlt, evalRec_binOp (e := ⦃r, σ⦄) hd]
+    exact seq_map_eq_some (hsub l hl) (hsub r' hr) h
   next => cases h
 
 /-- From a cache that holds every value below `r`, `fillCache` computes the value of `r`. -/
@@ -287,13 +180,8 @@ theorem nodeValue_complete {σ : HashConsSt p} {s : Array (ZMod p)} {c : ValueCa
       rw [← eval_eq_evalRec (e := ⦃e, σ⦄) (Nat.lt_trans he hlt)] at ha
       rw [hc e a he ha]
       rfl
-    cases op
-    · rw [evalRec_eq_of_deref_eq_some_add (e := ⦃r, σ⦄) hd] at h
-      exact seq_map_eq_some (hsub l hl) (hsub r' hr) h
-    · rw [evalRec_eq_of_deref_eq_some_sub (e := ⦃r, σ⦄) hd] at h
-      exact seq_map_eq_some (hsub l hl) (hsub r' hr) h
-    · rw [evalRec_eq_of_deref_eq_some_mul (e := ⦃r, σ⦄) hd] at h
-      exact seq_map_eq_some (hsub l hl) (hsub r' hr) h
+    rw [evalRec_binOp (e := ⦃r, σ⦄) hd] at h
+    exact seq_map_eq_some (hsub l hl) (hsub r' hr) h
   next hd =>
     rw [evalRec_eq_none_of_deref_eq_none (e := ⦃r, σ⦄) hd] at h
     cases h

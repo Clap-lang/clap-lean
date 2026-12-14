@@ -6,30 +6,9 @@ import Clap.SoundComplete.Stages.ToWgLemmas
 namespace Clap.SoundComplete
 
 open ConstraintSystem
-open EvalSt (stepOutputs)
 open WitnessGenerator (runLoop)
 
 variable {p : ℕ}
-
-/-- The honest trace of the first `i` gates holds the outputs of each earlier gate at their
-slots. -/
-theorem honestTrace_take_output [Fact p.Prime] {c : Circuit} {σ : HashConsSt p} {n : ℕ}
-    {x : Vector (ZMod p) n} {i : ℕ} (hi : i ≤ c.size) :
-    ∀ j, j < i → ∀ (hjs : j < c.size) t (ht : t < c[j].numAllocStep),
-      (honestTrace (c.take i) σ x.toArray)[Circuit.numVars (c.take j) n + outputOffset c[j] + t]? =
-        some (stepOutputs c[j]
-          fun e ↦ ([[traceStore x.toArray, σ, n|c.take j]ₑ.varStore, σ|e]).getD 0)[t] := by
-  intro j hj hjs t ht
-  obtain ⟨rest, h⟩ := honestTrace_take_prefix c σ x.toArray (Nat.succ_le_of_lt hj) hi
-  rw [take_succ_eq_push hjs, honestTrace_push, Vector.size_toArray] at h
-  have hsize : (honestTrace (c.take j) σ x.toArray).size = Circuit.numVars (c.take j) n := by
-    rw [size_honestTrace, Vector.size_toArray]
-  have hlt : outputOffset c[j] + t < (gateWitness c[j]
-      fun e ↦ ([[traceStore x.toArray, σ, n|c.take j]ₑ.varStore, σ|e]).getD 0).size := by
-    have := outputOffset_add_le c[j]
-    rw [size_gateWitness]
-    omega
-  rw [h, ← hsize, Nat.add_assoc, getElem?_append_mid _ _ _ hlt, gateWitness_output _ _ ht]
 
 /-- On a circuit whose gates read allocated refs, the loop of the witness generator writes the
 honest trace. -/
@@ -46,12 +25,9 @@ theorem runLoop_honest [Fact p.Prime] {c : Circuit} {σ : HashConsSt p} {n : ℕ
       obtain ⟨htr, hc, hsize⟩ := hP
       dsimp only at htr hc hsize
       subst htr
-      have hx : ∀ j (hj : j < n), (honestTrace (c.take i) σ x.toArray)[j]? = some x[j] :=
-        fun j hj ↦ by
-          rw [honestTrace_inputs _ _ _ (by rw [Vector.size_toArray]; exact hj)]
-          simp only [Vector.size_toArray, hj, getElem?_pos, Vector.getElem_toArray]
       have hop := operandsEval_of_varStore hr hi
-        (varStore_take hr hx hi.le (honestTrace_take_output hi.le)) (MonotonicExt.refl _)
+        (varStore_take hr (honestTrace_input (c.take i) σ x) hi.le (honestTrace_take_output hi.le))
+        (MonotonicExt.refl _)
       obtain ⟨hvals, hc', hsize'⟩ := stepCache_operands hc hsize fun e he ↦ (hop e he).2
       refine ⟨_, runStep_witness hvals, ?_, hc'.append _, hsize'⟩
       dsimp only
@@ -104,29 +80,5 @@ theorem toWg_run? [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n : �
   obtain ⟨cache, done, hrun⟩ := runLoop_honest (readsAllocated_filter q hq hr) x
   rw [h, ← offsetIdx_filter q hq circuit, hrun, honestTrace_filter q hq]
   rfl
-
-/-- A run that succeeds starts with its inputs. -/
-theorem run?_inputs [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n : ℕ}
-    {x : Vector (ZMod p) n} {T : Array (ZMod p)} (h : (circuit.toWg σ n).run? x = .ok T) :
-    ∀ i (hi : i < n), T[i]? = some x[i] := by
-  obtain ⟨q, -, hq⟩ := run?_toWg circuit σ n x
-  rw [hq] at h
-  cases hrun : runLoop (circuit.filter q) 0 (#[], 0, x.toArray)
-      (remapVars (offsetIdx circuit) n σ) with
-  | error e =>
-    rw [hrun] at h
-    cases h
-  | ok acc =>
-    rw [hrun] at h
-    obtain ⟨w, hw⟩ := runLoop_append hrun
-    have hT : acc.2.2 = T := by
-      cases h
-      rfl
-    intro i hi
-    have hi' : i < x.toArray.size := by
-      rw [Vector.size_toArray]
-      exact hi
-    rw [← hT, hw, Array.getElem?_append_left hi']
-    simp only [Vector.size_toArray, hi, getElem?_pos, Vector.getElem_toArray]
 
 end Clap.SoundComplete

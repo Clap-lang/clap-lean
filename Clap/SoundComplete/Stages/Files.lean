@@ -73,14 +73,6 @@ def _root_.Clap.Serialize.R1CSv1.layout (r : R1CSv1) : ByteArray :=
     sectionHeader 1 r.header.byteSize ++ r.header.bytes ++
     sectionHeader 3 (8 * r.wireToLabelMap.size) ++ r.labelsBytes
 
-/-- The chunks `encode` emits, in order. -/
-def _root_.Clap.Serialize.R1CSv1.chunks (r : R1CSv1) : List ByteArray :=
-  (Id.run ((r.encode (m := StateM (List ByteArray)) fun b ↦ modify (·.concat b)).run [])).2
-
-/-- The header section of a witness. -/
-def _root_.Clap.Serialize.Witness.headerBytes (w : Witness) : ByteArray :=
-  pushU32 (pushField (pushU32 .empty w.n8) w.prime (w.n8.toNat / 8)) w.nVars
-
 /-- The values section, one value after the other. -/
 def _root_.Clap.Serialize.Witness.valuesBytes (w : Witness) : ByteArray :=
   w.elements.foldl (fun out v ↦ pushField out v (w.n8.toNat / 8)) .empty
@@ -90,129 +82,7 @@ def _root_.Clap.Serialize.Witness.layout (w : Witness) : ByteArray :=
   prologue "wtns" 2 2 ++ sectionHeader 1 (4 + w.n8.toNat + 4) ++ w.headerBytes ++
     sectionHeader 2 (w.n8.toNat * w.elements.size) ++ w.valuesBytes
 
-/-- The chunks `Witness.encode` emits, in order. -/
-def _root_.Clap.Serialize.Witness.chunks (w : Witness) : List ByteArray :=
-  (Id.run ((w.encode (m := StateM (List ByteArray)) fun b ↦ modify (·.concat b)).run [])).2
-
 /-! ### The writers -/
-
-/-- The chunks of `encode` are `chunkList`. -/
-theorem _root_.Clap.Serialize.R1CSv1.chunks_eq (r : R1CSv1) : r.chunks = r.chunkList := by
-  unfold R1CSv1.chunks
-  rw [R1CSv1.encode_eq_chunkList, forM_modify_concat]
-  rfl
-
-/-- The chunks of `Witness.encode` are `chunkList`. -/
-theorem _root_.Clap.Serialize.Witness.chunks_eq (w : Witness) : w.chunks = w.chunkList := by
-  unfold Witness.chunks
-  rw [Witness.encode_eq_chunkList, forM_modify_concat]
-  rfl
-
-/-- `validateLC` passes exactly on well formed linear combinations. -/
-theorem validateLC_eq_ok_iff {nWires prime row : ℕ} {name : String}
-    {terms : Array (UInt32 × ℕ)} :
-    R1CSv1.validateLC nWires prime row name terms = .ok () ↔ LCWF nWires prime terms := by
-  refine ⟨fun h ↦ ?_, fun h ↦ validateLC_ok h.1 fun t ht ↦ h.2 t (Array.mem_toList_iff.mp ht)⟩
-  unfold R1CSv1.validateLC at h
-  dsimp only at h
-  rw [← Array.forIn_toList] at h
-  obtain ⟨_, h', -⟩ := except_bind_eq_ok.mp h
-  clear h
-  refine (fun H ↦ ⟨H.2.1, fun t ht ↦ H.1 t (Array.mem_toList_iff.mpr ht)⟩)
-    (forIn_last_inv (P := fun t ↦ t.1.toNat < nWires ∧ 0 < t.2 ∧ t.2 < prime) ?_ h')
-  clear h'
-  rintro ⟨id, v⟩ last s hs
-  dsimp only at hs
-  repeat' split at hs
-  all_goals first
-    | (cases hs; done)
-    | (cases hs
-       exact ⟨⟨‹_›, ‹_›, ‹_›⟩, by simp_all only [Option.mem_def, Option.some.injEq, forall_eq',
-         imp_false, IsEmpty.forall_iff, implies_true], rfl⟩)
-
-/-- An R1CS that `validate` passes is well formed. -/
-theorem _root_.Clap.Serialize.R1CSv1.validate_wf {r : R1CSv1} (h : r.validate = .ok ()) :
-    r.WF := by
-  unfold R1CSv1.validate at h
-  dsimp only at h
-  by_cases h₁ : 2 ≤ r.header.prime
-  swap
-  · rw [if_neg h₁] at h; cases h
-  rw [if_pos h₁] at h
-  by_cases h₂ : (r.header.fieldElemSize.toNat == fieldSizeFor r.header.prime) = true
-  swap
-  · rw [if_neg h₂] at h; cases h
-  rw [if_pos h₂] at h
-  by_cases h₃ : r.header.nPubOut.toNat + r.header.nPubIn.toNat + r.header.nPrvIn.toNat <
-      r.header.nWires.toNat
-  swap
-  · rw [if_neg h₃] at h; cases h
-  rw [if_pos h₃] at h
-  by_cases h₄ : (r.header.mConstraints.toNat == r.constraints.size) = true
-  swap
-  · rw [if_neg h₄] at h; cases h
-  rw [if_pos h₄] at h
-  by_cases h₅ : (r.wireToLabelMap.size == r.header.nWires.toNat) = true
-  swap
-  · rw [if_neg h₅] at h; cases h
-  rw [if_pos h₅] at h
-  by_cases h₆ : (r.wireToLabelMap[0]? == some 0) = true
-  swap
-  · rw [if_neg h₆] at h; cases h
-  rw [if_pos h₆] at h
-  obtain ⟨_, hlabels, h⟩ := except_bind_eq_ok.mp h
-  obtain ⟨_, hrows, h⟩ := except_bind_eq_ok.mp h
-  have hbytes : r.constraintsByteSize < UInt64.size := by
-    by_contra hb
-    rw [if_neg hb] at h
-    cases h
-  rw [Std.Legacy.Range.forIn'_eq_forIn'_range'] at hlabels
-  have hL := forIn'_inv (P := fun i ↦ ∀ hi : i < r.wireToLabelMap.size,
-    r.wireToLabelMap[i] < r.header.nLabels) ?_ hlabels
-  rotate_left
-  · intro i hi s hs
-    split at hs
-    · cases hs
-      exact ⟨fun _ ↦ ‹_›, rfl⟩
-    · cases hs
-  rw [← Array.forIn_toList] at hrows
-  have hP := forIn_inv (P := fun x : Constraint × ℕ ↦
-      (x.1.nA.toNat = x.1.termsA.size ∧ x.1.nB.toNat = x.1.termsB.size ∧
-        x.1.nC.toNat = x.1.termsC.size) ∧
-      LCWF r.header.nWires.toNat r.header.prime x.1.termsA ∧
-      LCWF r.header.nWires.toNat r.header.prime x.1.termsB ∧
-      LCWF r.header.nWires.toNat r.header.prime x.1.termsC) ?_ hrows
-  rotate_left
-  · intro x b s hs
-    beta_reduce at hs
-    by_cases hc : (x.1.nA.toNat == x.1.termsA.size && x.1.nB.toNat == x.1.termsB.size &&
-        x.1.nC.toNat == x.1.termsC.size) = true
-    · rw [if_pos hc] at hs
-      obtain ⟨_, hA, hs⟩ := except_bind_eq_ok.mp hs
-      obtain ⟨_, hB, hs⟩ := except_bind_eq_ok.mp hs
-      obtain ⟨_, hC, hs⟩ := except_bind_eq_ok.mp hs
-      cases hs
-      simp only [Bool.and_eq_true, beq_iff_eq] at hc
-      exact ⟨⟨⟨hc.1.1, hc.1.2, hc.2⟩, validateLC_eq_ok_iff.mp hA,
-        validateLC_eq_ok_iff.mp hB, validateLC_eq_ok_iff.mp hC⟩, _,
-        rfl⟩
-    · rw [if_neg hc] at hs
-      cases hs
-  have hmem : ∀ c ∈ r.constraints, ∃ i, (c, i) ∈ r.constraints.zipIdx.toList := by
-    intro c hc
-    obtain ⟨i, hi⟩ := Array.mem_iff_getElem?.mp hc
-    exact ⟨i, Array.mem_toList_iff.mpr (by simp [Array.mem_zipIdx_iff_getElem?, hi])⟩
-  refine ⟨h₁, by simpa using h₂, h₃, by simpa using h₄, by simpa using h₅, by simpa using h₆,
-    fun l hl ↦ ?_, fun c hc ↦ ?_, fun c hc ↦ ?_, hbytes⟩
-  · obtain ⟨i, hi, rfl⟩ := Array.mem_iff_getElem.mp hl
-    refine hL i ?_ hi
-    simp only [Std.Legacy.Range.size, tsub_zero, add_tsub_cancel_right, Nat.div_one,
-      List.mem_range'_1, zero_le, zero_add, true_and]
-    omega
-  · obtain ⟨i, hi⟩ := hmem c hc
-    exact (hP _ hi).1
-  · obtain ⟨i, hi⟩ := hmem c hc
-    exact (hP _ hi).2
 
 /-- `validate` passes a well formed R1CS. -/
 theorem _root_.Clap.Serialize.R1CSv1.validate_ok {r : R1CSv1} (hwf : r.WF) :
@@ -231,43 +101,11 @@ theorem _root_.Clap.Serialize.R1CSv1.validate_ok {r : R1CSv1} (hwf : r.WF) :
     obtain ⟨hnA, hnB, hnC⟩ := hwf.counts c hc
     obtain ⟨wA, wB, wC⟩ := hwf.terms c hc
     simp only [hnA, hnB, hnC, beq_self_eq_true, Bool.and_self, ↓reduceIte]
-    rw [validateLC_eq_ok_iff.mpr wA, validateLC_eq_ok_iff.mpr wB, validateLC_eq_ok_iff.mpr wC]
+    rw [validateLC_ok wA.1 wA.2, validateLC_ok wB.1 wB.2, validateLC_ok wC.1 wC.2]
     rfl
   · intro i hi
     rw [if_pos (hwf.labelsBelow _ (Array.getElem_mem _))]
     rfl
-
-/-- A witness that `Witness.validate` passes is well formed. -/
-theorem _root_.Clap.Serialize.Witness.validate_wf {w : Witness} (h : w.validate = .ok ()) :
-    w.WF := by
-  unfold Witness.validate at h
-  dsimp only at h
-  by_cases h₁ : 2 ≤ w.prime
-  swap
-  · rw [if_neg h₁] at h; cases h
-  rw [if_pos h₁] at h
-  by_cases h₂ : (w.n8.toNat == fieldSizeFor w.prime) = true
-  swap
-  · rw [if_neg h₂] at h; cases h
-  rw [if_pos h₂] at h
-  by_cases h₃ : (w.elements.size == w.nVars.toNat) = true
-  swap
-  · rw [if_neg h₃] at h; cases h
-  rw [if_pos h₃] at h
-  rw [← Array.forIn_toList] at h
-  obtain ⟨_, h, -⟩ := except_bind_eq_ok.mp h
-  have hP := forIn_inv (P := fun x : ℕ × ℕ ↦ x.1 < w.prime) ?_ h
-  · refine ⟨h₁, by simpa using h₂, by simpa using h₃, fun v hv ↦ ?_⟩
-    obtain ⟨i, hi⟩ := Array.mem_iff_getElem?.mp hv
-    exact hP (v, i) (Array.mem_toList_iff.mpr (by simp [Array.mem_zipIdx_iff_getElem?, hi]))
-  · intro x b s hs
-    beta_reduce at hs
-    by_cases hc : x.1 < w.prime
-    · rw [if_pos hc] at hs
-      cases hs
-      exact ⟨hc, _, rfl⟩
-    · rw [if_neg hc] at hs
-      cases hs
 
 /-- `Witness.validate` passes a well formed witness. -/
 theorem _root_.Clap.Serialize.Witness.validate_ok {w : Witness} (hwf : w.WF) :
@@ -283,46 +121,23 @@ theorem _root_.Clap.Serialize.Witness.validate_ok {w : Witness} (hwf : w.WF) :
     rw [if_pos (hwf.values v (Array.mem_of_getElem? hvi))]
     rfl
 
-/-- In any lawful monad `encode` emits its chunks. -/
-theorem _root_.Clap.Serialize.R1CSv1.encode_eq_forM {m : Type → Type} [Monad m] [LawfulMonad m]
-    (r : R1CSv1) (emit : ByteArray → m Unit) : r.encode emit = r.chunks.forM emit := by
-  rw [R1CSv1.chunks_eq, R1CSv1.encode_eq_chunkList]
-
 /-- The chunks make up the layout. -/
 theorem _root_.Clap.Serialize.R1CSv1.chunks_append (r : R1CSv1) :
     r.chunks.foldl (· ++ ·) ByteArray.empty = r.layout := by
-  rw [R1CSv1.chunks_eq]
-  unfold R1CSv1.chunkList R1CSv1.layout R1CSv1.constraintsBytes R1CSv1.labelsBytes
+  unfold R1CSv1.chunks R1CSv1.layout R1CSv1.constraintsBytes R1CSv1.labelsBytes
   simp only [List.foldl_append, List.foldl_cons, List.foldl_nil]
   rw [flush_append _ fun a b c ↦ pushBytes_append _ a b c]
   simp only [Array.foldl_toList, ByteArray.empty_append]
   rfl
 
-/-- In any lawful monad `Witness.encode` emits its chunks. -/
-theorem _root_.Clap.Serialize.Witness.encode_eq_forM {m : Type → Type} [Monad m]
-    [LawfulMonad m] (w : Witness) (emit : ByteArray → m Unit) :
-    w.encode emit = w.chunks.forM emit := by
-  rw [Witness.chunks_eq, Witness.encode_eq_chunkList]
-
 /-- The chunks make up the layout. -/
 theorem _root_.Clap.Serialize.Witness.chunks_append (w : Witness) :
     w.chunks.foldl (· ++ ·) ByteArray.empty = w.layout := by
-  rw [Witness.chunks_eq]
-  unfold Witness.chunkList Witness.layout Witness.headerBytes Witness.valuesBytes
+  unfold Witness.chunks Witness.layout Witness.valuesBytes
   simp only [List.foldl_append, List.foldl_cons, List.foldl_nil]
   rw [flush_append _ fun a b v ↦ pushField_append a b v _]
   simp only [Array.foldl_toList, ByteArray.empty_append]
   rfl
-
-/-- `validate` passes exactly on well formed values. -/
-theorem _root_.Clap.Serialize.R1CSv1.validate_eq_ok_iff {r : R1CSv1} :
-    r.validate = .ok () ↔ r.WF := by
-  exact ⟨R1CSv1.validate_wf, R1CSv1.validate_ok⟩
-
-/-- `Witness.validate` passes exactly on well formed values. -/
-theorem _root_.Clap.Serialize.Witness.validate_eq_ok_iff {w : Witness} :
-    w.validate = .ok () ↔ w.WF := by
-  exact ⟨Witness.validate_wf, Witness.validate_ok⟩
 
 /-- Appending each chunk to a buffer appends them all. -/
 theorem forM_modify_append (l : List ByteArray) (acc : ByteArray) :
@@ -406,7 +221,8 @@ theorem readR1CS_layout {r : R1CSv1} (hwf : r.WF) : readR1CS r.layout = .ok r :=
         fun (s : UInt32 × List UInt8) ↦ sectionLE s.1 s.2.length ++ s.2).flatten)) := by
     simp only [R1CSv1.layout, R1CSv1.constraintsBytes, R1CSv1.labelsBytes,
       ByteArray.toList_data_append, prologue_data, sectionHeader_data, header_bytes_data,
-      ← Array.foldl_toList, foldl_pushBytes_data, foldl_pushU64_data, ByteArray.data_empty,
+      ← Array.foldl_toList, foldl_data _ _ (pushBytes_data _), foldl_data _ _ pushU64_data,
+      ByteArray.data_empty,
       Array.toList_empty, List.nil_append, List.map_cons, List.map_nil, List.flatten_cons,
       List.flatten_nil, List.append_nil, hcl, length_headerLE hfs8, hml, List.append_assoc]
   unfold readR1CS
@@ -474,7 +290,8 @@ theorem readWtns_layout {w : Witness} (hwf : w.WF) : readWtns w.layout = .ok w :
     obtain ⟨k, hk⟩ := hfs8
     simp only [List.length_flatten, List.map_map]
     rw [show (List.length ∘ fun v ↦ fieldLE v (w.n8.toNat / 8)) = fun _ ↦ 8 * (w.n8.toNat / 8)
-      from funext fun v ↦ length_fieldLE v _, sum_map_const, Array.length_toList, hk]
+      from funext fun v ↦ length_fieldLE v _, List.map_const', List.sum_replicate_nat,
+      Array.length_toList, hk]
     rw [show 8 * k / 8 = k by omega, Nat.mul_comm]
   have henc : w.layout.data.toList = "wtns".toUTF8.data.toList ++ (u32le 2 ++ (u32le 2 ++
       ([(1, u32le w.n8 ++ (fieldLE w.prime (w.n8.toNat / 8) ++ u32le w.nVars)),
@@ -482,7 +299,8 @@ theorem readWtns_layout {w : Witness} (hwf : w.WF) : readWtns w.layout = .ok w :
         fun (s : UInt32 × List UInt8) ↦ sectionLE s.1 s.2.length ++ s.2).flatten)) := by
     simp only [Witness.layout, Witness.headerBytes, Witness.valuesBytes,
       ByteArray.toList_data_append, prologue_data, sectionHeader_data, pushU32_data,
-      pushField_data, ← Array.foldl_toList, foldl_pushField_data, ByteArray.data_empty,
+      pushField_data, ← Array.foldl_toList, foldl_data _ _ (pushField_data · · (w.n8.toNat / 8)),
+      ByteArray.data_empty,
       Array.toList_empty, List.nil_append, List.map_cons, List.map_nil, List.flatten_cons,
       List.flatten_nil, List.append_nil, hhl, hel, List.append_assoc]
   unfold readWtns
@@ -553,11 +371,9 @@ theorem rowsToR1CS_wf [Fact p.Prime] {rows : Array (NormalQuadratic p)}
     (hin : nPub + nPrv < numWires) (h0 : label 0 = 0) (hlabel : ∀ j < numWires, label j < nLabels)
     (hn : nLabels < UInt64.size) (hW : numWires < UInt32.size) (hR : rows.size < UInt32.size)
     (hF : fieldSizeFor p < UInt32.size) : r.WF := by
-  obtain ⟨hcs, hp, hout, hw, hpub, hprv, hmap⟩ := rowsToR1CS_ok h
+  obtain ⟨hcs, -⟩ := rowsToR1CS_ok h
+  obtain ⟨hp, hout, hpub, hprv, hwires, hmap⟩ := rowsToR1CS_header h hin hW
   obtain ⟨hfs, hm, hnl, hbytes⟩ := rowsToR1CS_sizes h
-  have hP : nPub < UInt32.size := by omega
-  have hV : nPrv < UInt32.size := by omega
-  have hwires : r.header.nWires.toNat = numWires := by rw [hw, UInt32.toNat_ofNat_of_lt' hW]
   have hlabels : r.wireToLabelMap = Array.ofFn fun i : Fin numWires ↦ UInt64.ofNat (label i) := by
     rw [hmap, Serialize.arrayOfFn_eq]
     rfl
@@ -565,7 +381,7 @@ theorem rowsToR1CS_wf [Fact p.Prime] {rows : Array (NormalQuadratic p)}
   · rw [hp]
     exact (Fact.out : p.Prime).two_le
   · rw [hfs, hp, UInt32.toNat_ofNat_of_lt' hF]
-  · rw [hout, hpub, hprv, hwires, UInt32.toNat_ofNat_of_lt' hP, UInt32.toNat_ofNat_of_lt' hV]
+  · rw [hout, hpub, hprv, hwires]
     simpa only [UInt32.toNat_zero, zero_add] using hin
   · rw [hm, UInt32.toNat_ofNat_of_lt' hR, ← hcs, Array.size_map]
   · rw [hlabels, Array.size_ofFn, hwires]

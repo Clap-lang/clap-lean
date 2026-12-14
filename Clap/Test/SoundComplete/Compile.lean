@@ -69,14 +69,7 @@ def varsBelowB (σ : HashConsSt p) (bound : ℕ) (e : ExprRef) : Bool :=
   | none => true
 termination_by e
 decreasing_by
-  all_goals
-    have hlt : e < σ.exprs.size := by
-      by_contra hge
-      rw [Array.getElem?_eq_none (Nat.le_of_not_lt hge)] at _h
-      cases _h
-    have hw := σ.wellFormed e hlt
-    have hw' : l < e ∧ r < e := by simp_all [CacheExpr.wellFormed]
-    first | exact hw'.1 | exact hw'.2
+  all_goals first | exact (lt_of_deref_eq_binOp _h).1 | exact (lt_of_deref_eq_binOp _h).2
 
 theorem varsBelowB_iff (σ : HashConsSt p) (b : ℕ) (e : ExprRef) :
     varsBelowB σ b e = true ↔ ⦃e, σ⦄.varSet ⊆ Set.Iio b := by
@@ -84,41 +77,18 @@ theorem varsBelowB_iff (σ : HashConsSt p) (b : ℕ) (e : ExprRef) :
   | _ e ih =>
     rw [varsBelowB]
     split
-    · rename_i k h
-      simp only [true_iff]
-      intro v hv
-      rw [Expr.varSet] at hv
-      split at hv <;> simp_all [Expr.deref]
-    · rename_i i h
-      rw [decide_eq_true_iff]
-      constructor
-      · intro hi v hv
-        rw [varSet.mem_varSet_of_deref_v (e := ⦃e, σ⦄) h] at hv
-        subst hv
-        exact hi
-      · intro hs
-        exact hs ((varSet.mem_varSet_of_deref_v (e := ⦃e, σ⦄) h).mpr rfl)
-    · rename_i l r op h
-      have hlt : e < σ.exprs.size := by
-        by_contra hge
-        rw [Array.getElem?_eq_none (Nat.le_of_not_lt hge)] at h
-        cases h
-      have hw := σ.wellFormed e hlt
-      have hw' : l < e ∧ r < e := by simp_all [CacheExpr.wellFormed]
-      rw [Bool.and_eq_true, ih l hw'.1, ih r hw'.2]
-      constructor
-      · rintro ⟨hl, hr⟩ v hv
-        rcases (varSet.mem_varSet_of_deref_binOp (e := ⦃e, σ⦄) h).mp hv with hv | hv
-        · exact hl hv
-        · exact hr hv
-      · intro hs
-        exact ⟨fun v hv ↦ hs ((varSet.mem_varSet_of_deref_binOp (e := ⦃e, σ⦄) h).mpr (.inl hv)),
-          fun v hv ↦ hs ((varSet.mem_varSet_of_deref_binOp (e := ⦃e, σ⦄) h).mpr (.inr hv))⟩
     · rename_i h
-      simp only [true_iff]
-      intro v hv
-      rw [Expr.varSet] at hv
-      split at hv <;> simp_all [Expr.deref]
+      simp [varSet_eq_empty_of_deref_eq_c (e := ⦃e, σ⦄) h]
+    · rename_i i h
+      have hv : ⦃e, σ⦄.varSet = {i} := Set.ext fun _ ↦ varSet.mem_varSet_of_deref_v h
+      simp [hv]
+    · rename_i l r op h
+      obtain ⟨hl, hr⟩ := lt_of_deref_eq_binOp h
+      have hu : ⦃e, σ⦄.varSet = ⦃l, σ⦄.varSet ∪ ⦃r, σ⦄.varSet :=
+        Set.ext fun _ ↦ varSet.mem_varSet_of_deref_binOp h
+      rw [Bool.and_eq_true, ih l hl, ih r hr, hu, Set.union_subset_iff]
+    · rename_i h
+      simp [varSet_eq_empty_of_deref_eq_none (e := ⦃e, σ⦄) h]
 
 /-- Whether each ref is in the heap with every variable below `bound`. -/
 def argsBelowB (σ : HashConsSt p) (bound : ℕ) : List ExprRef → Bool
@@ -173,15 +143,8 @@ def rowsSatB [Fact p.Prime] (rows : Opt.Rows p) (w : ℕ → ZMod p) : Bool :=
 
 theorem rowsSatB_iff [Fact p.Prime] {rows : Opt.Rows p} {w : ℕ → ZMod p} :
     rowsSatB rows w = true ↔ rows.Sat w := by
-  rw [rowsSatB, Bool.and_eq_true, foldRange_and_iff, beq_iff_eq]
-  simp only [Nat.zero_le, true_implies]
-  refine and_congr Iff.rfl ⟨fun h q hq ↦ ?_, fun h j hj ↦ ?_⟩
-  · obtain ⟨j, hj, rfl⟩ := Array.mem_iff_getElem.mp hq
-    have := h j hj
-    rw [Array.getElem?_eq_getElem hj, Option.all_some, holdsB, beq_iff_eq] at this
-    exact this
-  · rw [Array.getElem?_eq_getElem hj, Option.all_some, holdsB, beq_iff_eq]
-    exact h _ (Array.getElem_mem hj)
+  rw [rowsSatB, Bool.and_eq_true, foldRange_and_getElem?_iff, beq_iff_eq]
+  simp only [holdsB, beq_iff_eq, Opt.Rows.Sat, NormalQuadratic.Holds]
 
 /-- `CanonicalOver n`. -/
 def canonicalB [Fact p.Prime] (n : ℕ) (a : Coefficients p) : Bool :=
@@ -198,17 +161,8 @@ def rowsWFB [Fact p.Prime] (rows : Opt.Rows p) : Bool :=
       canonicalB rows.numWires q.A && canonicalB rows.numWires q.B && canonicalB rows.numWires q.C
 
 theorem rowsWFB_iff [Fact p.Prime] {rows : Opt.Rows p} : rowsWFB rows = true ↔ rows.WF := by
-  rw [rowsWFB, Bool.and_eq_true, foldRange_and_iff, decide_eq_true_iff]
-  simp only [Nat.zero_le, true_implies]
-  refine and_congr Iff.rfl ⟨fun h q hq ↦ ?_, fun h j hj ↦ ?_⟩
-  · obtain ⟨j, hj, rfl⟩ := Array.mem_iff_getElem.mp hq
-    have := h j hj
-    simp only [Array.getElem?_eq_getElem hj, Option.all_some, Bool.and_eq_true,
-      canonicalB_iff] at this
-    exact ⟨this.1.1, this.1.2, this.2⟩
-  · simp only [Array.getElem?_eq_getElem hj, Option.all_some, Bool.and_eq_true, canonicalB_iff]
-    have := h _ (Array.getElem_mem hj)
-    exact ⟨⟨this.1, this.2.1⟩, this.2.2⟩
+  rw [rowsWFB, Bool.and_eq_true, foldRange_and_getElem?_iff, decide_eq_true_iff]
+  simp only [Bool.and_eq_true, canonicalB_iff, and_assoc, Opt.Rows.WF]
 
 /-- A run that succeeds is `.ok` of its value. -/
 theorem eq_ok_getD {ε α : Type} [Inhabited α] {e : Except ε α} (h : e.isOk = true) :
@@ -329,9 +283,6 @@ example : [(Test.R1CS.Pipeline.readsPastHeap, 1), (Test.R1CS.Pipeline.readsLater
 example : [(Test.R1CS.Pipeline.readsPastHeap, 1), (Test.R1CS.Pipeline.readsLaterSlot, 1)].all
     fun (prog, n) ↦ !readsAllocatedB (prog.getCircuit n {}) (prog.getHashConsState n {}) n := by
   native_decide
--- S0, `foldIdx_eq`.
-example : Opt.foldIdx #[3, 5, 7] 0 (fun acc a i ↦ acc + a * (i + 1)) =
-    [3, 5, 7].zipIdx.foldl (fun acc (a, i) ↦ acc + a * (i + 1)) 0 := by native_decide
 
 -- S2, `toCs_sound`, `toCs_complete` and `toCs_varsBelow`.
 example : exCircuit.ReadsAllocated exσ 2 ∧ exT.size = exCircuit.numVars 2 ∧
@@ -349,7 +300,7 @@ example : ∀ x ∈ ⦃4, exσ⦄.varSet, (traceStore exT)[x]? =
   · dsimp only
     omega
 
--- S3, `toWg_run?` and `run?_inputs`.
+-- S3, `toWg_run?`.
 example : exCircuit.ReadsAllocated exσ 2 ∧ (exCircuit.toWg exσ 2).run? exX = .ok exValues :=
   ⟨exReads, eq_ok_getD (by native_decide)⟩
 

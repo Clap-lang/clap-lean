@@ -21,9 +21,7 @@ theorem fpMul_sound [Fact p.Prime]
   have hb := hlimb b fun e he ↦ by simp [Gate.args, he]
   have hp := hlimb p' fun e he ↦ by simp [Gate.args, he]
   obtain ⟨-, -, new, hnew, hvals⟩ := (spec_fpMul (Γ := Γ) #[] s w k a b p' σ ha hb hp).of_run hrun
-  simp only [Array.empty_append] at hnew
-  subst hnew
-  have h0 := (forall₂_zero_iff hvals).mp fun r hr ↦ hrows r (Array.mem_def.mpr hr)
+  have h0 := (rowsHold_iff_of_vals hnew hvals).mp hrows
   split_ifs at h0 with hw
   · obtain ⟨hc, hout⟩ := fpMulVals_sound hw h0
     refine ⟨hc, fun t ht ↦ ?_⟩
@@ -53,21 +51,14 @@ theorem fpMul_complete [Fact p.Prime]
   have hb := hlimb b fun e he ↦ by simp [Gate.args, he]
   have hp := hlimb p' fun e he ↦ by simp [Gate.args, he]
   obtain ⟨-, -, new, hnew, hvals⟩ := (spec_fpMul (Γ := Γ) #[] s w k a b p' σ ha hb hp).of_run hrun
-  simp only [Array.empty_append] at hnew
-  subst hnew
   rw [if_pos hF.2.2.2.2.2] at hvals
   rw [gateWitness_fpmul_block] at hslots
-  intro c hc
-  exact (forall₂_zero_iff hvals).mpr (fpMulVals_complete hF hslots) c (Array.mem_def.mp hc)
+  exact (rowsHold_iff_of_vals hnew hvals).mpr (fpMulVals_complete hF hslots)
 
 /-- extends the heap and takes its slots, and its rows read the limbs and the slots. -/
 theorem fpMul_valid (hrun : (ConstraintSystem.fpMul #[] s w k a b p').run σ = ((r, rows, s'), σ')) :
-    MonotonicExt σ σ' ∧ s' = s + ConstraintSystem.gateSlots (.fpmul w k a b p') ∧
-      ((∀ x ∈ Gate.args (.fpmul w k a b p'), x < σ.size) →
-        (∀ c ∈ rows, c < σ'.size) ∧ ∀ c ∈ rows, ∀ x ∈ ⦃c, σ'⦄.varSet,
-          (s ≤ x ∧ x < s + ConstraintSystem.gateSlots (.fpmul w k a b p')) ∨
-            ∃ e ∈ Gate.args (.fpmul w k a b p'), x ∈ ⦃e, σ⦄.varSet) := by
-  obtain ⟨hx, -⟩ := (MonotonicSpec.of_wellFormed wellFormed_fpMul).of_run hrun
+    GateValid σ σ' s s' (.fpmul w k a b p') rows := by
+  obtain ⟨hx, -⟩ := spec_fpMul_ext.of_run hrun
   have hs : s' = s + ConstraintSystem.fpMul.numAllocStep w k := by
     have h := ConstraintSystem.fpMul.numAllocStep_eq (constraints := #[]) (numAlloc := s)
       (width := w) (k := k) (a := a) (b := b) (p' := p') (σ := σ)
@@ -84,18 +75,13 @@ theorem fpMul_valid (hrun : (ConstraintSystem.fpMul #[] s w k a b p').run σ = (
     (hlimb p' fun e he ↦ by simp [Gate.args, he])
     fun i hi ↦ slot_mem_gateVars (by omega)
       (by simp only [ConstraintSystem.gateSlots]; omega)).of_run hrun
-  simp only [Array.empty_append] at hnew
-  subst hnew
-  exact valid_of_varsIn hrows
+  exact valid_of_varsIn hnew hrows
 
 /-- appends its rows to the rows it is given. -/
 theorem fpMul_frame (hrun : (ConstraintSystem.fpMul #[] s w k a b p').run σ = ((r, rows, s'), σ'))
     (cs : Array ExprRef) :
-    (ConstraintSystem.fpMul cs s w k a b p').run σ = ((r, cs ++ rows, s'), σ') := by
-  rw [fpMul_eq_map]
-  simp only [HashConsM.run, StateT.run_map] at hrun ⊢
-  rw [hrun]
-  rfl
+    (ConstraintSystem.fpMul cs s w k a b p').run σ = ((r, cs ++ rows, s'), σ') :=
+  frame_of_eq_map (m := (ConstraintSystem.fpMul · s w k a b p')) fpMul_eq_map hrun cs
 
 /-- From a cache that holds the limbs' values, the witness generator writes the honest witness. -/
 theorem fpMul_witness [Fact p.Prime] {cache : ValueCache p} {val : ExprRef → ZMod p}
@@ -103,9 +89,9 @@ theorem fpMul_witness [Fact p.Prime] {cache : ValueCache p} {val : ExprRef → Z
     (trace : Array (ZMod p)) :
     WitnessGenerator.fpMulUnsafe cache trace w a b p' =
       trace ++ gateWitness (.fpmul w k a b p') val := by
-  have h := fpMulUnsafe_congr (cache' := valCache val (argsEnd (.fpmul w k a b p'))) #[] w a b p'
-    fun e he ↦ by
-      rw [get!_of_getElem? (hc e he), get!_of_getElem? (getElem?_valCache_argsEnd he)]
-  rw [fpMulUnsafe_append, h, gateWitness, WitnessGenerator.gateWitness]
+  rw [fpMulUnsafe_append, fpMulUnsafe_slices, gateWitness_fpmul_block,
+    map_read (v := a) fun e he ↦ hc e (by simp [Gate.args, he]),
+    map_read (v := b) fun e he ↦ hc e (by simp [Gate.args, he]),
+    map_read (v := p') fun e he ↦ hc e (by simp [Gate.args, he])]
 
 end Clap.SoundComplete

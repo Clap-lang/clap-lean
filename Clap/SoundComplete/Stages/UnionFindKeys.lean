@@ -61,28 +61,6 @@ theorem nodeVal_of_eval [Fact p.Prime] {Γ : VarStore p} {σ : HashConsSt p} {w 
 
 /-! ### Values of linear forms and polynomials -/
 
-/-- A form that `isZeroForm` accepts is worth 0. -/
-theorem termsValue_of_isZeroForm (w : ℕ → ZMod p) {a : Coefficients p}
-    (h : Opt.isZeroForm a = true) : termsValue w a = 0 := by
-  unfold Opt.isZeroForm at h
-  split at h
-  · rfl
-  · rename_i k
-    rw [(ZMod.val_eq_zero k).mp (beq_iff_eq.mp h)]
-    simp only [termsValue, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, zero_mul,
-      add_zero]
-  · cases h
-
-/-- `Poly.scale k` multiplies the value by `k`. -/
-theorem termsValue_poly_scale [Fact p.Prime] (f : ℕ × ℕ → ZMod p) (k : ZMod p) (a : Opt.Poly p) :
-    termsValue f (Opt.Poly.scale k a) = k * termsValue f a := by
-  unfold Opt.Poly.scale
-  split
-  · rename_i h
-    rw [(ZMod.val_eq_zero k).mp (beq_iff_eq.mp h), zero_mul]
-    rfl
-  · exact termsValue_map_mul f k _ (fun _ _ ↦ rfl) a
-
 /-- When ONE is 1 the form of `combine` is worth `apply op` of its operands' values. -/
 theorem _root_.Clap.Opt.UnionFind.termsValue_combine [Fact p.Prime] {w : ℕ → ZMod p}
     (h0 : w 0 = 1) {op : BinaryOp} {la lb : Option (Coefficients p)} {a b : ZMod p}
@@ -263,15 +241,8 @@ theorem _root_.Clap.Opt.UnionFind.KeysSound.push [Fact p.Prime] {σ : HashConsSt
 theorem _root_.Clap.Opt.UnionFind.Fixes.walkNode [Fact p.Prime] {w : ℕ → ZMod p}
     {acc : Opt.UnionFind.Keys p × Opt.UnionFind.Subst p} (h : Opt.UnionFind.Fixes w acc.2.forms)
     (σ : HashConsSt p) (one : ZMod p) (r : ℕ) :
-    Opt.UnionFind.Fixes w (Opt.UnionFind.walkNode σ one acc r).2.forms := by
-  obtain ⟨⟨forms, polys, ids, index⟩, θ⟩ := acc
-  unfold Opt.UnionFind.walkNode
-  dsimp only at h ⊢
-  split
-  · exact h
-  · exact h.find _
-  · exact h
-  · exact h
+    Opt.UnionFind.Fixes w (Opt.UnionFind.walkNode σ one acc r).2.forms :=
+  Opt.UnionFind.walkNode_inv (fun _ i h' ↦ h'.find i) h σ one r
 
 /-- Walking the next node keeps `KeysSound` and adds its id when ONE is 1 and `Fixes` holds. -/
 theorem _root_.Clap.Opt.UnionFind.KeysSound.walkNode [Fact p.Prime] {σ : HashConsSt p}
@@ -346,26 +317,6 @@ theorem _root_.Clap.Opt.UnionFind.KeysSound.walkNode [Fact p.Prime] {σ : HashCo
     have hv : nodeVal σ w ids.size = 0 := by rw [nodeVal_eq, hd]
     refine ⟨hk.push (fun f h ↦ by cases h) (fun g h ↦ by cases h) ?_, Array.size_push ..⟩
     simp only [Opt.UnionFind.NodeKey.val, hv, Opt.Cfold.apply, add_zero]
-
-/-- A property of the index that every step of `foldRange lo hi` keeps holds at `max lo hi`. -/
-theorem foldRange_induction_from {β : Type} (P : ℕ → β → Prop) {lo hi : ℕ} {init : β}
-    {f : β → ℕ → β} (h0 : P lo init)
-    (hs : ∀ k acc, lo ≤ k → k < hi → P k acc → P (k + 1) (f acc k)) :
-    P (max lo hi) (Opt.foldRange lo hi init f) := by
-  have key : ∀ d i acc, hi - i = d → lo ≤ i → P i acc →
-      P (max i hi) (Opt.foldRange.go hi f i acc) := by
-    intro d
-    induction d with
-    | zero =>
-      intro i acc hd hli hp
-      rw [Opt.foldRange.go, if_neg (by omega), show max i hi = i by omega]
-      exact hp
-    | succ d ih =>
-      intro i acc hd hli hp
-      rw [Opt.foldRange.go, if_pos (by omega)]
-      have := ih (i + 1) (f acc i) (by omega) (by omega) (hs i acc hli (by omega) hp)
-      rwa [show max (i + 1) hi = max i hi by omega] at this
-  exact key _ lo init rfl le_rfl h0
 
 /-- Walking the nodes below `hi` keeps `KeysSound` and `Fixes` and adds their ids when ONE is 1. -/
 theorem _root_.Clap.Opt.UnionFind.KeysSound.foldRange [Fact p.Prime] {σ : HashConsSt p}

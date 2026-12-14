@@ -124,6 +124,13 @@ theorem zmodIntCast_eq_of_repr [NeZero p] {off : ℕ} {a : ZMod p} {z : ℤ} (hp
 
 /-! ### Carries -/
 
+/-- Carries `c` of `t` in base `2 ^ w` satisfy the carry rows, their range checks and the overflow
+row. -/
+def CarriesHold (w n : ℕ) (t c : ℕ → ZMod p) : Prop :=
+  (∀ i < n - 1, (if i = 0 then t i else t i + c (i - 1)) = 2 ^ w * c i) ∧
+    (∀ i < n - 1, (c i + (n : ZMod p) * 2 ^ (w + 1)).val < 2 ^ (w + Nat.clog 2 n + 2)) ∧
+      t (n - 1) + (if n = 1 then 0 else c (n - 2)) = 0
+
 /-- The bounds of the carry rows, from `n ≤ 2 ^ clog n`. -/
 theorem carry_bounds (n w : ℕ) :
     2 * (n * 2 ^ (w + 1)) ≤ 2 ^ (w + Nat.clog 2 n + 2) ∧
@@ -149,12 +156,10 @@ theorem sum_carry_telescope {n : ℕ} (B : ℤ) (E : ℕ → ℤ) (hn : 0 < n) (
 
 /-- The carry rows give the integer identity `∑ Tᵢ·2^(wi) = 0` on the signed values of `t`. -/
 theorem carry_sum_eq_zero [NeZero p] {n w : ℕ} (hn : 0 < n)
-    (hp : 2 ^ (2 * w + Nat.clog 2 n + 4) ≤ p) (t c : ℕ → ZMod p)
-    (heq : ∀ i < n - 1, (if i = 0 then t i else t i + c (i - 1)) = 2 ^ w * c i)
-    (hrc : ∀ i < n - 1, (c i + (n : ZMod p) * 2 ^ (w + 1)).val < 2 ^ (w + Nat.clog 2 n + 2))
-    (hbase : t (n - 1) + (if n = 1 then 0 else c (n - 2)) = 0) :
+    (hp : 2 ^ (2 * w + Nat.clog 2 n + 4) ≤ p) {t c : ℕ → ZMod p} (hc : CarriesHold w n t c) :
     ∑ i ∈ Finset.range n,
       zmodIntCast (2 ^ (2 * w + Nat.clog 2 n + 3)) (t i) * (2 ^ w : ℤ) ^ i = 0 := by
+  obtain ⟨heq, hrc, hbase⟩ := hc
   obtain ⟨hoff, hT⟩ := carry_bounds n w
   have hoff0 : 0 < n * 2 ^ (w + 1) := Nat.mul_pos hn (by positivity)
   have hp2 : 2 * 2 ^ (2 * w + Nat.clog 2 n + 3) ≤ p := by
@@ -292,11 +297,8 @@ variable [Fact p.Prime]
 theorem card_points {n : ℕ} (hn : n ≤ p) :
     ((Finset.range n).image (fun i : ℕ ↦ (i : ZMod p))).card = n := by
   rw [Finset.card_image_of_injOn, Finset.card_range]
-  intro i hi j hj hij
-  simp only [Finset.coe_range, Set.mem_Iio] at hi hj
-  have := congrArg ZMod.val hij
-  simp only [ZMod.val_natCast] at this
-  rwa [Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)] at this
+  rw [Finset.coe_range]
+  exact (CharP.natCast_injOn_Iio (ZMod p) p).mono (Set.Iio_subset_Iio hn)
 
 /-- Two polynomials of degree below `n ≤ p` that agree at `0, …, n - 1` are equal. -/
 theorem eq_of_eval_range {n : ℕ} (f g : (ZMod p)[X]) (hf : f.degree < n) (hg : g.degree < n)
@@ -344,52 +346,84 @@ theorem coeff_mul_vpoly_le {k : ℕ} {M : ℤ} (hM : 0 ≤ M) (f g : Fin k → �
         Finset.sum_le_sum fun x _ ↦ mul_le_mul (hc f hf _).2 (hc g hg _).2 (hc g hg _).1 hM
     _ = (j + 1) * (M * M) := by simp
 
-/-- The coefficients of the rows' polynomial on limbs below `2 ^ w` lie in `[-T, T)` for
-`T = 2 ^ (2w + clog (2k - 1) + 3)`. -/
-theorem coeff_rows_bound {w k : ℕ} (a b p' q r : Fin k → ℤ) (ha : ∀ i, 0 ≤ a i ∧ a i < 2 ^ w)
-    (hb : ∀ i, 0 ≤ b i ∧ b i < 2 ^ w) (hp' : ∀ i, 0 ≤ p' i ∧ p' i < 2 ^ w)
-    (hq : ∀ i, 0 ≤ q i ∧ q i < 2 ^ w) (hr : ∀ i, 0 ≤ r i ∧ r i < 2 ^ w) {j : ℕ}
-    (hj : j < 2 * k - 1) :
-    -((2 ^ (2 * w + Nat.clog 2 (2 * k - 1) + 3) : ℕ) : ℤ) ≤
-        (vpoly a * vpoly b - vpoly p' * vpoly q - vpoly r).coeff j ∧
-      (vpoly a * vpoly b - vpoly p' * vpoly q - vpoly r).coeff j <
-        ((2 ^ (2 * w + Nat.clog 2 (2 * k - 1) + 3) : ℕ) : ℤ) := by
-  have hB : (1 : ℤ) ≤ 2 ^ w := by exact_mod_cast Nat.one_le_two_pow
+/-- The rows' polynomial `a·b - p'·q - r` over `ℤ` on the values of the limbs. -/
+noncomputable def rowsPolyInt {k : ℕ} (a b p' q r : Fin k → ZMod p) : ℤ[X] :=
+  vpoly (fun i ↦ ((a i).val : ℤ)) * vpoly (fun i ↦ ((b i).val : ℤ)) -
+    vpoly (fun i ↦ ((p' i).val : ℤ)) * vpoly (fun i ↦ ((q i).val : ℤ)) -
+      vpoly fun i ↦ ((r i).val : ℤ)
+
+/-- In `ZMod p` the coefficients of `rowsPolyInt` are those of the rows' polynomial `t`. -/
+theorem intCast_coeff_rowsPolyInt [NeZero p] {k : ℕ} {a b p' q r : Fin k → ZMod p}
+    {t : ℕ → ZMod p} (ht : vpoly (fun j : Fin (2 * k - 1) ↦ t j) =
+      vpoly a * vpoly b - vpoly p' * vpoly q - vpoly r) :
+    ∀ j < 2 * k - 1, (((rowsPolyInt a b p' q r).coeff j : ℤ) : ZMod p) = t j := by
+  intro j hj
+  have hmap : (rowsPolyInt a b p' q r).map (Int.castRingHom (ZMod p)) =
+      vpoly (fun j : Fin (2 * k - 1) ↦ t j) := by
+    rw [ht, rowsPolyInt]
+    simp [map_vpoly]
+  simpa only [coeff_map, coeff_vpoly, dif_pos hj, eq_intCast] using
+    congrArg (fun P ↦ P.coeff j) hmap
+
+/-- The coefficients of `rowsPolyInt` in base `2 ^ w` sum to zero exactly when
+`A·B = P·Q + R`. -/
+theorem sum_rowsPolyInt_eq_zero_iff {w k : ℕ} (hk : 0 < k) (a b p' q r : Fin k → ZMod p) :
+    ∑ j ∈ Finset.range (2 * k - 1), (rowsPolyInt a b p' q r).coeff j * (2 ^ w : ℤ) ^ j = 0 ↔
+      limbsSum w a * limbsSum w b = limbsSum w p' * limbsSum w q + limbsSum w r := by
+  have hdeg : (rowsPolyInt a b p' q r).natDegree < 2 * k - 1 := by
+    by_cases hF0 : rowsPolyInt a b p' q r = 0
+    · rw [hF0, natDegree_zero]
+      omega
+    · exact (natDegree_lt_iff_degree_lt hF0).mpr (degree_rows_lt _ _ _ _ _)
+  rw [← eval_eq_sum_range' hdeg, ← Nat.cast_inj (R := ℤ)]
+  simp only [rowsPolyInt, eval_sub, eval_mul, eval_vpoly]
+  push_cast [limbsSum]
+  constructor <;> intro h <;> linear_combination h
+
+/-- On limbs below `2 ^ w` the coefficients of `rowsPolyInt` are at most
+`(2 ^ w - 1)·((2k - 1)·(2 ^ w - 1) + 1)` in size. -/
+theorem abs_coeff_rowsPolyInt_le {w k : ℕ} {a b p' q r : Fin k → ZMod p}
+    (ha : ∀ i, (a i).val < 2 ^ w) (hb : ∀ i, (b i).val < 2 ^ w) (hp' : ∀ i, (p' i).val < 2 ^ w)
+    (hq : ∀ i, (q i).val < 2 ^ w) (hr : ∀ i, (r i).val < 2 ^ w) :
+    ∀ j < 2 * k - 1, |(rowsPolyInt a b p' q r).coeff j| ≤
+      (2 ^ w - 1) * (((2 * k - 1 : ℕ) : ℤ) * (2 ^ w - 1) + 1) := by
+  intro j hj
+  have hX : (1 : ℤ) ≤ 2 ^ w := by exact_mod_cast Nat.one_le_two_pow
   have hM : (0 : ℤ) ≤ 2 ^ w - 1 := by linarith
-  have hle : ∀ v : Fin k → ℤ, (∀ i, 0 ≤ v i ∧ v i < 2 ^ w) → ∀ i, 0 ≤ v i ∧ v i ≤ 2 ^ w - 1 :=
-    fun v hv i ↦ ⟨(hv i).1, by linarith [(hv i).2]⟩
-  have hN : ((j : ℤ) + 1) * ((2 ^ w - 1) * (2 ^ w - 1)) ≤
-      ((2 ^ (2 * w + Nat.clog 2 (2 * k - 1)) : ℕ) : ℤ) := by
-    have hJ : ((j : ℤ) + 1) ≤ 2 ^ Nat.clog 2 (2 * k - 1) := by
-      exact_mod_cast (show j + 1 ≤ 2 ^ Nat.clog 2 (2 * k - 1) from
-        le_trans (by omega) (Nat.le_pow_clog (by norm_num) _))
-    have hMM : ((2 : ℤ) ^ w - 1) * (2 ^ w - 1) ≤ 2 ^ w * 2 ^ w :=
-      mul_le_mul (sub_le_self _ zero_le_one) (sub_le_self _ zero_le_one) hM (by positivity)
-    calc ((j : ℤ) + 1) * ((2 ^ w - 1) * (2 ^ w - 1))
-        ≤ 2 ^ Nat.clog 2 (2 * k - 1) * (2 ^ w * 2 ^ w) :=
-          mul_le_mul hJ hMM (mul_nonneg hM hM) (by positivity)
-      _ = _ := by push_cast; ring
-  have hR : (2 : ℤ) ^ w - 1 ≤ ((2 ^ (2 * w + Nat.clog 2 (2 * k - 1)) : ℕ) : ℤ) := by
-    have : 2 ^ w ≤ 2 ^ (2 * w + Nat.clog 2 (2 * k - 1)) :=
-      Nat.pow_le_pow_right (by norm_num) (by omega)
-    have : ((2 ^ w : ℕ) : ℤ) ≤ ((2 ^ (2 * w + Nat.clog 2 (2 * k - 1)) : ℕ) : ℤ) := by
-      exact_mod_cast this
-    push_cast at this ⊢
-    linarith
-  have hT : ((2 ^ (2 * w + Nat.clog 2 (2 * k - 1) + 3) : ℕ) : ℤ) =
-      8 * ((2 ^ (2 * w + Nat.clog 2 (2 * k - 1)) : ℕ) : ℤ) := by push_cast; ring
-  have hNpos : (0 : ℤ) < ((2 ^ (2 * w + Nat.clog 2 (2 * k - 1)) : ℕ) : ℤ) := by positivity
-  obtain ⟨h1, h2⟩ := coeff_mul_vpoly_le hM a b (hle a ha) (hle b hb) j
-  obtain ⟨h3, h4⟩ := coeff_mul_vpoly_le hM p' q (hle p' hp') (hle q hq) j
-  have h5 : 0 ≤ (vpoly r).coeff j ∧ (vpoly r).coeff j ≤ 2 ^ w - 1 := by
+  have hle : ∀ v : Fin k → ZMod p, (∀ i, (v i).val < 2 ^ w) →
+      ∀ i, 0 ≤ ((v i).val : ℤ) ∧ ((v i).val : ℤ) ≤ 2 ^ w - 1 := fun v hv i ↦ by
+    have : ((v i).val : ℤ) < 2 ^ w := by exact_mod_cast hv i
+    exact ⟨Int.natCast_nonneg _, by linarith⟩
+  obtain ⟨h1, h2⟩ := coeff_mul_vpoly_le hM _ _ (hle a ha) (hle b hb) j
+  obtain ⟨h3, h4⟩ := coeff_mul_vpoly_le hM _ _ (hle p' hp') (hle q hq) j
+  have h5 : 0 ≤ (vpoly fun i ↦ ((r i).val : ℤ)).coeff j ∧
+      (vpoly fun i ↦ ((r i).val : ℤ)).coeff j ≤ 2 ^ w - 1 := by
     rw [coeff_vpoly]
     split_ifs
     · exact hle r hr _
     · exact ⟨le_rfl, hM⟩
-  rw [coeff_sub, coeff_sub, hT]
-  constructor
-  · linarith [h4.trans hN, h5.2.trans hR]
-  · linarith [h2.trans hN]
+  have hj1 : (j : ℤ) + 1 ≤ ((2 * k - 1 : ℕ) : ℤ) := by exact_mod_cast hj
+  have hjM := mul_le_mul_of_nonneg_right hj1 (mul_nonneg hM hM)
+  rw [rowsPolyInt, coeff_sub, coeff_sub, abs_le]
+  constructor <;> nlinarith
+
+/-- On limbs below `2 ^ w` the coefficients of `rowsPolyInt` are below
+`2 ^ (2w + clog (2k - 1) + 3)` in size. -/
+theorem coeff_rows_bound {w k : ℕ} {a b p' q r : Fin k → ZMod p}
+    (ha : ∀ i, (a i).val < 2 ^ w) (hb : ∀ i, (b i).val < 2 ^ w) (hp' : ∀ i, (p' i).val < 2 ^ w)
+    (hq : ∀ i, (q i).val < 2 ^ w) (hr : ∀ i, (r i).val < 2 ^ w) {j : ℕ} (hj : j < 2 * k - 1) :
+    |(rowsPolyInt a b p' q r).coeff j| <
+      ((2 ^ (2 * w + Nat.clog 2 (2 * k - 1) + 3) : ℕ) : ℤ) := by
+  refine (abs_coeff_rowsPolyInt_le ha hb hp' hq hr j hj).trans_lt ?_
+  have hX : (1 : ℤ) ≤ 2 ^ w := by exact_mod_cast Nat.one_le_two_pow
+  have hC : (1 : ℤ) ≤ 2 ^ Nat.clog 2 (2 * k - 1) := by exact_mod_cast Nat.one_le_two_pow
+  have hN : ((2 * k - 1 : ℕ) : ℤ) ≤ 2 ^ Nat.clog 2 (2 * k - 1) := by
+    exact_mod_cast Nat.le_pow_clog (by norm_num) _
+  have hT : ((2 ^ (2 * w + Nat.clog 2 (2 * k - 1) + 3) : ℕ) : ℤ) =
+      8 * (2 ^ Nat.clog 2 (2 * k - 1) * (2 ^ w * 2 ^ w)) := by push_cast; ring
+  rw [hT]
+  nlinarith [mul_nonneg (sub_nonneg.2 hN) (sq_nonneg ((2 : ℤ) ^ w - 1)),
+    mul_nonneg (zero_le_one.trans hC) (sq_nonneg ((2 : ℤ) ^ w))]
 
 /-- Range-checked limbs whose rows and carries hold satisfy `A·B = P·Q + R`. -/
 theorem mul_eq_of_rows [NeZero p] {w k : ℕ} (hp : 2 ^ (2 * w + Nat.clog 2 (2 * k - 1) + 4) ≤ p)
@@ -407,37 +441,11 @@ theorem mul_eq_of_rows [NeZero p] {w k : ℕ} (hp : 2 ^ (2 * w + Nat.clog 2 (2 *
     calc 2 * 2 ^ (2 * w + Nat.clog 2 (2 * k - 1) + 3)
         = 2 ^ (2 * w + Nat.clog 2 (2 * k - 1) + 4) := by ring
       _ ≤ p := hp
-  let L : (Fin k → ZMod p) → Fin k → ℤ := fun v i ↦ ((v i).val : ℤ)
-  have hL : ∀ v : Fin k → ZMod p, (∀ i, (v i).val < 2 ^ w) → ∀ i, 0 ≤ L v i ∧ L v i < 2 ^ w :=
-    fun v hv i ↦ ⟨Int.natCast_nonneg _, by simp only [L]; exact_mod_cast hv i⟩
-  set F : ℤ[X] := vpoly (L a) * vpoly (L b) - vpoly (L p') * vpoly (L q) - vpoly (L r) with hF
-  have hmap : F.map (Int.castRingHom (ZMod p)) = vpoly (fun j : Fin (2 * k - 1) ↦ t j) := by
-    rw [ht, hF]
-    simp [map_vpoly, L]
-  have hcast : ∀ j < 2 * k - 1,
-      zmodIntCast (2 ^ (2 * w + Nat.clog 2 (2 * k - 1) + 3)) (t j) = F.coeff j := by
-    intro j hj
-    have hj' := congrArg (fun P ↦ P.coeff j) hmap
-    simp only [coeff_map, coeff_vpoly, dif_pos hj, eq_intCast] at hj'
-    obtain ⟨hlo, hhi⟩ := coeff_rows_bound (L a) (L b) (L p') (L q) (L r) (hL a ha) (hL b hb)
-      (hL p' hp') (hL q hq) (hL r hr) hj
-    exact zmodIntCast_eq_of_repr hp2 hj' hlo hhi
-  have hdeg : F.natDegree < 2 * k - 1 := by
-    by_cases hF0 : F = 0
-    · rw [hF0, natDegree_zero]
-      omega
-    · exact (natDegree_lt_iff_degree_lt hF0).mpr (degree_rows_lt _ _ _ _ _)
-  have hsum : ∑ i ∈ Finset.range (2 * k - 1), F.coeff i * (2 ^ w : ℤ) ^ i = 0 := by
-    rw [← hcarry]
-    exact Finset.sum_congr rfl fun j hj ↦ by rw [hcast j (Finset.mem_range.mp hj)]
-  have heval := eval_eq_sum_range' hdeg (2 ^ w : ℤ)
-  rw [hsum] at heval
-  simp only [hF, eval_sub, eval_mul, eval_vpoly, L] at heval
-  have h : ((limbsSum w a * limbsSum w b : ℕ) : ℤ) =
-      ((limbsSum w p' * limbsSum w q + limbsSum w r : ℕ) : ℤ) := by
-    push_cast [limbsSum]
-    linear_combination heval
-  exact Nat.cast_injective h
+  rw [← sum_rowsPolyInt_eq_zero_iff hk, ← hcarry]
+  refine Finset.sum_congr rfl fun j hj ↦ ?_
+  have hj' := Finset.mem_range.mp hj
+  obtain ⟨hlo, hhi⟩ := abs_lt.mp (coeff_rows_bound ha hb hp' hq hr hj')
+  rw [zmodIntCast_eq_of_repr hp2 (intCast_coeff_rowsPolyInt ht j hj') hlo.le hhi]
 
 /-! ### The honest carries -/
 
@@ -503,11 +511,7 @@ theorem abs_carryInt_le {B M : ℤ} {n : ℕ} {F : ℕ → ℤ} (hB : 0 < B) (hM
 
 /-- `2 ^ w` is not zero in `ZMod p` when `2 ^ w < p`. -/
 theorem zmod_two_pow_ne_zero {w : ℕ} (h : 2 ^ w < p) : (2 : ZMod p) ^ w ≠ 0 := by
-  intro h0
-  have hv := congrArg ZMod.val h0
-  have hc : (2 : ZMod p) ^ w = ((2 ^ w : ℕ) : ZMod p) := by norm_cast
-  rw [ZMod.val_zero, hc, ZMod.val_natCast_of_lt h] at hv
-  exact absurd hv (by positivity)
+  exact_mod_cast mt (ZMod.natCast_eq_zero_iff _ _).mp (Nat.not_dvd_of_pos_of_lt (by positivity) h)
 
 section HonestCarries
 
@@ -520,10 +524,7 @@ theorem carry_rows_of_lift {n w : ℕ} (hn : 0 < n) (hp : 2 ^ (w + Nat.clog 2 n 
     (hF : ∀ j < n, |F j| ≤ (2 ^ w - 1) * (n * (2 ^ w - 1) + 1)) (t c : ℕ → ZMod p)
     (ht : ∀ j < n, t j = F j)
     (heq : ∀ i < n - 1, (if i = 0 then t i else t i + c (i - 1)) = 2 ^ w * c i) :
-    (∀ i < n - 1, (c i + (n : ZMod p) * 2 ^ (w + 1)).val < 2 ^ (w + Nat.clog 2 n + 2)) ∧
-      t (n - 1) + (if n = 1 then 0 else c (n - 2)) = 0 := by
-  have hW1 : 1 ≤ 2 ^ (w + Nat.clog 2 n + 2) := Nat.one_le_two_pow
-  haveI : NeZero p := ⟨by omega⟩
+    CarriesHold w n t c := by
   have hwp : 2 ^ w < p :=
     lt_of_lt_of_le (Nat.pow_lt_pow_right (by norm_num) (by omega)) hp
   have h2 := zmod_two_pow_ne_zero hwp
@@ -547,7 +548,7 @@ theorem carry_rows_of_lift {n w : ℕ} (hn : 0 < n) (hp : 2 ^ (w + Nat.clog 2 n 
         ← Int.cast_add, ← mul_carryInt_succ (by omega)] at h
       push_cast at h
       exact (mul_left_cancel₀ h2 h).symm
-  refine ⟨fun i hi ↦ ?_, ?_⟩
+  refine ⟨heq, fun i hi ↦ ?_, ?_⟩
   · have hb := abs_le.mp (hbound i)
     have hclog : (n : ℤ) ≤ 2 ^ Nat.clog 2 n := by exact_mod_cast Nat.le_pow_clog (by norm_num) n
     have hnX : (n : ℤ) * 2 ^ w ≤ 2 ^ Nat.clog 2 n * 2 ^ w :=
@@ -591,56 +592,11 @@ theorem carry_rows_of_divMod {w k : ℕ} (hp : 2 ^ (2 * w + Nat.clog 2 (2 * k - 
     (ht : vpoly (fun j : Fin (2 * k - 1) ↦ t j) =
       vpoly a * vpoly b - vpoly p' * vpoly q - vpoly r)
     (heq : ∀ i < 2 * k - 1 - 1, (if i = 0 then t i else t i + c (i - 1)) = 2 ^ w * c i) :
-    (∀ i < 2 * k - 1 - 1, (c i + ((2 * k - 1 : ℕ) : ZMod p) * 2 ^ (w + 1)).val <
-        2 ^ (w + Nat.clog 2 (2 * k - 1) + 2)) ∧
-      t (2 * k - 1 - 1) + (if 2 * k - 1 = 1 then 0 else c (2 * k - 1 - 2)) = 0 := by
-  have hpos : 1 ≤ 2 ^ (2 * w + Nat.clog 2 (2 * k - 1) + 4) := Nat.one_le_two_pow
-  haveI : NeZero p := ⟨by omega⟩
-  let L : (Fin k → ZMod p) → Fin k → ℤ := fun v i ↦ ((v i).val : ℤ)
-  set F : ℤ[X] := vpoly (L a) * vpoly (L b) - vpoly (L p') * vpoly (L q) - vpoly (L r) with hF
-  have hmap : F.map (Int.castRingHom (ZMod p)) = vpoly (fun j : Fin (2 * k - 1) ↦ t j) := by
-    rw [ht, hF]
-    simp [map_vpoly, L]
-  have ht' : ∀ j < 2 * k - 1, t j = ((F.coeff j : ℤ) : ZMod p) := by
-    intro j hj
-    have hj' := congrArg (fun P ↦ P.coeff j) hmap
-    simp only [coeff_map, coeff_vpoly, dif_pos hj, eq_intCast] at hj'
-    exact hj'.symm
-  have hdeg : F.natDegree < 2 * k - 1 := by
-    by_cases hF0 : F = 0
-    · rw [hF0, natDegree_zero]
-      omega
-    · exact (natDegree_lt_iff_degree_lt hF0).mpr (degree_rows_lt _ _ _ _ _)
-  have hsum : ∑ j ∈ Finset.range (2 * k - 1), F.coeff j * (2 ^ w : ℤ) ^ j = 0 := by
-    rw [← eval_eq_sum_range' hdeg]
-    simp only [hF, eval_sub, eval_mul, eval_vpoly, L]
-    have h : ((limbsSum w a * limbsSum w b : ℕ) : ℤ) =
-        ((limbsSum w p' * limbsSum w q + limbsSum w r : ℕ) : ℤ) := by rw [hdiv]
-    push_cast [limbsSum] at h
-    linear_combination h
-  have hX : (1 : ℤ) ≤ 2 ^ w := by exact_mod_cast Nat.one_le_two_pow
-  have hM : (0 : ℤ) ≤ 2 ^ w - 1 := by linarith
-  have hle : ∀ v : Fin k → ZMod p, (∀ i, (v i).val < 2 ^ w) →
-      ∀ i, 0 ≤ L v i ∧ L v i ≤ 2 ^ w - 1 := fun v hv i ↦ by
-    have : ((v i).val : ℤ) < 2 ^ w := by exact_mod_cast hv i
-    exact ⟨Int.natCast_nonneg _, by simp only [L]; linarith⟩
-  have hbound : ∀ j < 2 * k - 1,
-      |F.coeff j| ≤ (2 ^ w - 1) * (((2 * k - 1 : ℕ) : ℤ) * (2 ^ w - 1) + 1) := by
-    intro j hj
-    obtain ⟨h1, h2⟩ := coeff_mul_vpoly_le hM (L a) (L b) (hle a ha) (hle b hb) j
-    obtain ⟨h3, h4⟩ := coeff_mul_vpoly_le hM (L p') (L q) (hle p' hp') (hle q hq) j
-    have h5 : 0 ≤ (vpoly (L r)).coeff j ∧ (vpoly (L r)).coeff j ≤ 2 ^ w - 1 := by
-      rw [coeff_vpoly]
-      split_ifs
-      · exact hle r hr _
-      · exact ⟨le_rfl, hM⟩
-    have hj1 : (j : ℤ) + 1 ≤ ((2 * k - 1 : ℕ) : ℤ) := by exact_mod_cast hj
-    have hjM := mul_le_mul_of_nonneg_right hj1 (mul_nonneg hM hM)
-    rw [hF, coeff_sub, coeff_sub, abs_le]
-    constructor <;> nlinarith
-  exact carry_rows_of_lift (by omega)
-    ((Nat.pow_le_pow_right (by norm_num) (by omega)).trans hp) (fun j ↦ F.coeff j) hsum hbound t c
-    ht' heq
+    CarriesHold w (2 * k - 1) t c :=
+  carry_rows_of_lift (by omega) ((Nat.pow_le_pow_right (by norm_num) (by omega)).trans hp)
+    (rowsPolyInt a b p' q r).coeff ((sum_rowsPolyInt_eq_zero_iff hk a b p' q r).mpr hdiv)
+    (abs_coeff_rowsPolyInt_le ha hb hp' hq hr) t c
+    (fun j hj ↦ (intCast_coeff_rowsPolyInt ht j hj).symm) heq
 
 end HonestCarries
 

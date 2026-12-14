@@ -1,5 +1,4 @@
 import Clap.SoundComplete.Gates.Basic
-import Std.Do
 
 /-! Specs of `HashConsM` runs, which only extend the heap. -/
 
@@ -87,6 +86,25 @@ theorem MonotonicSpec.mapM {f : α → HashConsM p β} {P : HashConsSt p → α 
       fun σ₂ rs hx₂ hrs ↦ ?_
     exact .pure (.cons (hR r x _ _ hx₂ hr) hrs)
 
+/-- A spec of the `mapM` of a vector's list is a spec of the vector's `mapM`. -/
+theorem MonotonicSpec.vector_mapM {n : ℕ} {f : α → HashConsM p β} {v : Vector α n}
+    {σ : HashConsSt p} {Q : HashConsSt p → List β → Prop}
+    (h : MonotonicSpec (v.toList.mapM f) σ Q) :
+    MonotonicSpec (v.mapM f) σ fun σ' rs ↦ Q σ' rs.toList := by
+  have e : Vector.toArray <$> v.mapM f = List.toArray <$> v.toList.mapM f := by
+    rw [Vector.toArray_mapM, Array.mapM_eq_mapM_toList]
+    rfl
+  have e' : (Vector.toArray ((v.mapM f).run σ).1, ((v.mapM f).run σ).2) =
+      (List.toArray ((v.toList.mapM f).run σ).1, ((v.toList.mapM f).run σ).2) :=
+    congrArg (fun m : HashConsM p (Array β) ↦ m.run σ) e
+  obtain ⟨h₁, h₂⟩ := Prod.mk.inj e'
+  have h₃ : ((v.mapM f).run σ).1.toList = ((v.toList.mapM f).run σ).1 := by
+    rw [Vector.toList, h₁]
+  refine ⟨h₂ ▸ h.1, ?_⟩
+  show Q ((v.mapM f).run σ).2 ((v.mapM f).run σ).1.toList
+  rw [h₂, h₃]
+  exact h.2
+
 /-- A `foldrM` whose steps keep an invariant keeps it, given stable facts about the elements. -/
 theorem MonotonicSpec.foldrM {f : α → β → HashConsM p β} {P : HashConsSt p → α → Prop}
     (I : HashConsSt p → List α → β → Prop) (hP : ∀ x, Monotonic (P · x))
@@ -149,6 +167,17 @@ theorem spec_mkVar (Γ : VarStore p) (i : ℕ) (σ : HashConsSt p) :
     getResult_lt_getHashConsState_size_mkVar]
   exact evalRec_v Expr.deref_mkVar_eq_some
 
+/-- `evalRec` of a binary node applies its operation to the values of its operands. -/
+theorem evalRec_binOp {e : Expr p} {l r : ExprRef} {op : BinaryOp}
+    (h : *ₑe = some (.binary_op l r op)) :
+    Expr.evalRec Γ e =
+      (match op with | .add => (· + ·) | .sub => (· - ·) | .mul => (· * ·)) <$>
+        Expr.evalRec Γ ⦃l, e.σ⦄ <*> Expr.evalRec Γ ⦃r, e.σ⦄ := by
+  cases op
+  · exact evalRec_eq_of_deref_eq_some_add h
+  · exact evalRec_eq_of_deref_eq_some_sub h
+  · exact evalRec_eq_of_deref_eq_some_mul h
+
 /-- The value of a binary node from its operands' values. -/
 theorem eval_binary {σ σ' : HashConsSt p} {a b r : ExprRef} {op : BinaryOp}
     {va vb : Option (ZMod p)} (ha : HasVal Γ σ a va) (hb : HasVal Γ σ b vb) (hx : MonotonicExt σ σ')
@@ -159,10 +188,7 @@ theorem eval_binary {σ σ' : HashConsSt p} {a b r : ExprRef} {op : BinaryOp}
   have ha' := ha.mono hx
   have hb' := hb.mono hx
   rw [← ha'.2, ← hb'.2, eval_eq_evalRec (e := ⦃a, σ'⦄) ha'.1, eval_eq_evalRec (e := ⦃b, σ'⦄) hb'.1]
-  cases op
-  · exact evalRec_eq_of_deref_eq_some_add hd
-  · exact evalRec_eq_of_deref_eq_some_sub hd
-  · exact evalRec_eq_of_deref_eq_some_mul hd
+  exact evalRec_binOp hd
 
 theorem spec_mkAdd {σ : HashConsSt p} {a b : ExprRef} {va vb : Option (ZMod p)}
     (ha : HasVal Γ σ a va) (hb : HasVal Γ σ b vb) :
@@ -267,25 +293,5 @@ macro "heap_mono" : tactic => `(tactic| first
   | (refine HasVal.mono (by with_reducible assumption) ?_; heap_chain)
   | (refine VarsIn.mono (by with_reducible assumption) ?_; heap_chain)
   | (refine MonotonicExt.lt_size ?_ (by with_reducible assumption); heap_chain))
-
-/-! ### The specs as `Std.Do` triples -/
-
-section StdDo
-
-open Std.Do
-
-/-- A spec is a `Std.Do` triple whose precondition fixes the start heap. -/
-theorem MonotonicSpec.iff_triple {α : Type} {m : HashConsM p α} {σ₀ : HashConsSt p}
-    {Q : HashConsSt p → α → Prop} :
-    MonotonicSpec m σ₀ Q ↔
-      Triple m (fun σ ↦ ⌜σ = σ₀⌝) (⇓ a σ' => ⌜MonotonicExt σ₀ σ' ∧ Q σ' a⌝) := by
-  constructor
-  · intro h σ hσ
-    cases hσ
-    exact h
-  · intro h
-    exact h σ₀ rfl
-
-end StdDo
 
 end Clap.SoundComplete

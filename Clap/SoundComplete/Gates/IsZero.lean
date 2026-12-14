@@ -33,10 +33,10 @@ theorem spec_isZero {Γ : VarStore p} (cs : Array ExprRef) (n : ℕ) {e : ExprRe
   refine (spec_mkMul (by heap_mono) (by heap_mono)).bind fun σ₇ c2 hx₇ hc2 ↦ ?_
   exact .pure ⟨rfl, by heap_mono, #[c1, c2], rfl, .cons (by heap_mono) (.cons hc2 .nil)⟩
 
-/-- isZero's rows read only the variables of its input and slots `n` and `n + 1`. -/
+/-- isZero's output and rows read only the variables of its input and slots `n` and `n + 1`. -/
 theorem spec_isZero_vars (cs : Array ExprRef) (n : ℕ) {e : ExprRef} {S : Set ℕ}
     (σ : HashConsSt p) (he : VarsIn σ e S) (hn : n ∈ S) (hn1 : n + 1 ∈ S) :
-    MonotonicSpec (isZero cs n e) σ fun σ' res ↦
+    MonotonicSpec (isZero cs n e) σ fun σ' res ↦ VarsIn σ' res.1 S ∧
       ∃ new : Array ExprRef, res.2.1 = cs ++ new ∧ ∀ c ∈ new, VarsIn σ' c S := by
   unfold isZero
   refine (spec_mkVar_vars hn σ).bind fun σ₁ inv hx₁ hinv ↦ ?_
@@ -46,7 +46,7 @@ theorem spec_isZero_vars (cs : Array ExprRef) (n : ℕ) {e : ExprRef} {S : Set �
   refine (spec_mkSub_vars (by heap_mono) hm).bind fun σ₅ d hx₅ hd ↦ ?_
   refine (spec_mkSub_vars hd (by heap_mono)).bind fun σ₆ c1 hx₆ hc1 ↦ ?_
   refine (spec_mkMul_vars (by heap_mono) (by heap_mono)).bind fun σ₇ c2 hx₇ hc2 ↦ ?_
-  refine .pure ⟨#[c1, c2], rfl, fun c hc ↦ ?_⟩
+  refine .pure ⟨by heap_mono, #[c1, c2], rfl, fun c hc ↦ ?_⟩
   rcases (by simpa using hc : c = c1 ∨ c = c2) with rfl | rfl <;> heap_mono
 
 /-- If the operand has value `val e` and the rows hold then slot `s + 1` holds whether it is 0. -/
@@ -56,9 +56,7 @@ theorem isZero_sound [Fact p.Prime]
   intro hop hrows
   have he := hop e (by simp [Gate.args])
   obtain ⟨-, -, -, new, hnew, hvals⟩ := (spec_isZero #[] s σ he).of_run hrun
-  simp only [Array.empty_append] at hnew
-  subst hnew
-  have h0 := (forall₂_zero_iff hvals).mp fun r hr ↦ hrows r (Array.mem_def.mpr hr)
+  have h0 := (rowsHold_iff_of_vals hnew hvals).mp hrows
   simp only [isZeroVals, List.mem_cons, forall_eq_or_imp, List.not_mem_nil, false_imp_iff,
     implies_true, and_true] at h0
   obtain ⟨h1, h2⟩ := h0
@@ -79,13 +77,10 @@ theorem isZero_complete [Fact p.Prime]
   intro hop _ hslots
   have he := hop e (by simp [Gate.args])
   obtain ⟨-, -, -, new, hnew, hvals⟩ := (spec_isZero #[] s σ he).of_run hrun
-  simp only [Array.empty_append] at hnew
-  subst hnew
   rw [gateWitness_isZero] at hslots
   have hi : Γ[s]? = some (val e)⁻¹ := by simpa using hslots 0 (by simp)
   have ho : Γ[s + 1]? = some (if val e = 0 then 1 else 0) := by simpa using hslots 1 (by simp)
-  intro c hc
-  refine (forall₂_zero_iff hvals).mpr ?_ c (Array.mem_def.mp hc)
+  refine (rowsHold_iff_of_vals hnew hvals).mpr ?_
   by_cases hx : val e = 0 <;> simp [isZeroVals, hi, ho, hx]
 
 /-- isZero extends the heap and moves the counter by two, with no hypothesis. -/
@@ -102,30 +97,21 @@ theorem spec_isZero_numAlloc (cs : Array ExprRef) (n : ℕ) (e : ExprRef) (σ : 
 
 /-- extends the heap and takes two slots, and its rows read the operand and them. -/
 theorem isZero_valid (hrun : (ConstraintSystem.isZero #[] s e).run σ = ((o, rows, s'), σ')) :
-    MonotonicExt σ σ' ∧ s' = s + ConstraintSystem.gateSlots (.isZero e) ∧
-      ((∀ x ∈ Gate.args (.isZero e), x < σ.size) →
-        (∀ c ∈ rows, c < σ'.size) ∧ ∀ c ∈ rows, ∀ x ∈ ⦃c, σ'⦄.varSet,
-          (s ≤ x ∧ x < s + ConstraintSystem.gateSlots (.isZero e)) ∨
-            ∃ a ∈ Gate.args (.isZero e), x ∈ ⦃a, σ⦄.varSet) := by
+    GateValid σ σ' s s' (.isZero e) rows := by
   obtain ⟨hx, hs⟩ := (spec_isZero_numAlloc #[] s e σ).of_run hrun
   refine ⟨hx, hs, fun hrefs ↦ ?_⟩
   have he : VarsIn σ e (GateVars σ s (.isZero e)) := varsIn_operand
     (by simp [Gate.args]) (hrefs e (by simp [Gate.args]))
-  obtain ⟨-, new, hnew, hrows⟩ := (spec_isZero_vars #[] s σ he
+  obtain ⟨-, -, new, hnew, hrows⟩ := (spec_isZero_vars #[] s σ he
     (slot_mem_gateVars le_rfl (by simp [gateSlots, isZero.numAllocStep]))
     (slot_mem_gateVars (by omega) (by simp [gateSlots, isZero.numAllocStep]))).of_run hrun
-  simp only [Array.empty_append] at hnew
-  subst hnew
-  exact valid_of_varsIn hrows
+  exact valid_of_varsIn hnew hrows
 
 /-- appends its rows to the rows it is given. -/
 theorem isZero_frame (hrun : (ConstraintSystem.isZero #[] s e).run σ = ((o, rows, s'), σ'))
     (cs : Array ExprRef) :
-    (ConstraintSystem.isZero cs s e).run σ = ((o, cs ++ rows, s'), σ') := by
-  rw [isZero_eq_map]
-  simp only [HashConsM.run, StateT.run_map] at hrun ⊢
-  rw [hrun]
-  rfl
+    (ConstraintSystem.isZero cs s e).run σ = ((o, cs ++ rows, s'), σ') :=
+  frame_of_eq_map (m := (ConstraintSystem.isZero · s e)) isZero_eq_map hrun cs
 
 /-- From a cache that holds the operand's value, the witness generator writes the honest witness. -/
 theorem isZero_witness [Fact p.Prime] {cache : ValueCache p} {val : ExprRef → ZMod p}

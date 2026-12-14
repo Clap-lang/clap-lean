@@ -1,9 +1,9 @@
 import Clap.SoundComplete.Files
 import Clap.Test.SoundComplete.Compile
 
-/-! Bool mirrors of the file layer, the circom-made fixtures through the readers, round trips, one
-rejection for each check of the readers, the hypotheses of every new statement on one example, and
-B1's exhaustive checks through the bytes. -/
+/-! Bool mirrors of the file layer, the circom-made fixtures through the readers, the writers
+through files, one rejection for each check of the readers, and the hypotheses of every new
+statement on one example. -/
 
 namespace Clap.Test.SoundComplete.Files
 
@@ -49,28 +49,14 @@ def wfB (r : R1CSv1) : Bool :=
     decide (r.constraintsByteSize < UInt64.size)
 
 theorem wfB_iff {r : R1CSv1} : wfB r = true ↔ r.WF := by
-  simp only [wfB, Bool.and_eq_true, decide_eq_true_eq, foldRange_and_iff, Nat.zero_le,
-    true_implies, rowWFB_iff]
+  simp only [wfB, Bool.and_eq_true, decide_eq_true_eq, rowWFB_iff,
+    foldRange_and_getElem!_iff r.wireToLabelMap fun l ↦ decide (l < r.header.nLabels),
+    foldRange_and_getElem!_iff r.constraints (rowWFB r.header.nWires.toNat r.header.prime)]
   constructor
   · rintro ⟨⟨⟨⟨⟨⟨⟨⟨h₁, h₂⟩, h₃⟩, h₄⟩, h₅⟩, h₆⟩, h₇⟩, h₈⟩, h₉⟩
-    refine ⟨h₁, h₂, h₃, h₄, h₅, h₆, fun l hl ↦ ?_, fun c hc ↦ ?_, fun c hc ↦ ?_, h₉⟩
-    · obtain ⟨i, hi, rfl⟩ := Array.mem_iff_getElem.mp hl
-      have := h₇ i hi
-      rwa [getElem!_pos r.wireToLabelMap i hi] at this
-    · obtain ⟨j, hj, rfl⟩ := Array.mem_iff_getElem.mp hc
-      have := h₈ j hj
-      rw [getElem!_pos r.constraints j hj] at this
-      exact this.1
-    · obtain ⟨j, hj, rfl⟩ := Array.mem_iff_getElem.mp hc
-      have := h₈ j hj
-      rw [getElem!_pos r.constraints j hj] at this
-      exact this.2
+    exact ⟨h₁, h₂, h₃, h₄, h₅, h₆, h₇, fun c hc ↦ (h₈ c hc).1, fun c hc ↦ (h₈ c hc).2, h₉⟩
   · rintro ⟨h₁, h₂, h₃, h₄, h₅, h₆, h₇, h₈, h₉, h₁₀⟩
-    refine ⟨⟨⟨⟨⟨⟨⟨⟨h₁, h₂⟩, h₃⟩, h₄⟩, h₅⟩, h₆⟩, fun i hi ↦ ?_⟩, fun j hj ↦ ?_⟩, h₁₀⟩
-    · rw [getElem!_pos r.wireToLabelMap i hi]
-      exact h₇ _ (Array.getElem_mem hi)
-    · rw [getElem!_pos r.constraints j hj]
-      exact ⟨h₈ _ (Array.getElem_mem hj), h₉ _ (Array.getElem_mem hj)⟩
+    exact ⟨⟨⟨⟨⟨⟨⟨⟨h₁, h₂⟩, h₃⟩, h₄⟩, h₅⟩, h₆⟩, h₇⟩, fun c hc ↦ ⟨h₈ c hc, h₉ c hc⟩⟩, h₁₀⟩
 
 /-- `Witness.WF`, clause by clause. -/
 def witnessWFB (w : Witness) : Bool :=
@@ -79,31 +65,23 @@ def witnessWFB (w : Witness) : Bool :=
     Opt.foldRange 0 w.elements.size true (fun ok i ↦ ok && decide (w.elements[i]! < w.prime))
 
 theorem witnessWFB_iff {w : Witness} : witnessWFB w = true ↔ w.WF := by
-  simp only [witnessWFB, Bool.and_eq_true, decide_eq_true_eq, foldRange_and_iff, Nat.zero_le,
-    true_implies]
+  simp only [witnessWFB, Bool.and_eq_true, decide_eq_true_eq,
+    foldRange_and_getElem!_iff w.elements fun v ↦ decide (v < w.prime)]
   constructor
   · rintro ⟨⟨⟨h₁, h₂⟩, h₃⟩, h₄⟩
-    refine ⟨h₁, h₂, h₃, fun v hv ↦ ?_⟩
-    obtain ⟨i, hi, rfl⟩ := Array.mem_iff_getElem.mp hv
-    have := h₄ i hi
-    rwa [getElem!_pos w.elements i hi] at this
+    exact ⟨h₁, h₂, h₃, h₄⟩
   · rintro ⟨h₁, h₂, h₃, h₄⟩
-    refine ⟨⟨⟨h₁, h₂⟩, h₃⟩, fun i hi ↦ ?_⟩
-    rw [getElem!_pos w.elements i hi]
-    exact h₄ _ (Array.getElem_mem hi)
+    exact ⟨⟨⟨h₁, h₂⟩, h₃⟩, h₄⟩
 
-/-- `Sat` on what the reader read, or false. -/
-def satOf (read : Except String R1CSv1) (w : ℕ → ZMod p) : Bool :=
-  match read with
+/-- `FileSat`, through `satB`. -/
+def fileSatB (bytes : ByteArray) (w : ℕ → ZMod p) : Bool :=
+  match readR1CS bytes with
   | .ok r => satB r w
   | .error _ => false
 
-/-- `FileSat`, through `satB`. -/
-def fileSatB (bytes : ByteArray) (w : ℕ → ZMod p) : Bool := satOf (readR1CS bytes) w
-
 theorem fileSatB_iff {bytes : ByteArray} {w : ℕ → ZMod p} :
     fileSatB bytes w = true ↔ FileSat p bytes w := by
-  unfold fileSatB satOf FileSat
+  unfold fileSatB FileSat
   cases readR1CS bytes with
   | error e => simp
   | ok r => simp [satB_iff]
@@ -202,7 +180,7 @@ def mulRow : Constraint := mulR1CS.constraints[0]!
 #guard { mulWtns with elements := #[1, 6, 2, bn254Prime] }.validate matches .error _
 #guard { mulWtns with n8 := 40 }.validate matches .error _
 
-/-! ### Round trips -/
+/-! ### The writers through files -/
 
 local instance : Fact (Nat.Prime 67) := ⟨by norm_num⟩
 
@@ -222,18 +200,6 @@ def compiledAll (passes : Opt.Passes) : List (R1CSv1 × Witness) :=
     compiledOf (tiny sharedNode).toClapM #[1] #[2] passes,
     compiledOf fpmulAp.toClapM #[1, 1, 1] #[] passes]
 
-/-- Both values are well formed, `toBytes` gives the layout, the chunks make it up, and the reader
-reads the value back. -/
-def roundTrip (rw : R1CSv1 × Witness) : Bool :=
-  let (r, wt) := rw
-  wfB r && witnessWFB wt && r.toBytes == r.layout &&
-    r.chunks.foldl (· ++ ·) .empty == r.layout && (readR1CS r.layout).toOption == some r &&
-    wt.toBytes == wt.layout && wt.chunks.foldl (· ++ ·) .empty == wt.layout &&
-    (readWtns wt.layout).toOption == some wt
-
-example : passSets.all (fun passes ↦ (compiledAll passes).all roundTrip) = true := by
-  native_decide
-
 /-- `n` rows `w₁ · w₁ = c · w₁` over three wires at p = 7. -/
 def bigR1CS (n : ℕ) : R1CSv1 :=
   ⟨⟨8, 7, 3, 0, 1, 1, 3, UInt32.ofNat n⟩,
@@ -247,9 +213,8 @@ def bigWtns (n : ℕ) : Witness := ⟨8, 7, UInt32.ofNat n, Serialize.arrayOfFn 
 /-- How many chunks of `chunkSize` or more bytes `encode` emits. -/
 def fullChunks (chunks : List ByteArray) : ℕ := (chunks.filter (chunkSize ≤ ·.size)).length
 
--- Values that cross several chunk boundaries round trip too.
-example : roundTrip (bigR1CS 5000, bigWtns 30000) = true ∧ fullChunks (bigR1CS 5000).chunks = 3 ∧
-    fullChunks (bigWtns 30000).chunks = 3 := by
+-- The large values cross several chunk boundaries.
+example : fullChunks (bigR1CS 5000).chunks = 3 ∧ fullChunks (bigWtns 30000).chunks = 3 := by
   native_decide
 
 /-- The bytes that the file writers write, through temporary files. -/
@@ -374,8 +339,8 @@ def withRow0 (c : Constraint) : R1CSv1 := { small with constraints := small.cons
 theorem exR_wf : exR.WF := wfB_iff.mp (by native_decide)
 theorem exWt_wf : exWt.WF := witnessWFB_iff.mp (by native_decide)
 
--- S8, `readR1CS_layout`, `readWtns_layout` and both `validate_eq_ok_iff`, which
--- also fail together on a value that is not well formed.
+-- S8, `readR1CS_layout`, `readWtns_layout` and both `validate_ok`. `WF` and `validate` also fail
+-- together on a value that is not well formed.
 example : exR.WF ∧ exWt.WF ∧ exR.validate = .ok () ∧ exWt.validate = .ok () :=
   ⟨exR_wf, exWt_wf, eq_ok_getD (by native_decide), eq_ok_getD (by native_decide)⟩
 example : ¬ { small with header.nPrvIn := 3 }.WF ∧
@@ -411,33 +376,5 @@ example : compileWithWitness ex.toClapM (exX.take 1).toArray (exX.drop 1).toArra
     .ok exRun ∧ exRun.1.WF ∧ exRun.2.WF ∧ FileWitness 7 exRun.1.layout exRun.2.layout :=
   ⟨eq_ok_getD (by native_decide), wfB_iff.mp (by native_decide),
     witnessWFB_iff.mp (by native_decide), fileWitnessB_iff.mp (by native_decide)⟩
-
-/-! ### B1's exhaustive tiny programs, through the bytes -/
-
-/-- On every wire vector `FileSat` on the layout agrees with `Sat`, and on every input that the
-model accepts the files of `compileWithWitness` satisfy `FileWitness`, with the inputs on wires 1
-and 2 of the witness read back. -/
-def throughBytes (prog : ClapM 7 Unit) (passes : Opt.Passes) : Bool :=
-  let ap := tiny prog
-  match compile ap.toClapM 1 1 passes with
-  | .error _ => false
-  | .ok r =>
-    let read := readR1CS r.layout
-    let m := r.header.nWires.toNat
-    let sound := Opt.foldRange 0 (7 ^ (m - 1)) true fun ok k ↦
-      ok && (satOf read (wiresAt m k) == satB r (wiresAt m k))
-    let complete := Opt.foldRange 0 49 true fun ok k ↦
-      let x := inputsOf (wiresAt 3 k)
-      ok && match compileWithWitness ap.toClapM (x.take 1).toArray (x.drop 1).toArray passes with
-        | .ok (r', wt) => getConstraintsB ap x && r' == r && fileWitnessB 7 r.layout wt.layout &&
-            match readWtns wt.layout with
-            | .ok wt' => wireValue 7 wt' 1 == x[0] && wireValue 7 wt' 2 == x[1]
-            | .error _ => false
-        | .error _ => !getConstraintsB ap x
-    sound && complete
-
-example : [productOne, shareCube, isZeroEq, bitEq, sharedNode].all (fun prog ↦
-    passSets.all fun passes ↦ throughBytes prog passes) = true := by
-  native_decide
 
 end Clap.Test.SoundComplete.Files

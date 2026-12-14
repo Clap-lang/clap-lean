@@ -33,36 +33,13 @@ theorem getElem?_foldl_setTrue {α : Type} (key : α → ℕ) (g : Array Bool �
 theorem getElem?_foldRange_setTrue (lo hi : ℕ) (used : Array Bool) (k : ℕ) :
     (Opt.foldRange lo hi used fun used i ↦ used.setIfInBounds i true)[k]? =
       used[k]?.map (· || decide (lo ≤ k ∧ k < hi)) := by
-  have key : ∀ n i (u : Array Bool), hi - i = n →
-      (Opt.foldRange.go hi (fun used i ↦ used.setIfInBounds i true) i u)[k]? =
-        u[k]?.map (· || decide (i ≤ k ∧ k < hi)) := by
-    intro n
-    induction n with
-    | zero =>
-      intro i u hn
-      rw [Opt.foldRange.go, if_neg (by omega)]
-      have h : ¬(i ≤ k ∧ k < hi) := by omega
-      simp only [h, decide_false, Bool.or_false, Option.map_id_fun', id_eq]
-    | succ n ih =>
-      intro i u hn
-      rw [Opt.foldRange.go, if_pos (by omega), ih (i + 1) _ (by omega),
-        Array.getElem?_setIfInBounds]
-      by_cases hik : i = k
-      · subst hik
-        have hi' : i < hi := by omega
-        by_cases hk : i < u.size
-        · rw [if_pos rfl, if_pos hk, Array.getElem?_eq_getElem hk]
-          simp only [Option.map_some, Bool.true_or, decide_eq_true (And.intro (Nat.le_refl i) hi'),
-            Bool.or_true]
-        · rw [if_pos rfl, if_neg hk, Array.getElem?_eq_none (Nat.le_of_not_lt hk)]
-          rfl
-      · rw [if_neg hik]
-        have h : decide (i + 1 ≤ k ∧ k < hi) = decide (i ≤ k ∧ k < hi) := by
-          rw [Bool.eq_iff_iff]
-          simp only [decide_eq_true_eq]
-          omega
-        rw [h]
-  exact key _ lo used rfl
+  rw [Opt.foldRange_eq, getElem?_foldl_setTrue id (fun used i ↦ used.setIfInBounds i true)
+    fun _ _ ↦ rfl]
+  have h : (List.range' lo (hi - lo)).any (id · == k) = decide (lo ≤ k ∧ k < hi) := by
+    simp only [List.any_eq, List.mem_range'_1, id_eq, beq_iff_eq, exists_eq_right,
+      decide_eq_decide]
+    omega
+  rw [h]
 
 /-- Marking the wires of each row in turn marks the wires of every row and keeps the rest. -/
 theorem getElem?_foldIdx_mark (rowsArr : Array (NormalQuadratic p)) (init : Array Bool)
@@ -82,58 +59,6 @@ theorem getElem?_foldIdx_mark (rowsArr : Array (NormalQuadratic p)) (init : Arra
         List.any_cons, List.any_nil, Bool.or_false]
   rw [h, List.take_of_length_le (by simp only [Array.length_toList, Std.le_refl]),
     Array.any_toList]
-
-/-! ### The indices of the true entries -/
-
-/-- `trueIndices U` lists the indices below `n` where `P` holds when `U` reads `P` below `n`. -/
-theorem _root_.Clap.Opt.toList_trueIndices {n : ℕ} {P : ℕ → Bool} (U : Array Bool)
-    (hU : ∀ k, U[k]? = if k < n then some (P k) else none) :
-    (Opt.trueIndices U).toList = (List.range n).filter P := by
-  have hs : U.size = n := by
-    rcases Nat.lt_trichotomy U.size n with h | h | h
-    · have := hU U.size
-      rw [Array.getElem?_eq_none (le_refl _), if_pos h] at this
-      cases this
-    · exact h
-    · have := hU n
-      rw [Array.getElem?_eq_getElem h, if_neg (lt_irrefl n)] at this
-      cases this
-  have h := Opt.foldIdx_induction (as := U) (init := (#[] : Array ℕ))
-    (f := fun out b i ↦ if b then out.push i else out)
-    (fun i out ↦ out.toList = (List.range i).filter P) rfl fun i hi out hw ↦ by
-      have hPi : U[i] = P i := by
-        have := hU i
-        rw [Array.getElem?_eq_getElem hi, if_pos (hs ▸ hi)] at this
-        exact Option.some.inj this
-      rw [List.range_succ, List.filter_append]
-      by_cases hp : P i <;> simp only [hPi, hp, ↓reduceIte, Array.toList_push, hw,
-        List.filter_cons_of_pos, List.filter_nil, Bool.false_eq_true, not_false_eq_true,
-        List.filter_cons_of_neg, List.append_nil]
-  rw [Opt.trueIndices, h, hs]
-
-/-- `trueIndices U` lists in order the indices of the true entries of `U`. -/
-theorem _root_.Clap.Opt.toList_trueIndices_self (U : Array Bool) :
-    (Opt.trueIndices U).toList = (List.range U.size).filter (U[·]?.getD false) :=
-  Opt.toList_trueIndices U fun k ↦ by
-    split_ifs with hk
-    · rw [Array.getElem?_eq_getElem hk, Option.getD_some]
-    · exact Array.getElem?_eq_none (Nat.le_of_not_lt hk)
-
-/-- An index is in `trueIndices U` exactly when its entry is true. -/
-theorem _root_.Clap.Opt.mem_trueIndices {U : Array Bool} {j : ℕ} :
-    j ∈ Opt.trueIndices U ↔ U[j]? = some true := by
-  rw [← Array.mem_toList_iff, Opt.toList_trueIndices_self, List.mem_filter, List.mem_range]
-  by_cases hj : j < U.size
-  · rw [Array.getElem?_eq_getElem hj, Option.getD_some, Option.some_inj]
-    exact and_iff_right hj
-  · rw [Array.getElem?_eq_none (Nat.le_of_not_lt hj)]
-    exact iff_of_false (fun h ↦ hj h.1) nofun
-
-/-- `trueIndices U` has at most one index per entry of `U`. -/
-theorem _root_.Clap.Opt.size_trueIndices_le {U : Array Bool} :
-    (Opt.trueIndices U).size ≤ U.size := by
-  rw [← Array.length_toList, Opt.toList_trueIndices_self]
-  exact (List.length_filter_le ..).trans (List.length_range ..).le
 
 /-! ### The kept wires -/
 
@@ -215,17 +140,6 @@ theorem _root_.Clap.Opt.Compact.mem_kept_of_mem_row {rows : Opt.Rows p} {q : Nor
     beq_iff_eq]
   exact Or.inr ⟨q, hq, t, ht, rfl⟩
 
-/-- In well formed rows every wire of every row is below `numWires`. -/
-theorem _root_.Clap.Opt.Rows.WF.lt_numWires [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF)
-    {q : NormalQuadratic p} (hq : q ∈ rows.rows) {t : ℕ × ZMod p}
-    (ht : t ∈ q.A ++ q.B ++ q.C) : t.1 < rows.numWires := by
-  obtain ⟨hA, hB, hC⟩ := hwf.2 q hq
-  rcases List.mem_append.mp ht with ht | ht
-  · rcases List.mem_append.mp ht with ht | ht
-    · exact (hA.2 t ht).1
-    · exact (hB.2 t ht).1
-  · exact (hC.2 t ht).1
-
 /-- In well formed rows every wire of every row is at some index of `kept`. -/
 theorem _root_.Clap.Opt.Compact.exists_kept_of_mem_row [Fact p.Prime] {rows : Opt.Rows p}
     (hwf : rows.WF) {q : NormalQuadratic p} (hq : q ∈ rows.rows) {t : ℕ × ZMod p}
@@ -289,6 +203,13 @@ theorem evalCoeffs_map_wire [Fact p.Prime] (w : ℕ → ZMod p) (f : ℕ → ℕ
   | (i, v) :: a => by
     simp only [List.map_cons, evalCoeffs, evalCoeffs_map_wire w f a, Function.comp_apply]
 
+/-- A row with its wires renamed by `f` holds under `w` exactly when it holds under `w ∘ f`. -/
+theorem holds_map_wire [Fact p.Prime] (q : NormalQuadratic p) (w : ℕ → ZMod p) (f : ℕ → ℕ) :
+    NormalQuadratic.Holds ⟨q.A.map fun t ↦ (f t.1, t.2), q.B.map fun t ↦ (f t.1, t.2),
+      q.C.map fun t ↦ (f t.1, t.2)⟩ w ↔ q.Holds (w ∘ f) := by
+  unfold NormalQuadratic.Holds
+  rw [evalCoeffs_map_wire, evalCoeffs_map_wire, evalCoeffs_map_wire]
+
 /-! ### The record's fields -/
 
 /-- On well formed rows a witness of the output gives one of the input through `embed`. -/
@@ -306,13 +227,7 @@ theorem _root_.Clap.Opt.Compact.sound [Fact p.Prime] {rows : Opt.Rows p} (hwf : 
       intro t ht
       obtain ⟨j, hj, hjt⟩ := Opt.Compact.exists_kept_of_mem_row hwf hq ht
       rw [← hjt, Opt.Compact.embed_kept hj, Function.comp_apply, hf j hj]
-    unfold NormalQuadratic.Holds at hq' ⊢
-    dsimp only at hq'
-    rw [evalCoeffs_map_wire, evalCoeffs_map_wire, evalCoeffs_map_wire] at hq'
-    rw [evalCoeffs_congr fun t ht ↦ key t (List.mem_append_left _ (List.mem_append_left _ ht)),
-      evalCoeffs_congr fun t ht ↦ key t (List.mem_append_left _ (List.mem_append_right _ ht)),
-      evalCoeffs_congr fun t ht ↦ key t (List.mem_append_right _ ht)]
-    exact hq'
+    exact (holds_congr key).mpr ((holds_map_wire q w f).mp hq')
 
 /-- On well formed rows a witness of the input gives one of the output through the wire map. -/
 theorem _root_.Clap.Opt.Compact.complete [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF) :
@@ -333,14 +248,7 @@ theorem _root_.Clap.Opt.Compact.complete [Fact p.Prime] {rows : Opt.Rows p} (hwf
       rw [← hjt, Function.comp_apply, Function.comp_apply, hf j hj, hwire,
         Array.getElem?_eq_getElem hj]
       rfl
-    have hq := h.2 q hq
-    unfold NormalQuadratic.Holds at hq ⊢
-    dsimp only
-    rw [evalCoeffs_map_wire, evalCoeffs_map_wire, evalCoeffs_map_wire,
-      evalCoeffs_congr fun t ht ↦ key t (List.mem_append_left _ (List.mem_append_left _ ht)),
-      evalCoeffs_congr fun t ht ↦ key t (List.mem_append_left _ (List.mem_append_right _ ht)),
-      evalCoeffs_congr fun t ht ↦ key t (List.mem_append_right _ ht)]
-    exact hq
+    exact (holds_map_wire q _ f).mpr ((holds_congr key).mpr (h.2 q hq))
 
 /-- When the inputs fit, `embed` keeps ONE and the inputs. -/
 theorem _root_.Clap.Opt.Compact.back_inputs {rows : Opt.Rows p}

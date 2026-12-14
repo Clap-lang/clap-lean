@@ -1,4 +1,5 @@
 import Clap.SoundComplete.Files
+import Clap.SoundComplete.Program.Layout
 import Clap.SoundComplete.Program.Conversions
 
 /-! From a program's `convertsM` to its R1CS. The model statement of a program, the bridge that
@@ -52,9 +53,6 @@ theorem Onto.shaped {ι : Type} {ap : AllocatedProgram p} {enc : ι → List (ZM
 
 /-- The input vector that holds an encoding of the right length. -/
 def inputOf {n : ℕ} (l : List (ZMod p)) (h : l.length = n) : Vector (ZMod p) n := ⟨l.toArray, h⟩
-
-theorem toList_inputOf {n : ℕ} (l : List (ZMod p)) (h : l.length = n) : (inputOf l h).toList = l :=
-  rfl
 
 theorem getElem?_inputOf {n : ℕ} (l : List (ZMod p)) (h : l.length = n) (i : ℕ) :
     (inputOf l h)[i]? = l[i]? := by
@@ -117,14 +115,6 @@ theorem r1cs_sound_shaped (hm : ap.Models enc Spec) (hshape : ap.Shaped enc)
   rw [Vector.toList_ofFn] at hv
   exact ⟨v, hv, r1cs_sound hm hc hn hw hv⟩
 
-/-- Completeness, C1. A value that meets the spec has a witness that carries its encoding. -/
-theorem r1cs_complete_exists (hm : ap.Models enc Spec)
-    (hc : compile ap.toClapM nPub nPrv passes = .ok r) (hn : nPub + nPrv = ap.numAlloc) {v : ι}
-    (hv : Spec v) (hlen : (enc v).length = ap.numAlloc) :
-    ∃ w : ℕ → ZMod p, r.Sat w ∧ ∀ i (hi : i < (enc v).length), w (i + 1) = (enc v)[i] := by
-  obtain ⟨w, hw, hwx⟩ := compile_complete_exists hn hc ((hm (inputOf _ hlen) v rfl).mpr hv)
-  exact ⟨w, hw, fun i hi ↦ hwx ⟨i, hlen ▸ hi⟩⟩
-
 /-- Completeness, C3. On the encoding of a value that meets the spec, split at `nPub`,
 `compileWithWitness` gives the R1CS of `compile` and a witness of it that carries the encoding. -/
 theorem r1cs_complete (hm : ap.Models enc Spec) (hc : compile ap.toClapM nPub nPrv passes = .ok r)
@@ -138,17 +128,6 @@ theorem r1cs_complete (hm : ap.Models enc Spec) (hc : compile ap.toClapM nPub nP
   refine ⟨wt, ?_, hsat, fun i hi ↦ hin ⟨i, hlen ▸ hi⟩⟩
   rw [← toArray_take_inputOf _ hlen, ← toArray_drop_inputOf _ hlen (by omega)]
   exact h
-
-/-- The witness generator succeeds, with the R1CS of `compile`, exactly on the values that meet
-the spec. -/
-theorem r1cs_witness_iff (hm : ap.Models enc Spec)
-    (hc : compile ap.toClapM nPub nPrv passes = .ok r) (hn : nPub + nPrv = ap.numAlloc) {v : ι}
-    (hlen : (enc v).length = ap.numAlloc) :
-    (∃ wt, compileWithWitness ap.toClapM ((enc v).take nPub).toArray
-      ((enc v).drop nPub).toArray passes = .ok (r, wt)) ↔ Spec v := by
-  rw [← toArray_take_inputOf _ hlen, ← toArray_drop_inputOf _ hlen (by omega),
-    compileWithWitness_ok_iff hn hc]
-  exact hm (inputOf _ hlen) v rfl
 
 /-- The verifier's view, backwards. The R1CS accepts the public part of a value that meets the
 spec. -/

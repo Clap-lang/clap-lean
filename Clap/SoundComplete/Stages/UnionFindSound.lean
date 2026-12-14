@@ -1,4 +1,5 @@
-import Clap.SoundComplete.Stages.FreeRows
+import Clap.SoundComplete.Stages.Lowering
+import Clap.SoundComplete.Stages.Forms
 import Clap.SoundComplete.Gates.Witness
 
 /-! Rows under the substitution of `unionFind`, its invariant, and the facts that make it sound. -/
@@ -11,13 +12,9 @@ variable {p : ℕ}
 
 /-! ### The value of a substituted form -/
 
-/-- When `g (i, c)` is worth `c * G i` for each term, `a.flatMap g` is worth `a` under `G`. -/
-theorem termsValue_flatMap (f : ℕ → ZMod p) (g : ℕ × ZMod p → Coefficients p) (G : ℕ → ZMod p)
-    (hg : ∀ i c, termsValue f (g (i, c)) = c * G i) :
-    ∀ a : Coefficients p, termsValue f (a.flatMap g) = termsValue G a
-  | [] => rfl
-  | (i, c) :: a => by
-    rw [List.flatMap_cons, termsValue_append, termsValue_cons, hg, termsValue_flatMap f g G hg a]
+/-- The form `[(i, 1)]` of wire `i` alone is worth `w i`. -/
+theorem evalCoeffs_wire [Fact p.Prime] (w : ℕ → ZMod p) (i : ℕ) : evalCoeffs w [(i, 1)] = w i := by
+  simp only [evalCoeffs, one_mul, add_zero]
 
 /-- `substCoeffs G a` is worth `a` with each wire `i` at the value of `G i`. -/
 theorem _root_.Clap.Opt.UnionFind.termsValue_substCoeffs [Fact p.Prime] (f : ℕ → ZMod p)
@@ -59,17 +56,6 @@ theorem _root_.Clap.Opt.UnionFind.holds_row_iff [Fact p.Prime] (θ : Opt.UnionFi
 
 /-! ### The wires of a form -/
 
-/-- Each wire of `canonical a` is a wire of `a`. -/
-theorem fst_mem_of_mem_canonical [Fact p.Prime] {a : Coefficients p} {t : ℕ × ZMod p}
-    (ht : t ∈ Opt.canonical a) : ∃ s ∈ a, s.1 = t.1 := by
-  by_contra hn
-  have hne : ∀ s ∈ a, s.1 ≠ t.1 := fun s hs e ↦ hn ⟨s, hs, e⟩
-  have h1 := termsValue_update (fun _ ↦ (0 : ZMod p)) (1 : ZMod p) (v := t.1) (c := t.2)
-    (sortedCoeffs_canonical a) ht
-  rw [termsValue_canonical, termsValue_canonical, termsValue_update_of_not_mem _ _ hne,
-    termsValue_update_of_not_mem _ _ hne, mul_one] at h1
-  exact ne_zero_of_mem_canonical t ht (by simpa only [left_eq_add] using h1)
-
 /-- When `G` of each wire of `a` is over wires below `N`, so is `substCoeffs G a`. -/
 theorem _root_.Clap.Opt.UnionFind.lt_of_mem_substCoeffs [Fact p.Prime] {N : ℕ}
     {G : ℕ → Coefficients p} {a : Coefficients p} (h : ∀ s ∈ a, ∀ u ∈ G s.1, u.1 < N)
@@ -82,31 +68,158 @@ theorem _root_.Clap.Opt.UnionFind.lt_of_mem_substCoeffs [Fact p.Prime] {N : ℕ}
   obtain ⟨⟨j, d⟩, hv, rfl⟩ := List.mem_map.mp hsu
   exact h _ hu (j, d) hv
 
-/-! ### Loops -/
+/-! ### Steps that keep a property of the forms -/
 
-/-- A property that every step of `foldl` over `l` keeps holds at its end. -/
-theorem foldl_inv {α β : Type} (Q : β → Prop) (f : β → α → β) :
-    ∀ (l : List α) (b : β), (∀ b, ∀ a ∈ l, Q b → Q (f b a)) → Q b → Q (l.foldl f b)
-  | [], _, _, hb => hb
-  | a :: l, b, hf, hb => foldl_inv Q f l (f b a)
-    (fun b' a' ha' ↦ hf b' a' (List.mem_cons_of_mem _ ha')) (hf b a List.mem_cons_self hb)
+/-- Writing at `v` a form with `Q` at `v` keeps `Q` of each form at its wire. -/
+theorem forall_join_set! {Q : ℕ → Coefficients p → Prop} {forms : Array (Option (Coefficients p))}
+    (h : ∀ i f, forms[i]?.join = some f → Q i f) {v : ℕ} {f : Coefficients p} (hf : Q v f) :
+    ∀ i g, (forms.set! v (some f))[i]?.join = some g → Q i g := by
+  intro i g hg
+  rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds] at hg
+  split at hg
+  · rename_i hvi
+    subst hvi
+    split at hg
+    · obtain rfl := Option.some.inj hg
+      exact hf
+    · cases hg
+  · exact h i g hg
 
-/-- A property that every step of `foldRange lo hi` keeps holds at its end. -/
-theorem foldRange_inv {β : Type} (Q : β → Prop) {lo hi : ℕ} {init : β} {f : β → ℕ → β}
-    (h0 : Q init) (hs : ∀ k acc, k < hi → Q acc → Q (f acc k)) :
-    Q (Opt.foldRange lo hi init f) := by
-  have key : ∀ d i acc, hi - i = d → Q acc → Q (Opt.foldRange.go hi f i acc) := by
-    intro d
-    induction d with
-    | zero =>
-      intro i acc hd hq
-      rw [Opt.foldRange.go, if_neg (by omega)]
-      exact hq
-    | succ d ih =>
-      intro i acc hd hq
-      rw [Opt.foldRange.go, if_pos (by omega)]
-      exact ih (i + 1) _ (by omega) (hs i acc (by omega) hq)
-  exact key _ lo init rfl h0
+/-- `solve` keeps `θ` or solves `d` for a wire of `d` past the inputs. -/
+theorem _root_.Clap.Opt.UnionFind.Subst.solve_cases [Fact p.Prime] (θ : Opt.UnionFind.Subst p)
+    (k cap : ℕ) (uses : Array ℕ) (d : Coefficients p) :
+    (θ.solve k cap uses d).1 = θ ∨ ∃ v c, (v, c) ∈ d ∧ k < v ∧ (θ.solve k cap uses d).1 =
+      ⟨θ.forms.set! v (some (Opt.scaled (-Opt.inv c) (d.filter (·.1 != v))))⟩ := by
+  unfold Opt.UnionFind.Subst.solve
+  split
+  · exact .inl rfl
+  · dsimp only
+    split
+    · exact .inl rfl
+    · rename_i v c hvc
+      obtain ⟨hmem, hk⟩ := List.foldlRecOn
+        (motive := fun best : Option (ℕ × ZMod p) ↦ ∀ x, best = some x → x ∈ d ∧ k < x.1) d _
+        (fun x hx ↦ by cases hx) (fun best hb t ht ↦ by
+          rcases t with ⟨i, c⟩
+          dsimp only
+          intro x hx
+          split at hx
+          · rename_i hcond
+            simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
+            split at hx
+            · split at hx
+              · obtain rfl := Option.some.inj hx
+                exact ⟨ht, hcond.1⟩
+              · exact hb x hx
+            · obtain rfl := Option.some.inj hx
+              exact ⟨ht, hcond.1⟩
+          · exact hb x hx) (v, c) hvc
+      exact .inr ⟨v, c, hmem, hk, rfl⟩
+
+section
+
+variable [Fact p.Prime] {P : Array (Option (Coefficients p)) → Prop}
+
+/-- `find.go` keeps a property of the forms that rewriting a form keeps. -/
+theorem _root_.Clap.Opt.UnionFind.Subst.find_go_inv (one : ZMod p)
+    (hstep : ∀ forms v f, P forms → forms[v]?.join = some f →
+      P (forms.set! v (some (Opt.UnionFind.substCoeffs (fun j ↦ (forms[j]?.join).getD [(j, one)])
+        f)))) :
+    ∀ (fuel : ℕ) (forms : Array (Option (Coefficients p))) (stack : List (ℕ × Bool)),
+      P forms → P (Opt.UnionFind.Subst.find.go one forms stack fuel)
+  | 0, forms, _, h => by
+    rw [Opt.UnionFind.Subst.find.go.eq_1]
+    exact h
+  | fuel + 1, forms, [], h => by
+    rw [Opt.UnionFind.Subst.find.go.eq_2]
+    exact h
+  | fuel + 1, forms, (v, ready) :: rest, h => by
+    rw [Opt.UnionFind.Subst.find.go.eq_3]
+    split
+    · exact Opt.UnionFind.Subst.find_go_inv one hstep fuel _ _ h
+    · rename_i f hf
+      split
+      · exact Opt.UnionFind.Subst.find_go_inv one hstep fuel _ _ (hstep forms v f h hf)
+      · dsimp only
+        split <;> exact Opt.UnionFind.Subst.find_go_inv one hstep fuel _ _ h
+
+/-- `find` keeps a property of the forms that `find.go` keeps. -/
+theorem _root_.Clap.Opt.UnionFind.Subst.find_inv
+    (hgo : ∀ fuel forms stack, P forms → P (Opt.UnionFind.Subst.find.go 1 forms stack fuel))
+    {θ : Opt.UnionFind.Subst p} (h : P θ.forms) (i : ℕ) : P (θ.find i).forms := by
+  unfold Opt.UnionFind.Subst.find
+  split
+  · split
+    · exact hgo _ _ _ h
+    · exact h
+  · exact h
+
+/-- `walkNode` keeps a property of the forms that `find` keeps. -/
+theorem _root_.Clap.Opt.UnionFind.walkNode_inv
+    (hfind : ∀ (θ : Opt.UnionFind.Subst p) i, P θ.forms → P (θ.find i).forms)
+    {acc : Opt.UnionFind.Keys p × Opt.UnionFind.Subst p} (h : P acc.2.forms) (σ : HashConsSt p)
+    (one : ZMod p) (r : ℕ) : P (Opt.UnionFind.walkNode σ one acc r).2.forms := by
+  obtain ⟨⟨forms, polys, ids, index⟩, θ⟩ := acc
+  unfold Opt.UnionFind.walkNode
+  dsimp only at h ⊢
+  split
+  · exact h
+  · exact hfind _ _ h
+  · exact h
+  · exact h
+
+/-- `addAll` keeps a property of the forms that `union` keeps on each equality. -/
+theorem _root_.Clap.Opt.UnionFind.addAll_inv {k : ℕ} {acc : Opt.UnionFind.Subst p × Bool}
+    (h : P acc.1.forms) {eqs : Array (Coefficients p)}
+    (hu : ∀ (θ : Opt.UnionFind.Subst p) e, e ∈ eqs → P θ.forms → P (θ.union k 1 #[] e).1.forms) :
+    P (Opt.UnionFind.addAll k acc eqs).1.forms := by
+  unfold Opt.UnionFind.addAll
+  refine foldIdx_inv (fun acc' : Opt.UnionFind.Subst p × Bool ↦ P acc'.1.forms) h
+    fun i hi acc' ha ↦ ?_
+  obtain ⟨θ, changed⟩ := acc'
+  dsimp only at ha ⊢
+  have hu' := hu θ eqs[i] (Array.getElem_mem hi) ha
+  rcases hr : θ.union k 1 #[] eqs[i] with ⟨θ', r⟩
+  rw [hr] at hu'
+  exact hu'
+
+/-- `sweep` keeps a property of the forms that `visit` keeps on each row. -/
+theorem _root_.Clap.Opt.UnionFind.sweep_inv {rows : Opt.Rows p} {cap : ℕ} {uses : Array ℕ}
+    (hv : ∀ (θ : Opt.UnionFind.Subst p) q, q ∈ rows.rows → P θ.forms →
+      P (Opt.UnionFind.visit rows.numInputs cap uses θ q).1.forms)
+    {θ : Opt.UnionFind.Subst p} (h : P θ.forms) (seen : Array (Option (List ℕ))) :
+    P (Opt.UnionFind.sweep rows cap uses θ seen).1.forms := by
+  unfold Opt.UnionFind.sweep
+  refine foldIdx_inv (fun acc : Opt.UnionFind.Subst p × Array (Option (List ℕ)) × Bool ↦
+      P acc.1.forms) h fun i hi acc ha ↦ ?_
+  obtain ⟨θ, seen, changed⟩ := acc
+  dsimp only at ha ⊢
+  repeat' split
+  all_goals first
+    | exact ha
+    | exact hv _ _ (Array.getElem_mem hi) ha
+
+/-- `build.go` keeps a property of the forms that `gateSweep`, `sweep` and `flatten` keep. -/
+theorem _root_.Clap.Opt.UnionFind.build_go_inv {circuit : Circuit} {σ : HashConsSt p}
+    {rows : Opt.Rows p} (hg : ∀ θ : Opt.UnionFind.Subst p, P θ.forms →
+      P (Opt.UnionFind.gateSweep circuit σ rows.numInputs θ).1.forms)
+    (hs : ∀ cap uses (θ : Opt.UnionFind.Subst p) seen, P θ.forms →
+      P (Opt.UnionFind.sweep rows cap uses θ seen).1.forms)
+    (hf : ∀ θ : Opt.UnionFind.Subst p, P θ.forms → P θ.flatten.forms) (uses : Array ℕ) :
+    ∀ (n : ℕ) (θ : Opt.UnionFind.Subst p) (eqs elims : Array (Option (List ℕ))),
+      P θ.forms → P (Opt.UnionFind.build.go circuit σ rows uses n θ eqs elims).forms
+  | 0, θ, _, _, h => by
+    rw [Opt.UnionFind.build.go.eq_1]
+    exact hf θ h
+  | n + 1, θ, eqs, elims, h => by
+    rw [Opt.UnionFind.build.go.eq_2]
+    have h' := hs Opt.UnionFind.cap uses _ elims (hs 1 #[] _ eqs (hg θ h))
+    dsimp only
+    split
+    · exact Opt.UnionFind.build_go_inv hg hs hf uses n _ _ _ h'
+    · exact hf _ h'
+
+end
 
 /-! ### The substitution's invariant -/
 
@@ -121,28 +234,18 @@ structure _root_.Clap.Opt.UnionFind.Inv (k N : ℕ) (forms : Array (Option (Coef
 /-- Writing a form over wires below `N` at a wire past the inputs keeps the invariant. -/
 theorem _root_.Clap.Opt.UnionFind.Inv.set {k N : ℕ} {forms : Array (Option (Coefficients p))}
     (h : Opt.UnionFind.Inv k N forms) {v : ℕ} (hv : k < v) {f : Coefficients p}
-    (hf : ∀ t ∈ f, t.1 < N) : Opt.UnionFind.Inv k N (forms.set! v (some f)) := by
-  have hne : ∀ i : ℕ, v ≠ i → (forms.set! v (some f))[i]? = forms[i]? := by
-    intro i hvi
-    rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds, if_neg hvi]
-  have hself : (forms.set! v (some f))[v]?.join = some f ∨
-      (forms.set! v (some f))[v]? = forms[v]? := by
-    rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds, if_pos rfl]
-    by_cases hs : v < forms.size
-    · exact .inl (by rw [if_pos hs, Option.join_some])
-    · exact .inr (by rw [if_neg hs, Array.getElem?_eq_none (by omega)])
-  refine ⟨fun i hi ↦ ?_, fun i g hg t ht ↦ ?_⟩
-  · rw [hne i (by omega), h.inputs i hi]
-  · by_cases hvi : v = i
-    · subst hvi
-      rcases hself with he | he
-      · rw [he] at hg
-        obtain rfl := Option.some.inj hg
-        exact hf t ht
-      · rw [he] at hg
-        exact h.lt v g hg t ht
-    · rw [hne i hvi] at hg
-      exact h.lt i g hg t ht
+    (hf : ∀ t ∈ f, t.1 < N) : Opt.UnionFind.Inv k N (forms.set! v (some f)) :=
+  ⟨fun i hi ↦ by
+    rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_ne (by omega), h.inputs i hi],
+    forall_join_set! h.lt hf⟩
+
+/-- Under `Inv`, the form of wire `j`, or `j` itself when it has none, has wires below `N`. -/
+theorem _root_.Clap.Opt.UnionFind.Inv.lt_of_mem_getD {k N j : ℕ} {one : ZMod p}
+    {forms : Array (Option (Coefficients p))} (h : Opt.UnionFind.Inv k N forms) (hj : j < N) :
+    ∀ u ∈ (forms[j]?.join).getD [(j, one)], u.1 < N := by
+  cases hf : forms[j]?.join with
+  | none => simpa using hj
+  | some f => exact h.lt j f hf
 
 /-- Under the invariant, `θ.coeffs a` is over wires below `N` when `a` is. -/
 theorem _root_.Clap.Opt.UnionFind.lt_of_mem_coeffs [Fact p.Prime] {k N : ℕ}
@@ -150,15 +253,8 @@ theorem _root_.Clap.Opt.UnionFind.lt_of_mem_coeffs [Fact p.Prime] {k N : ℕ}
     (ha : ∀ t ∈ a, t.1 < N) {t : ℕ × ZMod p} (ht : t ∈ θ.coeffs a) : t.1 < N := by
   unfold Opt.UnionFind.Subst.coeffs at ht
   split at ht
-  · refine Opt.UnionFind.lt_of_mem_substCoeffs (fun s hs u hu ↦ ?_) ht
-    cases hf : θ.form? s.1 with
-    | none =>
-      rw [hf, Option.getD_none, List.mem_singleton] at hu
-      rw [hu]
-      exact ha s hs
-    | some f =>
-      rw [hf, Option.getD_some] at hu
-      exact hθ.lt _ f hf u hu
+  · exact Opt.UnionFind.lt_of_mem_substCoeffs
+      (fun s hs u hu ↦ hθ.lt_of_mem_getD (ha s hs) u hu) ht
   · obtain ⟨s, hs, e⟩ := fst_mem_of_mem_canonical ht
     exact e ▸ ha s hs
 
@@ -166,46 +262,19 @@ theorem _root_.Clap.Opt.UnionFind.lt_of_mem_coeffs [Fact p.Prime] {k N : ℕ}
 theorem _root_.Clap.Opt.UnionFind.Inv.find_go [Fact p.Prime] {k N : ℕ} (one : ZMod p) :
     ∀ (fuel : ℕ) (forms : Array (Option (Coefficients p))) (stack : List (ℕ × Bool)),
       Opt.UnionFind.Inv k N forms →
-        Opt.UnionFind.Inv k N (Opt.UnionFind.Subst.find.go one forms stack fuel)
-  | 0, forms, _, h => by
-    rw [Opt.UnionFind.Subst.find.go.eq_1]
-    exact h
-  | fuel + 1, forms, [], h => by
-    rw [Opt.UnionFind.Subst.find.go.eq_2]
-    exact h
-  | fuel + 1, forms, (v, ready) :: rest, h => by
-    rw [Opt.UnionFind.Subst.find.go.eq_3]
-    split
-    · exact Opt.UnionFind.Inv.find_go one fuel _ _ h
-    · rename_i f hf
-      split
-      · refine Opt.UnionFind.Inv.find_go one fuel _ _ (h.set ?_ fun t ht ↦ ?_)
-        · by_contra hle
-          rw [h.inputs v (by omega)] at hf
-          cases hf
-        · refine Opt.UnionFind.lt_of_mem_substCoeffs (fun s hs u hu ↦ ?_) ht
-          cases hj : forms[s.1]?.join with
-          | none =>
-            rw [hj, Option.getD_none, List.mem_singleton] at hu
-            rw [hu]
-            exact h.lt v f hf s hs
-          | some g =>
-            rw [hj, Option.getD_some] at hu
-            exact h.lt _ g hj u hu
-      · dsimp only
-        split
-        · exact Opt.UnionFind.Inv.find_go one fuel _ _ h
-        · exact Opt.UnionFind.Inv.find_go one fuel _ _ h
+        Opt.UnionFind.Inv k N (Opt.UnionFind.Subst.find.go one forms stack fuel) :=
+  Opt.UnionFind.Subst.find_go_inv one fun forms v f h hf ↦ by
+    refine h.set ?_ fun t ht ↦ ?_
+    · by_contra hle
+      rw [h.inputs v (by omega)] at hf
+      cases hf
+    · exact Opt.UnionFind.lt_of_mem_substCoeffs
+        (fun s hs u hu ↦ h.lt_of_mem_getD (h.lt v f hf s hs) u hu) ht
 
 /-- `find` keeps the invariant. -/
 theorem _root_.Clap.Opt.UnionFind.Inv.find [Fact p.Prime] {k N : ℕ} {θ : Opt.UnionFind.Subst p}
-    (h : Opt.UnionFind.Inv k N θ.forms) (i : ℕ) : Opt.UnionFind.Inv k N (θ.find i).forms := by
-  unfold Opt.UnionFind.Subst.find
-  split
-  · split
-    · exact Opt.UnionFind.Inv.find_go 1 _ _ _ h
-    · exact h
-  · exact h
+    (h : Opt.UnionFind.Inv k N θ.forms) (i : ℕ) : Opt.UnionFind.Inv k N (θ.find i).forms :=
+  Opt.UnionFind.Subst.find_inv (Opt.UnionFind.Inv.find_go 1) h i
 
 /-- `resolveCoeffs` keeps the invariant, and its form is over wires below `N` when `a` is. -/
 theorem _root_.Clap.Opt.UnionFind.Inv.resolveCoeffs [Fact p.Prime] {k N : ℕ}
@@ -214,44 +283,18 @@ theorem _root_.Clap.Opt.UnionFind.Inv.resolveCoeffs [Fact p.Prime] {k N : ℕ}
       ((∀ t ∈ a, t.1 < N) → ∀ t ∈ (θ.resolveCoeffs a).1, t.1 < N) := by
   unfold Opt.UnionFind.Subst.resolveCoeffs
   dsimp only
-  have hθ := foldl_inv (fun θ' : Opt.UnionFind.Subst p ↦ Opt.UnionFind.Inv k N θ'.forms) _ a θ
-    (fun θ' t _ h' ↦ h'.find t.1) h
+  have hθ := List.foldlRecOn
+    (motive := fun θ' : Opt.UnionFind.Subst p ↦ Opt.UnionFind.Inv k N θ'.forms) a _ h
+    fun θ' h' t _ ↦ h'.find t.1
   exact ⟨hθ, fun ha t ht ↦ Opt.UnionFind.lt_of_mem_coeffs hθ ha ht⟩
 
 /-- `solve` keeps the invariant when `d` is over wires below `N`. -/
 theorem _root_.Clap.Opt.UnionFind.Inv.solve [Fact p.Prime] {k N : ℕ} {θ : Opt.UnionFind.Subst p}
     (h : Opt.UnionFind.Inv k N θ.forms) (cap : ℕ) (uses : Array ℕ) {d : Coefficients p}
     (hd : ∀ t ∈ d, t.1 < N) : Opt.UnionFind.Inv k N (θ.solve k cap uses d).1.forms := by
-  unfold Opt.UnionFind.Subst.solve
-  split
+  rcases θ.solve_cases k cap uses d with he | ⟨v, c, -, hk, he⟩ <;> rw [he]
   · exact h
-  · dsimp only
-    split
-    · exact h
-    · rename_i v c hvc
-      obtain ⟨hmem, hk⟩ := foldl_inv
-        (fun best : Option (ℕ × ZMod p) ↦ ∀ x, best = some x → x ∈ d ∧ k < x.1) _ d none
-        (fun best t ht hb ↦ by
-          rcases t with ⟨i, c⟩
-          dsimp only
-          intro x hx
-          split at hx
-          · rename_i hcond
-            simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
-            split at hx
-            · split at hx
-              · obtain rfl := Option.some.inj hx
-                exact ⟨ht, hcond.1⟩
-              · exact hb x hx
-            · obtain rfl := Option.some.inj hx
-              exact ⟨ht, hcond.1⟩
-          · exact hb x hx)
-        (fun x hx ↦ by cases hx) (v, c) hvc
-      refine h.set hk fun t ht ↦ ?_
-      unfold Opt.scaled at ht
-      dsimp only at ht
-      obtain ⟨⟨i, c'⟩, hs, rfl⟩ := List.mem_map.mp (List.mem_filter.mp ht).1
-      exact hd (i, c') (List.mem_filter.mp hs).1
+  · exact h.set hk (lt_of_mem_scaled fun t ht ↦ hd t (List.mem_filter.mp ht).1)
 
 /-- `union` keeps the invariant when `d` is over wires below `N`. -/
 theorem _root_.Clap.Opt.UnionFind.Inv.union [Fact p.Prime] {k N : ℕ} {θ : Opt.UnionFind.Subst p}
@@ -267,17 +310,8 @@ theorem _root_.Clap.Opt.UnionFind.Inv.union [Fact p.Prime] {k N : ℕ} {θ : Opt
 theorem _root_.Clap.Opt.UnionFind.Inv.addAll [Fact p.Prime] {k N : ℕ}
     {acc : Opt.UnionFind.Subst p × Bool} (h : Opt.UnionFind.Inv k N acc.1.forms)
     {eqs : Array (Coefficients p)} (he : ∀ e ∈ eqs, ∀ t ∈ e, t.1 < N) :
-    Opt.UnionFind.Inv k N (Opt.UnionFind.addAll k acc eqs).1.forms := by
-  unfold Opt.UnionFind.addAll
-  refine foldIdx_of_inv
-    (Q := fun acc' : Opt.UnionFind.Subst p × Bool ↦ Opt.UnionFind.Inv k N acc'.1.forms)
-    (fun _ acc' ↦ Opt.UnionFind.Inv k N acc'.1.forms) h (fun i hi acc' ha ↦ ?_) fun _ ha ↦ ha
-  obtain ⟨θ, changed⟩ := acc'
-  dsimp only at ha ⊢
-  have hu := ha.union 1 #[] (he _ (Array.getElem_mem hi))
-  rcases hr : θ.union k 1 #[] eqs[i] with ⟨θ', r⟩
-  rw [hr] at hu
-  exact hu
+    Opt.UnionFind.Inv k N (Opt.UnionFind.addAll k acc eqs).1.forms :=
+  Opt.UnionFind.addAll_inv h fun _ e he' h' ↦ h'.union 1 #[] (he e he')
 
 /-! ### The gate sweep -/
 
@@ -285,15 +319,8 @@ theorem _root_.Clap.Opt.UnionFind.Inv.addAll [Fact p.Prime] {k N : ℕ}
 theorem _root_.Clap.Opt.UnionFind.Inv.walkNode [Fact p.Prime] {k N : ℕ}
     {acc : Opt.UnionFind.Keys p × Opt.UnionFind.Subst p} (h : Opt.UnionFind.Inv k N acc.2.forms)
     (σ : HashConsSt p) (one : ZMod p) (r : ℕ) :
-    Opt.UnionFind.Inv k N (Opt.UnionFind.walkNode σ one acc r).2.forms := by
-  obtain ⟨⟨forms, polys, ids, index⟩, θ⟩ := acc
-  unfold Opt.UnionFind.walkNode
-  dsimp only at h ⊢
-  split
-  · exact h
-  · exact h.find _
-  · exact h
-  · exact h
+    Opt.UnionFind.Inv k N (Opt.UnionFind.walkNode σ one acc r).2.forms :=
+  Opt.UnionFind.walkNode_inv (fun _ i h' ↦ h'.find i) h σ one r
 
 /-- Gates with the same shape have the same number of slots. -/
 theorem _root_.Clap.Opt.UnionFind.gateSlots_of_shape {g g' : Gate}
@@ -350,52 +377,27 @@ theorem _root_.Clap.Opt.UnionFind.repeated_spec [Fact p.Prime] {N start : ℕ}
       rw [← Std.HashMap.getThenInsertIfNew?_snd, heq]
     exact ⟨fun e he ↦ absurd he (Array.not_mem_empty e), hreps ▸ hins⟩
 
-/-- When `l.mapM f` is `some vs`, the elements of `vs` are the values `f` gives on `l`. -/
-theorem mapM_eq_some_mem {α β : Type} (f : α → Option β) :
-    ∀ (l : List α) (vs : List β), l.mapM f = some vs →
-      (∀ y ∈ vs, ∃ x ∈ l, f x = some y) ∧ ∀ x ∈ l, ∃ y ∈ vs, f x = some y
-  | [], vs, h => by
-    rw [List.mapM_nil] at h
-    obtain rfl := Option.some.inj h
-    exact ⟨fun y hy ↦ absurd hy List.not_mem_nil, fun x hx ↦ absurd hx List.not_mem_nil⟩
-  | a :: l, vs, h => by
-    rw [List.mapM_cons] at h
-    cases hfa : f a with
-    | none =>
-      rw [hfa] at h
-      cases h
-    | some b =>
-      cases hl : l.mapM f with
-      | none =>
-        rw [hfa, hl] at h
-        cases h
-      | some bs =>
-        rw [hfa, hl] at h
-        obtain rfl := Option.some.inj h
-        obtain ⟨h1, h2⟩ := mapM_eq_some_mem f l bs hl
-        refine ⟨fun y hy ↦ ?_, fun x hx ↦ ?_⟩
-        · rcases List.mem_cons.mp hy with rfl | hy
-          · exact ⟨a, List.mem_cons_self, hfa⟩
-          · obtain ⟨x, hx, hxy⟩ := h1 y hy
-            exact ⟨x, List.mem_cons_of_mem _ hx, hxy⟩
-        · rcases List.mem_cons.mp hx with rfl | hx
-          · exact ⟨b, List.mem_cons_self, hfa⟩
-          · obtain ⟨y, hy, hxy⟩ := h2 x hx
-            exact ⟨y, List.mem_cons_of_mem _ hy, hxy⟩
-
-/-- The members of `l.zip (l.map F)` are the pairs `(a, F a)` for `a` in `l`. -/
-theorem mem_zip_map_self {α β : Type} (F : α → β) :
-    ∀ (l : List α) (x : α × β), x ∈ l.zip (l.map F) ↔ x.1 ∈ l ∧ x.2 = F x.1
-  | [], x => by simp only [List.map_nil, List.zip_nil_left, List.not_mem_nil, false_and]
-  | a :: l, x => by
-    rw [List.map_cons, List.zip_cons_cons, List.mem_cons, List.mem_cons, mem_zip_map_self F l x]
-    constructor
-    · rintro (rfl | ⟨h1, h2⟩)
-      · exact ⟨.inl rfl, rfl⟩
-      · exact ⟨.inr h1, h2⟩
-    · rintro ⟨h1 | h1, h2⟩
-      · exact .inl (Prod.ext h1 (h2.trans (congrArg F h1)))
-      · exact .inr ⟨h1, h2⟩
+/-- When the forms of the operands of `g` are constants, `evalGate` gives its witness on them. -/
+theorem _root_.Clap.Opt.UnionFind.evalGate_constants [Fact p.Prime] {g : Gate}
+    {F : ExprRef → Option (Coefficients p)}
+    {f : ExprRef × Option (Coefficients p) → Option (ExprRef × ZMod p)}
+    {vs : List (ExprRef × ZMod p)} (hvs : (g.args.zip (g.args.map F)).mapM f = some vs)
+    (hf : ∀ r a, f (r, a) = (a.bind Opt.constantOf?).map (r, ·)) :
+    Opt.UnionFind.evalGate g vs = gateWitness g (fun e ↦ ((F e).bind Opt.constantOf?).getD 0) ∧
+      ∀ e ∈ g.args, ((F e).bind Opt.constantOf?).isSome := by
+  rw [← List.map_prod_left_eq_zip, List.mapM_map] at hvs
+  obtain ⟨h1, h2⟩ := mapM_eq_some_mem _ _ vs hvs
+  simp only [Function.comp_apply, hf] at h1 h2
+  refine ⟨evalGate_eq_gateWitness (fun y hy ↦ ?_) (fun e he ↦ ?_), fun e he ↦ ?_⟩
+  · obtain ⟨x, -, hxy⟩ := h1 y hy
+    obtain ⟨c, hc, rfl⟩ := Option.map_eq_some_iff.mp hxy
+    simp only [hc, Option.getD_some]
+  · obtain ⟨y, hy, hxy⟩ := h2 e he
+    obtain ⟨c, -, rfl⟩ := Option.map_eq_some_iff.mp hxy
+    exact ⟨c, hy⟩
+  · obtain ⟨y, -, hxy⟩ := h2 e he
+    obtain ⟨c, hc, -⟩ := Option.map_eq_some_iff.mp hxy
+    exact Option.isSome_iff_exists.mpr ⟨c, hc⟩
 
 /-- The equalities of `constants` are below `N` when the gate's slots are. -/
 theorem _root_.Clap.Opt.UnionFind.lt_of_mem_constants [Fact p.Prime] {N start : ℕ} (g : Gate)
@@ -406,21 +408,10 @@ theorem _root_.Clap.Opt.UnionFind.lt_of_mem_constants [Fact p.Prime] {N start : 
   split
   · rename_i outputs heq
     obtain ⟨vs, hvs, rfl⟩ := Option.map_eq_some_iff.mp heq
-    obtain ⟨h1, h2⟩ := mapM_eq_some_mem _ _ vs hvs
     have hsize : (Opt.UnionFind.evalGate g vs).size = gateSlots g := by
-      rw [evalGate_eq_gateWitness (val := fun e ↦ ((F e).bind Opt.constantOf?).getD 0)
-        (fun y hy ↦ ?_) (fun e he ↦ ?_), size_gateWitness]
-      · obtain ⟨x, hx, hxy⟩ := h1 y hy
-        obtain ⟨-, hx2⟩ := (mem_zip_map_self F g.args x).mp hx
-        obtain ⟨c, hc, rfl⟩ := Option.map_eq_some_iff.mp hxy
-        rw [← hx2, hc]
-        rfl
-      · obtain ⟨y, hy, hxy⟩ := h2 (e, F e) ((mem_zip_map_self F g.args (e, F e)).mpr ⟨he, rfl⟩)
-        obtain ⟨c, -, rfl⟩ := Option.map_eq_some_iff.mp hxy
-        exact ⟨c, hy⟩
-    refine foldIdx_of_inv (Q := fun eqs : Array (Coefficients p) ↦ ∀ e ∈ eqs, ∀ t ∈ e, t.1 < N)
-      (fun _ eqs ↦ ∀ e ∈ eqs, ∀ t ∈ e, t.1 < N) (fun e he ↦ absurd he (Array.not_mem_empty e))
-      (fun i hi eqs heqs e he t ht ↦ ?_) fun _ h ↦ h
+      rw [(Opt.UnionFind.evalGate_constants hvs fun _ _ ↦ rfl).1, size_gateWitness]
+    refine foldIdx_inv (fun eqs : Array (Coefficients p) ↦ ∀ e ∈ eqs, ∀ t ∈ e, t.1 < N)
+      (fun e he ↦ absurd he (Array.not_mem_empty e)) fun i hi eqs heqs e he t ht ↦ ?_
     rcases Array.mem_push.mp he with he | rfl
     · exact heqs e he t ht
     · rcases mem_insertCoeff ht with ht | ⟨h', -⟩
@@ -464,9 +455,8 @@ theorem _root_.Clap.Opt.UnionFind.overlap_spec [Fact p.Prime] {N start w : ℕ}
       rw [← Std.HashMap.getThenInsertIfNew?_snd, heq]
     refine ⟨?_, ?_⟩
     · dsimp only
-      refine foldIdx_of_inv (Q := fun eqs : Array (Coefficients p) ↦ ∀ e ∈ eqs, ∀ t ∈ e, t.1 < N)
-        (fun _ eqs ↦ ∀ e ∈ eqs, ∀ t ∈ e, t.1 < N) (fun e he ↦ absurd he (Array.not_mem_empty e))
-        (fun i hi eqs heqs ↦ ?_) fun _ h ↦ h
+      refine foldIdx_inv (fun eqs : Array (Coefficients p) ↦ ∀ e ∈ eqs, ∀ t ∈ e, t.1 < N)
+        (fun e he ↦ absurd he (Array.not_mem_empty e)) fun i hi eqs heqs ↦ ?_
       have hx := hbefore before[i] (Array.getElem_mem hi)
       split
       · exact heqs
@@ -568,33 +558,6 @@ theorem _root_.Clap.Opt.UnionFind.Inv.gateSweep [Fact p.Prime] {k N : ℕ} {circ
 
 /-! ### The row sweeps and the rounds -/
 
-/-- When `A`, `B` and `C` are over wires below `N`, so is their linear form. -/
-theorem lt_of_mem_linearForm? [Fact p.Prime] {N : ℕ} {A B C L : Coefficients p}
-    (hA : ∀ t ∈ A, t.1 < N) (hB : ∀ t ∈ B, t.1 < N) (hC : ∀ t ∈ C, t.1 < N)
-    (h : Opt.linearForm? A B C = some L) : ∀ t ∈ L, t.1 < N := by
-  have hs : ∀ (k : ZMod p) (a : Coefficients p), (∀ t ∈ a, t.1 < N) →
-      ∀ t ∈ Opt.scaled k a, t.1 < N := by
-    intro k a ha t ht
-    unfold Opt.scaled at ht
-    dsimp only at ht
-    obtain ⟨⟨i, c⟩, hs, rfl⟩ := List.mem_map.mp (List.mem_filter.mp ht).1
-    exact ha (i, c) hs
-  unfold Opt.linearForm? at h
-  obtain ⟨M, hM, rfl⟩ := Option.map_eq_some_iff.mp h
-  intro t ht
-  rcases List.mem_append.mp ht with ht | ht
-  · unfold Opt.mulLinear? at hM
-    split at hM
-    · obtain rfl := Option.some.inj hM
-      exact hs _ B hB t ht
-    · obtain rfl := Option.some.inj hM
-      exact hs _ A hA t ht
-    · cases hM
-  · unfold Opt.negated at ht
-    dsimp only at ht
-    obtain ⟨⟨i, c⟩, hs, rfl⟩ := List.mem_map.mp (List.mem_filter.mp ht).1
-    exact hC (i, c) hs
-
 /-- `visit` keeps the invariant when `q` is over wires below `N`. -/
 theorem _root_.Clap.Opt.UnionFind.Inv.visit [Fact p.Prime] {k N : ℕ} {θ : Opt.UnionFind.Subst p}
     (h : Opt.UnionFind.Inv k N θ.forms) (cap : ℕ) (uses : Array ℕ) {q : NormalQuadratic p}
@@ -628,18 +591,8 @@ theorem _root_.Clap.Opt.UnionFind.Inv.sweep [Fact p.Prime] {N : ℕ} {rows : Opt
     (hrows : ∀ q ∈ rows.rows, ∀ t ∈ q.A ++ q.B ++ q.C, t.1 < N) (cap : ℕ) (uses : Array ℕ)
     {θ : Opt.UnionFind.Subst p} (h : Opt.UnionFind.Inv rows.numInputs N θ.forms)
     (seen : Array (Option (List ℕ))) :
-    Opt.UnionFind.Inv rows.numInputs N (Opt.UnionFind.sweep rows cap uses θ seen).1.forms := by
-  unfold Opt.UnionFind.sweep
-  refine foldIdx_of_inv (Q := fun acc : Opt.UnionFind.Subst p × Array (Option (List ℕ)) × Bool ↦
-      Opt.UnionFind.Inv rows.numInputs N acc.1.forms)
-    (fun _ acc ↦ Opt.UnionFind.Inv rows.numInputs N acc.1.forms) h (fun i hi acc ha ↦ ?_)
-    fun _ h ↦ h
-  obtain ⟨θ, seen, changed⟩ := acc
-  dsimp only at ha ⊢
-  repeat' split
-  all_goals first
-    | exact ha
-    | exact ha.visit cap uses (hrows _ (Array.getElem_mem hi))
+    Opt.UnionFind.Inv rows.numInputs N (Opt.UnionFind.sweep rows cap uses θ seen).1.forms :=
+  Opt.UnionFind.sweep_inv (fun _ q hq h' ↦ h'.visit cap uses (hrows q hq)) h seen
 
 /-- `flatten` keeps the invariant. -/
 theorem _root_.Clap.Opt.UnionFind.Inv.flatten [Fact p.Prime] {k N : ℕ}
@@ -655,17 +608,9 @@ theorem _root_.Clap.Opt.UnionFind.Inv.build_go [Fact p.Prime] {N : ℕ} {circuit
     ∀ (n : ℕ) (θ : Opt.UnionFind.Subst p) (eqs elims : Array (Option (List ℕ))),
       Opt.UnionFind.Inv rows.numInputs N θ.forms →
         Opt.UnionFind.Inv rows.numInputs N
-          (Opt.UnionFind.build.go circuit σ rows uses n θ eqs elims).forms
-  | 0, θ, _, _, h => by
-    rw [Opt.UnionFind.build.go.eq_1]
-    exact h.flatten
-  | n + 1, θ, eqs, elims, h => by
-    rw [Opt.UnionFind.build.go.eq_2]
-    have h' := ((h.gateSweep σ hN).sweep hrows 1 #[] eqs).sweep hrows Opt.UnionFind.cap uses elims
-    dsimp only
-    split
-    · exact Opt.UnionFind.Inv.build_go hN hrows uses n _ _ _ h'
-    · exact h'.flatten
+          (Opt.UnionFind.build.go circuit σ rows uses n θ eqs elims).forms :=
+  Opt.UnionFind.build_go_inv (fun _ h ↦ h.gateSweep σ hN)
+    (fun cap u _ seen h ↦ h.sweep hrows cap u seen) (fun _ h ↦ h.flatten) uses
 
 /-- On well formed rows over the circuit's layout `build` gives forms with the invariant. -/
 theorem _root_.Clap.Opt.UnionFind.inv_build [Fact p.Prime] {circuit : Circuit}
@@ -691,9 +636,7 @@ theorem _root_.Clap.Opt.UnionFind.back_inputs [Fact p.Prime] {circuit : Circuit}
   intro w i hi
   have hn := (Opt.UnionFind.inv_build (σ := σ) hwf hw).inputs i hi
   show evalCoeffs w (((Opt.UnionFind.build circuit σ rows).forms[i]?.join).getD [(i, 1)]) = w i
-  rw [hn, Option.getD_none]
-  show 1 * w i + 0 = w i
-  rw [one_mul, add_zero]
+  rw [hn, Option.getD_none, evalCoeffs_wire]
 
 /-- On well formed rows over the circuit's layout a witness of the output gives one of the input. -/
 theorem _root_.Clap.Opt.UnionFind.sound [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p}

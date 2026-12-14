@@ -1,4 +1,5 @@
 import Clap.SoundComplete.Stages.Lowering
+import Clap.SoundComplete.Stages.Forms
 
 /-! S7, the R1CS and its witness. The constraints are the rows, and the witness holds the trace at
 each wire's label. -/
@@ -14,13 +15,6 @@ def wireValue (p : ℕ) (wt : Witness) (i : ℕ) : ZMod p := ((wt.elements[i]?.g
 
 /-! ### The constraints of the rows -/
 
-/-- `evalCoeffs` is the sum of each coefficient times the value of its wire. -/
-theorem evalCoeffs_eq_sum [Fact p.Prime] (ρ : ℕ → ZMod p) (a : Coefficients p) :
-    evalCoeffs ρ a = (a.map fun x ↦ x.2 * ρ x.1).sum := by
-  induction a with
-  | nil => rfl
-  | cons x xs ih => simp [evalCoeffs, ih]
-
 /-- `coefficientsToTerms` keeps each wire and value. -/
 theorem coefficientsToTerms_ok (a : Coefficients p) :
     (coefficientsToTerms a).toList = a.map (fun x ↦ (UInt32.ofNat x.1, x.2.val)) :=
@@ -30,7 +24,7 @@ theorem coefficientsToTerms_ok (a : Coefficients p) :
 theorem lc_eq_evalCoeffs [Fact p.Prime] {n : ℕ} {a : Coefficients p} (ha : CanonicalOver n a)
     (hn : n < UInt32.size) (w : ℕ → ZMod p) : lc w (coefficientsToTerms a) = evalCoeffs w a := by
   unfold lc
-  rw [coefficientsToTerms_ok, evalCoeffs_eq_sum, List.map_map]
+  rw [coefficientsToTerms_ok, evalCoeffs_eq_termsValue, termsValue, List.map_map]
   refine congrArg List.sum (List.map_congr_left fun x hx ↦ ?_)
   simp only [Function.comp_apply, ZMod.natCast_val, ZMod.cast_id', id_eq,
     UInt32.toNat_ofNat_of_lt' (lt_trans (ha.2 x hx).1 hn)]

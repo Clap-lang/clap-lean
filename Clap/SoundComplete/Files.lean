@@ -77,22 +77,22 @@ theorem compileWithWitness_checkOutput [Fact p.Prime] {prog : ClapM p Unit} [Has
   obtain ⟨hr, hw, hp, hn8, hnv, h0⟩ := compileWithWitness_wf h
   have hrow := (firstFailingRow_eq_none_iff (compile_header (compileWithWitness_r1cs h)).1
     h0).mpr (compileWithWitness_sat h).1
-  simp [checkOutput, R1CSv1.validate_eq_ok_iff.mpr hr, Witness.validate_eq_ok_iff.mpr hw, hp,
+  simp [checkOutput, R1CSv1.validate_ok hr, Witness.validate_ok hw, hp,
     hn8, hnv, h0, hrow, Except.mapError, bind, Except.bind, pure, Except.pure]
 
 /-- `validate` passes on the R1CS that `compile` gives. -/
 theorem compile_validate [Fact p.Prime] {prog : ClapM p Unit} [HasTrace prog] {nPub nPrv : ℕ}
     {passes : Opt.Passes} {r : R1CSv1} (hc : compile prog nPub nPrv passes = .ok r) :
     r.validate = .ok () :=
-  R1CSv1.validate_eq_ok_iff.mpr (compile_wf hc)
+  R1CSv1.validate_ok (compile_wf hc)
 
 /-- Both `validate`s pass on what `compileWithWitness` gives. -/
 theorem compileWithWitness_validate [Fact p.Prime] {prog : ClapM p Unit} [HasTrace prog]
     {pub prv : Array (ZMod p)} {passes : Opt.Passes} {r : R1CSv1} {wt : Witness}
     (h : compileWithWitness prog pub prv passes = .ok (r, wt)) :
     r.validate = .ok () ∧ wt.validate = .ok () :=
-  ⟨R1CSv1.validate_eq_ok_iff.mpr (compileWithWitness_wf h).1,
-    Witness.validate_eq_ok_iff.mpr (compileWithWitness_wf h).2.1⟩
+  ⟨R1CSv1.validate_ok (compileWithWitness_wf h).1,
+    Witness.validate_ok (compileWithWitness_wf h).2.1⟩
 
 /-! ### Soundness and completeness on the files -/
 
