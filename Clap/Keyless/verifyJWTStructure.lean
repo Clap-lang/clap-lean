@@ -46,7 +46,7 @@ def verifyJWTStructure (jwtRaw : JWTRawInput bn254) (rsa : RSAInput bn254) :
       jwtRaw.sha2_num_bits
       jwtRaw.sha2_padding
   -- Step 4: RSA signature verification (STUB)
-  sorry_RSA_2048_e_65537_PKCS1_V1_5_Verify sha2Hash rsa.signature rsa.pubkeyModulus
+  RSA_2048_e_65537_PKCS1_V1_5_Verify sha2Hash rsa.signature rsa.pubkeyModulus
   -- Step 4b: Assert b64u_jwt_payload is a valid prefix of b64u_jwt_payload_sha2_padded
   -- This removes SHA2 padding and ensures consistency.
   -- CIRCOM: AssertIsSubstring(b64u_jwt_payload_sha2_padded, ..., b64u_jwt_payload, ..., 0)

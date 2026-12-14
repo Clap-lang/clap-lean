@@ -270,6 +270,70 @@ lemma length_natToLimbs {p w k n : ℕ}:
 def natToLimbsV (p : ℕ) (w : ℕ) (k : ℕ) (n : ℕ) : Vector (ZMod p) k :=
   ⟨⟨natToLimbs w k n⟩, length_natToLimbs⟩
 
+/-- Every limb `natToLimbs` produces is `< 2^w`, unconditionally — no relationship between `w`
+and `p` is needed: the underlying `Nat` digit is already `< 2^w` before the `ZMod p` cast, and a
+cast's `.val` only ever shrinks a value (via `% p`), never grows it. -/
+lemma natToLimbs_val_lt {p w k n : ℕ} :
+  ∀ x ∈ natToLimbs (p := p) w k n, x.val < 2^w := by
+  induction k generalizing n with
+  | zero => simp [natToLimbs]
+  | succ k ih =>
+    simp only [natToLimbs, List.mem_cons]
+    rintro x (rfl | hx)
+    · calc (((n % 2^w : ℕ) : ZMod p)).val = (n % 2^w) % p := ZMod.val_natCast _ _
+        _ ≤ n % 2^w := Nat.mod_le _ _
+        _ < 2^w := Nat.mod_lt _ (by positivity)
+    · exact ih x hx
+
+lemma natToLimbsV_val_lt {p w k n : ℕ} :
+  ∀ x ∈ (natToLimbsV p w k n).toList, x.val < 2^w := natToLimbs_val_lt
+
+/-- A list of limbs each `< 2^w` decodes to something `< 2^(w · length)` — pure `ℕ` induction,
+geometric bound, no `p`-dependence. -/
+lemma limbsToNat_lt {p w : ℕ} :
+  ∀ {l : List (ZMod p)}, (∀ x ∈ l, x.val < 2^w) → limbsToNat w l < 2^(w * l.length) := by
+  intro l
+  induction l with
+  | nil => simp [limbsToNat]
+  | cons x xs ih =>
+    intro h
+    have hx : x.val < 2^w := h x (by simp)
+    have hxs : limbsToNat w xs < 2^(w * xs.length) := ih (fun y hy => h y (by simp [hy]))
+    simp only [limbsToNat, List.length_cons]
+    calc x.val + 2^w * limbsToNat w xs
+        < 2^w + 2^w * limbsToNat w xs := by omega
+      _ = 2^w * (limbsToNat w xs + 1) := by ring
+      _ ≤ 2^w * 2^(w * xs.length) := by
+          apply Nat.mul_le_mul_left
+          omega
+      _ = 2^(w * (xs.length + 1)) := by rw [← pow_add]; ring_nf
+
+/-- Decode-of-encode round trip, bounded: when `2^w ≤ p` (so no digit gets wrapped by the `ZMod
+p` cast) and `n` already fits in `w·k` bits, `natToLimbsV` followed by `limbsToNat` is the
+identity. This is the fact that lets consecutive `fpMul` applications compose through the
+`FVec`/`Vector (ZMod p) 32` representation. -/
+lemma limbsToNat_natToLimbs_of_lt {p w : ℕ} (h_w : 2^w ≤ p) :
+  ∀ {k n : ℕ}, n < 2^(w * k) → limbsToNat (p := p) w (natToLimbs w k n) = n := by
+  intro k
+  induction k with
+  | zero => intro n hn; simp [natToLimbs, limbsToNat] at hn ⊢; omega
+  | succ k ih =>
+    intro n hn
+    simp only [natToLimbs, limbsToNat]
+    have h_digit_lt : n % 2^w < 2^w := Nat.mod_lt _ (by positivity)
+    rw [ZMod.val_natCast_of_lt (lt_of_lt_of_le h_digit_lt h_w)]
+    have hn' : n < 2^(w * k) * 2^w := by
+      have hex : w * (k + 1) = w * k + w := by ring
+      rw [hex, pow_add] at hn
+      exact hn
+    have hdiv : n / 2^w < 2^(w * k) := (Nat.div_lt_iff_lt_mul (by positivity)).mpr hn'
+    rw [ih hdiv]
+    exact Nat.mod_add_div n (2^w)
+
+lemma limbsToNat_natToLimbsV_of_lt {p w k n : ℕ} (h_w : 2^w ≤ p) (h_n : n < 2^(w * k)) :
+  limbsToNat (p := p) w (natToLimbsV p w k n).toList = n :=
+  limbsToNat_natToLimbs_of_lt h_w h_n
+
 def toChunks {w} {α:Type} (size : ℕ) (bits : Vector α (w*size)) : Vector (Vector α size) w :=
   step 0 (by omega) #v[]
 where
