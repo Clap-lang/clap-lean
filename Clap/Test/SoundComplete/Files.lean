@@ -203,12 +203,12 @@ def compiledAll (passes : Opt.Passes) : List (R1CSv1 × Witness) :=
 /-- `n` rows `w₁ · w₁ = c · w₁` over three wires at p = 7. -/
 def bigR1CS (n : ℕ) : R1CSv1 :=
   ⟨⟨8, 7, 3, 0, 1, 1, 3, UInt32.ofNat n⟩,
-    Serialize.arrayOfFn n fun i ↦
-      (⟨1, 1, 1, #[(1, 1)], #[(1, 1)], #[(1, i % 6 + 1)]⟩ : Constraint),
+    Array.ofFn fun i : Fin n ↦
+      (⟨1, 1, 1, #[(1, 1)], #[(1, 1)], #[(1, i.val % 6 + 1)]⟩ : Constraint),
     #[0, 1, 2], (), ()⟩
 
 /-- `n` values below 7. -/
-def bigWtns (n : ℕ) : Witness := ⟨8, 7, UInt32.ofNat n, Serialize.arrayOfFn n fun i ↦ i % 7⟩
+def bigWtns (n : ℕ) : Witness := ⟨8, 7, UInt32.ofNat n, Array.ofFn fun i : Fin n ↦ i.val % 7⟩
 
 /-- How many chunks of `chunkSize` or more bytes `encode` emits. -/
 def fullChunks (chunks : List ByteArray) : ℕ := (chunks.filter (chunkSize ≤ ·.size)).length

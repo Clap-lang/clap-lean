@@ -374,9 +374,6 @@ theorem rowsToR1CS_wf [Fact p.Prime] {rows : Array (NormalQuadratic p)}
   obtain ⟨hcs, -⟩ := rowsToR1CS_ok h
   obtain ⟨hp, hout, hpub, hprv, hwires, hmap⟩ := rowsToR1CS_header h hin hW
   obtain ⟨hfs, hm, hnl, hbytes⟩ := rowsToR1CS_sizes h
-  have hlabels : r.wireToLabelMap = Array.ofFn fun i : Fin numWires ↦ UInt64.ofNat (label i) := by
-    rw [hmap, Serialize.arrayOfFn_eq]
-    rfl
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, fun c hc ↦ ?_, fun c hc ↦ ?_, hbytes⟩
   · rw [hp]
     exact (Fact.out : p.Prime).two_le
@@ -384,11 +381,11 @@ theorem rowsToR1CS_wf [Fact p.Prime] {rows : Array (NormalQuadratic p)}
   · rw [hout, hpub, hprv, hwires]
     simpa only [UInt32.toNat_zero, zero_add] using hin
   · rw [hm, UInt32.toNat_ofNat_of_lt' hR, ← hcs, Array.size_map]
-  · rw [hlabels, Array.size_ofFn, hwires]
-  · rw [hlabels, Array.getElem?_ofFn, dif_pos (by omega)]
+  · rw [hmap, Array.size_ofFn, hwires]
+  · rw [hmap, Array.getElem?_ofFn, dif_pos (by omega)]
     simp only [h0, UInt64.reduceOfNat]
   · intro l hl
-    rw [hlabels, Array.mem_ofFn] at hl
+    rw [hmap, Array.mem_ofFn] at hl
     obtain ⟨⟨i, hi⟩, rfl⟩ := hl
     have hli := hlabel i hi
     rw [hnl, UInt64.lt_iff_toNat_lt, UInt64.toNat_ofNat_of_lt' (lt_trans hli hn),

@@ -188,7 +188,8 @@ def isZeroSharedProgram : ClapM 7 Unit := do
 def circuitOf (program : ClapM 7 Unit) := program.getCircuit 3 {}
 def constraintsOf (program : ClapM 7 Unit) := (circuitOf program).toCs (program.getHashConsState 3 {}) 3
 def sourceWitnessOf (program : ClapM 7 Unit) (inputs : Vector (ZMod 7) 3) := ((circuitOf program).toWg (program.getHashConsState 3 {}) 3).run inputs
-def compileProgram (program : ClapM 7 Unit) (inputs : Vector (ZMod 7) 3) := (constraintsOf program).quadraticToR1CS 3 0 (sourceWitnessOf program inputs).size
+def compileProgram (program : ClapM 7 Unit) (inputs : Vector (ZMod 7) 3) :=
+  (·.2.1) <$> lowerWithPasses {} (fun _ ↦ {}) (circuitOf program) (constraintsOf program) 3 0 (sourceWitnessOf program inputs).size
 
 def normalizationOf (program : ClapM 7 Unit) (numVars : Nat) : Option (QuadraticSt 7) :=
   let cs := constraintsOf program
@@ -233,6 +234,8 @@ example : (sourceWitnessOf linearProgram #v[2,3,5]) == #[2,3,5] := by native_dec
 example : (normalizationOf linearProgram 3).map (fun s => (s.rows.size, s.sites.size)) == some (1,0) := by native_decide
 example : hasRows 4 (exportedRows linearProgram #v[2,3,5]) #[(x+y-z, 1, 0)] := by native_decide
 example : serializedWitness linearProgram #v[2,3,5] == some #[1,2,3,5] := by native_decide
+-- `compile` makes ONE and every declared slot a wire, also a slot that no row uses.
+example : (compile linearProgram 4 0).toOption.map (·.header.nWires) == some 5 := by native_decide
 
 -- xy=z one existing quadratic, no share needed.
 example : (circuitOf productProgram).map gateName == #["eq0"] := by native_decide
@@ -351,7 +354,7 @@ example : compiledMessage isZeroOfProductProgram == lines ([needHeader 1,
 -- With xy shared as t, isZero's hint is u and its flag v. The witness generator fills its
 -- expression cache gate by gate, so isZero can read the share output t (below).
 example : (circuitOf isZeroSharedProgram).map gateName == #["share","isZero","eq0"] := by native_decide
-example : hasRows 7 (((constraintsOf isZeroSharedProgram).quadraticToR1CS 3 0 6).toOption.map (·.constraints))
+example : hasRows 7 (((constraintsOf isZeroSharedProgram).lowerRows 3 0 6).toOption.map (·.map quadraticToConstraint))
     #[(x,y,t), (-u,t,v-1), (v,t,0), (v-1,1,0)] := by native_decide
 
 -- `compile` counts the witness slots from the gates; they match the witness generator's trace.

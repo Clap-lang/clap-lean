@@ -350,7 +350,7 @@ example : rowsToR1CS exOut.1.rows 1 1 exOut.1.numWires exOut.2.wire (exNumVars +
     (∀ q ∈ exOut.1.rows, CanonicalOver exOut.1.numWires q.A ∧
       CanonicalOver exOut.1.numWires q.B ∧ CanonicalOver exOut.1.numWires q.C) ∧
     exOut.1.numWires < UInt32.size ∧ 1 + 1 < exOut.1.numWires ∧
-    exR.wireToLabelMap = Serialize.arrayOfFn exOut.1.numWires (UInt64.ofNat ∘ exOut.2.wire) ∧
+    exR.wireToLabelMap = (Array.ofFn fun i : Fin exOut.1.numWires ↦ UInt64.ofNat (exOut.2.wire i)) ∧
     (∀ j < exOut.1.numWires, exOut.2.wire j < UInt64.size) ∧
     exR.toWtns exT = exWt ∧
     exR.header.prime = 7 ∧ exWt.elements[0]? = some 1 :=

@@ -3,9 +3,9 @@ import Clap.Compiler.toR1CS
 /-!
 # The R1CS lowering
 
-`quadraticToR1CS` on constraint systems built from small arithmetic expressions over `ZMod 7`:
-the rows it returns, or its error. Messages.lean checks the share sites and the messages for
-lowerings that need a `share`.
+`lowerRows` and `rowsToR1CS` on constraint systems built from small arithmetic expressions over
+`ZMod 7`, with the rows they return or their error. Messages.lean checks the share sites and the
+messages for lowerings that need a `share`.
 -/
 
 namespace Clap.Test.R1CS
@@ -90,12 +90,12 @@ examples use for values a gadget would `share`. -/
 def reducesAllTo (inputs : Array TestExpr) (expected : Array (TestExpr × TestExpr × TestExpr))
     (numVars : Nat := 3) : Bool :=
   let cs := sourceOf inputs
-  match cs.quadraticToR1CS 3 0 numVars with
+  match cs.lowerRows 3 0 numVars with
   | .error _ => false
-  | .ok r1cs =>
-    match expected.mapM (expectedRow r1cs.header.nWires.toNat) with
+  | .ok rows =>
+    match expected.mapM (expectedRow (numVars + 1)) with
     | none => false
-    | some rows => r1cs.constraints == rows
+    | some constraints => rows.map quadraticToConstraint == constraints
 
 def reducesTo (input : TestExpr) (expected : Array (TestExpr × TestExpr × TestExpr)) : Bool :=
   reducesAllTo #[input] expected
@@ -232,7 +232,7 @@ example : reducesAllTo #[t, x, y] #[(x, 1, 0), (y, 1, 0)] = false := by native_d
 example : reducesAllTo #[x, t, y] #[(x, 1, 0), (y, 1, 0)] = false := by native_decide
 example : reducesAllTo #[x, y, t] #[(x, 1, 0), (y, 1, 0)] = false := by native_decide
 -- An invalid variable is reported at once, even with share sites pending.
-example : errorOf ((sourceOf #[(x*y)*z, t]).quadraticToR1CS 3 0 3) == some (.invalidVariable 3) := by native_decide
+example : errorOf ((sourceOf #[(x*y)*z, t]).lowerRows 3 0 3) == some (.invalidVariable 3) := by native_decide
 
 -- Rows are ordered and exact, including defining and repeated assertion rows.
 example : reducesAllTo #[x*y - t, t*z, t*x] #[(t, z, 0), (t, x, 0)] (numVars := 4) = false := by native_decide
@@ -258,28 +258,28 @@ def sampleRoot : ExprRef := sampleCs.eq0s[0]!
 def cubicRoot : ExprRef := cubicCs.eq0s[0]!
 def linearRoot : ExprRef := linearCs.eq0s[0]!
 
--- The wires are ONE followed by the declared slots, whether or not the rows use them.
-example : (quadraticToR1CS sampleCs 3 0 3).toOption.map (·.header.nWires) == some 4 := by native_decide
-example : (quadraticToR1CS sampleCs 3 0 5).toOption.map (·.header.nWires) == some 6 := by native_decide
-example : (quadraticToR1CS sampleCs 3 0 3).toOption.map (·.header.mConstraints) == some 1 := by native_decide
-example : (quadraticToR1CS sampleCs 1 0 3).toOption.map (·.header.nPubIn) == some 1 := by native_decide
+-- `rowsToR1CS` writes the wire count, the row count and the input counts into the header.
+example : (lowerRows sampleCs 3 0 3 >>= (rowsToR1CS · 3 0 4 id 4)).toOption.map (·.header.nWires) == some 4 := by native_decide
+example : (lowerRows sampleCs 3 0 5 >>= (rowsToR1CS · 3 0 6 id 6)).toOption.map (·.header.nWires) == some 6 := by native_decide
+example : (lowerRows sampleCs 3 0 3 >>= (rowsToR1CS · 3 0 4 id 4)).toOption.map (·.header.mConstraints) == some 1 := by native_decide
+example : (lowerRows sampleCs 1 0 3 >>= (rowsToR1CS · 1 0 4 id 4)).toOption.map (·.header.nPubIn) == some 1 := by native_decide
 -- Public inputs first, then private ones; together they must fit in the declared slots.
-example : (quadraticToR1CS sampleCs 1 2 3).toOption.map
+example : (lowerRows sampleCs 1 2 3 >>= (rowsToR1CS · 1 2 4 id 4)).toOption.map
     (fun c => (c.header.nPubIn, c.header.nPrvIn)) == some (1, 2) := by native_decide
-example : errorOf (quadraticToR1CS sampleCs 2 2 3) == some .invalidInputCount := by native_decide
-example : (quadraticToR1CS (sourceOf #[]) 3 0 3).toOption.map (fun c => Array.size c.constraints) == some 0 := by native_decide
-example : (quadraticToR1CS (sourceOf #[1]) 3 0 3).isOk := by native_decide -- Contradictory still compiles.
+example : errorOf (lowerRows sampleCs 2 2 3) == some .invalidInputCount := by native_decide
+example : (lowerRows (sourceOf #[]) 3 0 3).toOption.map Array.size == some 0 := by native_decide
+example : (lowerRows (sourceOf #[1]) 3 0 3).isOk := by native_decide -- Contradictory still compiles.
 
 -- The cubic's heap is x=e0, y=e1, xy=e2, z=e3, xyz=e4. The structured error names
 -- assertion 0, its node e4 (a product), and the quadratic factor e2 to share.
 example : cubicRoot == 4 := by native_decide
-example : errorOf (quadraticToR1CS cubicCs 3 0 3) == some (.needsShare #[⟨0, 4, .mul, #[2]⟩]) := by native_decide
+example : errorOf (lowerRows cubicCs 3 0 3) == some (.needsShare #[⟨0, 4, .mul, #[2]⟩]) := by native_decide
 
 -- The other errors.
-example : errorOf (quadraticToR1CS sampleCs 4 0 3) == some .invalidInputCount := by native_decide
-example : errorOf (quadraticToR1CS sampleCs 2 0 2) == some (.invalidVariable 2) := by native_decide
-example : errorOf (quadraticToR1CS {sampleCs with eq0s := #[99]} 3 0 3) == some (.invalidRoot 99) := by native_decide
-example : errorOf (quadraticToR1CS (sourceOf #[]) 0 0 (2^32-1)) == some .sizeOverflow := by native_decide
+example : errorOf (lowerRows sampleCs 4 0 3) == some .invalidInputCount := by native_decide
+example : errorOf (lowerRows sampleCs 2 0 2) == some (.invalidVariable 2) := by native_decide
+example : errorOf (lowerRows {sampleCs with eq0s := #[99]} 3 0 3) == some (.invalidRoot 99) := by native_decide
+example : errorOf (lowerRows (sourceOf #[]) 0 0 (2^32-1)) == some .sizeOverflow := by native_decide
 
 /-! ## Size checks -/
 
@@ -291,7 +291,7 @@ example : (checked64 UInt64.size).isOk = false := by native_decide
 These examples use the normalizers themselves, before serialization. Coefficient
 pairs are (wire, value); wire 0 is ONE and 1..3 are x,y,z. An operand reported in a
 share site stands for a placeholder wire (here 4), as if it were shared, so lowering can
-go on and find later sites; `quadraticToR1CS` then throws instead of emitting such rows.
+go on and find later sites; `lowerRows` then throws instead of emitting such rows.
 -/
 
 private def rowCoefficients (q : NormalQuadratic 7) := (q.A, q.B, q.C)

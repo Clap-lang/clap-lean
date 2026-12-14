@@ -5,8 +5,8 @@ import Clap.Compiler.Loops
 /-!
 # R1CS reduction
 
-`quadraticToR1CS` lowers every zero assertion of a `ConstraintSystem` into exactly one R1CS row
-`A * B = C`. The wires are ONE followed by the `numVars` original trace slots, so the R1CS witness is `[1] ++ trace`.
+`lowerRows` lowers every zero assertion of a `ConstraintSystem` into one row `A * B = C` over ONE
+and the trace slots, and `rowsToR1CS` builds the R1CS of the rows.
 -/
 
 namespace Clap.ConstraintSystem
@@ -538,21 +538,14 @@ def rowsToR1CS (rows : Array (NormalQuadratic p)) (numPublic numPrivate numWires
   -- the least multiple of 8 bytes that holds every residue mod p
   let fieldSize := UInt32.ofNat (Serialize.fieldSizeFor p)
   let constraints := Opt.mapLoop rows quadraticToConstraint
+  -- the first `numPublic` wires after ONE are the public inputs and the next `numPrivate` the
+  -- private ones, the order the r1cs format and snarkjs expect, with no public outputs
   let header : Header :=
     ⟨fieldSize, p, nWires, 0, nPublic, nPrivate, UInt64.ofNat nLabels, nRows⟩
   let r : R1CSv1 :=
-    ⟨header, constraints, Serialize.arrayOfFn numWires (UInt64.ofNat ∘ label), (), ()⟩
+    ⟨header, constraints, Array.ofFn fun i : Fin numWires ↦ UInt64.ofNat (label i), (), ()⟩
   let _ ← checked64 r.constraintsByteSize
   return r
-
-/-- Compile all assertions, one R1CS row each, over the wires
-`[ONE, public…, private…, internal…]`. -/
-def quadraticToR1CS (cs : ConstraintSystem p) (numPublic numPrivate numVars : Nat) : Except CompileError R1CSv1 := do
-  -- the first `numPublic` trace slots are the public inputs and the next `numPrivate` the private
-  -- ones, the order the r1cs format and snarkjs expect, with no public outputs
-  let rows ← lowerRows cs numPublic numPrivate numVars
-  let wires := numVars + 1
-  rowsToR1CS rows numPublic numPrivate wires id wires
 
 /-- The R1CS witness is the trace behind the ONE wire, at the wires the label map keeps. -/
 def _root_.Clap.Serialize.R1CSv1.toWtns (r : R1CSv1) (slots : Array (ZMod p)) : Witness :=

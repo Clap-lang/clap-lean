@@ -18,7 +18,7 @@ operands to share. Expressions are rendered over v0,v1,v2,... (x,y,z,...).
 `none` unless compilation fails with `needsShare`. -/
 private def sharesOf (inputs : Array TestExpr) : Option (Array (Nat × String × Array String)) :=
   let cs := sourceOf inputs
-  match cs.quadraticToR1CS 3 0 3 with
+  match cs.lowerRows 3 0 3 with
   | .error (.needsShare sites) =>
     some (sites.map fun s => (s.assertion, renderExpr cs.σ s.node, s.operands.map (renderExpr cs.σ)))
   | _ => none
@@ -30,7 +30,7 @@ private def needsShare (input : TestExpr) (expected : Array (String × Array Str
 /-- The rendered compile error for `inputs`, or "ok". -/
 private def messageOf (inputs : Array TestExpr) : String :=
   let cs := sourceOf inputs
-  match cs.quadraticToR1CS 3 0 3 with
+  match cs.lowerRows 3 0 3 with
   | .error e => e.render cs.σ
   | .ok _ => "ok"
 

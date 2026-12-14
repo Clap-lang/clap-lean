@@ -60,12 +60,6 @@ def writeAtomically (path : System.FilePath) (f : IO.FS.Handle → IO Unit) : IO
 /-- Constraint and witness bytes are emitted in chunks of about this size. -/
 def chunkSize : ℕ := 1 <<< 16
 
-/-- The array `#[f 0, …, f (n - 1)]`. -/
-def arrayOfFn {α : Type} (n : ℕ) (f : ℕ → α) : Array α := Array.ofFn fun i : Fin n ↦ f i
-
-#guard arrayOfFn 4 (· * 10) == #[0, 10, 20, 30]
-#guard arrayOfFn 0 id == #[]
-
 /-! ## `.r1cs` -/
 
 structure Header where
