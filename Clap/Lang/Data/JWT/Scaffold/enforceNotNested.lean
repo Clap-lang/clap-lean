@@ -63,6 +63,51 @@ lemma xor_mask_mul_eq_window_ite {len : ℕ} {s e : ℕ} (h_idx : s ≤ e)
     · have h1 : s ≤ i.val := by omega
       simp [h1, h']
 
+/-- If every entry of `v` is small enough that no `len`-many of them can sum to a multiple of
+`p`, a window of `v` summing to zero in `ZMod p` is the same as every entry in that window being
+zero — field-level cancellation (`1 + (p - 1) = 0`) can't happen when every term is already known
+to be small. -/
+lemma extract_sum_eq_zero_iff_all_eq_zero
+    [NeZero p] {len : ℕ} (v : Vector (ZMod p) len) (s e : ℕ)
+    (h_bounded : ∀ i : Fin len, (v[i]).val < len)
+    (h_overflow : len * len < p) :
+    (v.extract s e).sum = 0 ↔ (v.extract s e).all (· = 0) = true := by
+  have h_wsize : (v.extract s e).size ≤ len := by
+    show min e len - s ≤ len
+    omega
+  have h_bounded_w : ∀ i : Fin (v.extract s e).size, ((v.extract s e)[i]).val < len := by
+    intro i
+    have hi : i.1 < min e len - s := i.isLt
+    have heq : (v.extract s e)[i] = v[s + i.1]'(by omega) := by
+      rw [Fin.getElem_fin]
+      exact Vector.getElem_extract (by omega)
+    rw [heq]
+    exact h_bounded ⟨s + i.1, by omega⟩
+  rw [vector_sum_eq_fin_sum (v.extract s e), Vector.all_eq_true]
+  have h_sum_lt : (∑ i : Fin (v.extract s e).size, ((v.extract s e)[i]).val) < p := by
+    calc (∑ i : Fin (v.extract s e).size, ((v.extract s e)[i]).val)
+        ≤ ∑ _i : Fin (v.extract s e).size, len :=
+          Finset.sum_le_sum (fun i _ => (h_bounded_w i).le)
+      _ = (v.extract s e).size * len := by
+          simp [Finset.sum_const, Finset.card_univ]
+      _ ≤ len * len := Nat.mul_le_mul_right len h_wsize
+      _ < p := h_overflow
+  constructor
+  · intro h_sum_zero
+    have h_val0 : (∑ i : Fin (v.extract s e).size, (v.extract s e)[i]).val = 0 := by
+      rw [h_sum_zero]; simp
+    rw [ZMod.val_sum, Nat.mod_eq_of_lt h_sum_lt] at h_val0
+    have h_each := (Finset.sum_eq_zero_iff_of_nonneg (fun i _ => Nat.zero_le _)).mp h_val0
+    intro i hi
+    have h0 := h_each (⟨i, hi⟩ : Fin (v.extract s e).size) (Finset.mem_univ _)
+    rw [ZMod.val_eq_zero] at h0
+    simpa using h0
+  · intro h_all
+    apply Finset.sum_eq_zero
+    intro i _
+    have h0 := h_all i.1 i.2
+    simpa using h0
+
 lemma dotProduct_eq0_convertsM
   [p.AtLeastTwo]
   {len : ℕ}

@@ -66,6 +66,40 @@ lemma convertsM
     simp only [true_implies]
     grind
 
+lemma convertsM_high
+  [p.AtLeastTwo]
+  {len : ℕ}
+  {state : ClapMState p}
+  {startIdx fieldLen : F p}
+  {startIdx_val fieldLen_val : ZMod p}
+  {a : FVec p len}
+  {a_vals : Vector (ZMod p) len}
+  (h_startIdx : Converts F.conversion state startIdx startIdx_val)
+  (h_fieldLen : Converts F.conversion state fieldLen fieldLen_val)
+  (h_a : Converts FVec.conversion state a a_vals)
+  (h_len : len < p)
+  (hw : 2 ^ (minBits' len + 1) < p)
+  (h_bounded : ∀ i : Fin len, (a_vals[i]).val < len)
+  (h_overflow : len * len < p)
+:
+  ConvertsM FUnit.conversion
+    (enforceNotNested startIdx fieldLen a)
+    state
+    ()
+    ( (startIdx_val + fieldLen_val).val < 2 ^ minBits' len ∧
+      startIdx_val.val < len ∧
+      startIdx_val.val < (startIdx_val + fieldLen_val).val ∧
+      (a_vals.extract startIdx_val.val (startIdx_val + fieldLen_val).val).all (· = 0)
+    )
+:= by
+  apply convertsM_of_convertsM (convertsM h_startIdx h_fieldLen h_a h_len hw)
+  · rfl
+  · have h_iff := extract_sum_eq_zero_iff_all_eq_zero a_vals startIdx_val.val
+      (startIdx_val + fieldLen_val).val h_bounded h_overflow
+    constructor
+    · rintro ⟨h1, h2, h3, h_sum⟩; exact ⟨h1, h2, h3, h_iff.mp h_sum⟩
+    · rintro ⟨h1, h2, h3, h_all⟩; exact ⟨h1, h2, h3, h_iff.mpr h_all⟩
+
 end enforceNotNested
 
 end Clap.Lang
