@@ -51,7 +51,10 @@ def fieldSizeFor (prime : ℕ) : ℕ :=
 def writeAtomically (path : System.FilePath) (f : IO.FS.Handle → IO Unit) : IO Unit := do
   let tmp := path.addExtension "tmp"
   try
-    IO.FS.withFile tmp .write f
+    IO.FS.withFile tmp .write fun h ↦ do
+      f h
+      -- the close drops write errors so the last buffer is flushed here
+      h.flush
     IO.FS.rename tmp path
   catch e =>
     try IO.FS.removeFile tmp catch _ => pure ()
