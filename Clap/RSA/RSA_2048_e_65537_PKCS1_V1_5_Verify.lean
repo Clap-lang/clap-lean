@@ -151,7 +151,6 @@ def RSA_2048_e_65537_PKCS1_V1_5_Verify
 
 namespace RSA_2048_e_65537_PKCS1_V1_5_Verify
 
-set_option maxHeartbeats 800000 in
 lemma convertsM
   {state}
   {sha2_hash : FVec p 4}
@@ -259,6 +258,6 @@ lemma convertsM
 
   apply convertsM_of_convertsM hcAll
   · rfl
-  · tauto
+  · simp only [true_implies]
 
 end RSA_2048_e_65537_PKCS1_V1_5_Verify
