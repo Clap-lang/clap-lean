@@ -25,7 +25,7 @@ theorem rangeCheckedLessThan_r1cs (hw : lessThan.OffsetFits p w)
     (hc : compile (rangeCheckedLessThanProgram (p := p) w).toClapM 2 0 passes = .ok r)
     {v : ℕ → ZMod p} (hv : r.Sat v) :
     (v 1).val < 2 ^ w ∧ (v 2).val < 2 ^ w ∧ (v 1).val < (v 2).val :=
-  r1cs_sound (rangeCheckedLessThanProgram.models hw) hc rfl hv (v := (v 1, v 2)) rfl
+  r1cs_reading (rangeCheckedLessThanProgram.models hw) hc rfl hv (v := (v 1, v 2)) rfl
 
 /-- The R1CS of `rangeCheckedLessThanProgram` accepts exactly the public inputs that are in range
 and in order. -/
@@ -190,7 +190,7 @@ theorem unchecked_r1cs_of_shape (hc : compile (unchecked (p := p)).toClapM 1 1 p
     {w : ℕ → ZMod p} (hw : r.Sat w) {v : ZMod p × Bool}
     (hv : typed.conversion v = List.ofFn fun i : Fin (unchecked (p := p)).numAlloc ↦ w (i + 1)) :
     TypedSpec v :=
-  r1cs_sound unchecked_models_typed hc rfl hw hv
+  r1cs_reading unchecked_models_typed hc rfl hw hv
 
 /-- The R1CS of `unchecked` accepts every public input, since the prover picks the private wire. -/
 theorem unchecked_accepts_all (hc : compile (unchecked (p := p)).toClapM 1 1 passes = .ok r)
@@ -260,7 +260,7 @@ variable [Fact p.Prime] [HasTrace (checked (p := p)).toClapM] {passes : Opt.Pass
 /-- The private wire of a witness of `checked` is `0` or `1`. -/
 theorem checked_r1cs (hc : compile (checked (p := p)).toClapM 1 1 passes = .ok r)
     {w : ℕ → ZMod p} (hw : r.Sat w) : (w 2 = 0 ∨ w 2 = 1) ∧ w 1 = w 2 :=
-  r1cs_sound checked_models_raw hc rfl hw (v := (w 1, w 2)) rfl
+  r1cs_reading checked_models_raw hc rfl hw (v := (w 1, w 2)) rfl
 
 theorem checked_no_two (hp : 2 < p) (hc : compile (checked (p := p)).toClapM 1 1 passes = .ok r)
     {w : ℕ → ZMod p} (hw : r.Sat w) : w 2 ≠ 2 := fun h ↦ by
@@ -273,7 +273,22 @@ theorem checked_r1cs_typed (hc : compile (checked (p := p)).toClapM 1 1 passes =
     {w : ℕ → ZMod p} (hw : r.Sat w) :
     ∃ v : ZMod p × Bool, typed.conversion v =
       (List.ofFn fun i : Fin (checked (p := p)).numAlloc ↦ w (i + 1)) ∧ TypedSpec v :=
-  r1cs_sound_shaped checked_models_typed checked_shaped hc rfl hw
+  r1cs_sound checked_models_typed checked_shaped hc rfl hw
+
+/-- The same on the file. -/
+theorem checked_file_sound (hc : compile (checked (p := p)).toClapM 1 1 passes = .ok r)
+    {w : ℕ → ZMod p} (hw : FileSat p r.layout w) :
+    ∃ v : ZMod p × Bool, typed.conversion v =
+      (List.ofFn fun i : Fin (checked (p := p)).numAlloc ↦ w (i + 1)) ∧ TypedSpec v :=
+  file_sound checked_models_typed checked_shaped hc rfl hw
+
+/-- From the `convertsM` of `checked` under the onto conversion, a witness carries a checked bit. -/
+theorem checked_r1cs_of_convertsM (hc : compile (checked (p := p)).toClapM 1 1 passes = .ok r)
+    {w : ℕ → ZMod p} (hw : r.Sat w) :
+    ∃ v : ZMod p × ZMod p, FPair.conversion.conversion v =
+      (List.ofFn fun i : Fin (checked (p := p)).numAlloc ↦ w (i + 1)) ∧
+      (v.2 = 0 ∨ v.2 = 1) ∧ v.1 = v.2 :=
+  r1cs_sound_of_convertsM checked_laysOut_raw checked_convertsM onto_FPair hc rfl hw
 
 /-- The R1CS of `checked` accepts exactly the public inputs `0` and `1`. -/
 theorem checked_accepts_iff (hc : compile (checked (p := p)).toClapM 1 1 passes = .ok r)
@@ -291,5 +306,36 @@ theorem checked_accepts_iff (hc : compile (checked (p := p)).toClapM 1 1 passes 
     rfl
 
 end Checked
+
+/-! ### A conversion of the wrong width
+
+`short` has no encoding of two entries. It is not onto, and it is not a shape of `checked`, so
+neither soundness top applies to it. -/
+
+section Short
+
+/-- A conversion of the input whose encodings are empty. -/
+abbrev short : Conversion p (F p × FB p) where
+  IdealT := Unit
+  conversion _ := []
+  toExprs x := [x.1, x.2]
+
+theorem short_not_onto : ¬ Onto (short (p := p)).conversion 2 := fun h ↦ by
+  obtain ⟨_, hv⟩ := h [0, 0] rfl
+  simp at hv
+
+/-- A model that accepts a value which no value of `enc` encodes is not shaped by `enc`. -/
+theorem not_shaped_of_models {ap : AllocatedProgram p} {ι₀ ι : Type} {enc₀ : ι₀ → List (ZMod p)}
+    {Spec₀ : ι₀ → Prop} {enc : ι → List (ZMod p)} (hm : ap.Models enc₀ Spec₀) {v₀ : ι₀}
+    (hv₀ : Spec₀ v₀) (hlen : (enc₀ v₀).length = ap.numAlloc) (h : ∀ v, enc v ≠ enc₀ v₀) :
+    ¬ ap.Shaped enc := fun hs ↦ by
+  obtain ⟨v, hv⟩ := hs (inputOf _ hlen) ((hm (inputOf _ hlen) v₀ rfl).mpr hv₀)
+  exact h v hv
+
+/-- The model of `checked` accepts `(0, 0)`, which `short` does not encode. -/
+theorem checked_not_shaped_short [Fact p.Prime] : ¬ (checked (p := p)).Shaped short.conversion :=
+  not_shaped_of_models checked_models_raw (v₀ := (0, 0)) ⟨Or.inl rfl, rfl⟩ rfl fun _ ↦ by simp
+
+end Short
 
 end Clap.Test.SoundComplete.Program

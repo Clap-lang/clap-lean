@@ -4,7 +4,7 @@ import Clap.SoundComplete.Program.Conversions
 
 /-! From a program's `convertsM` to its R1CS. The model statement of a program, the bridge that
 gives it from the allocator's layout and the program's `convertsM`, and the R1CS and file
-corollaries. -/
+corollaries. The soundness corollaries need an onto top-level conversion or a proof of `Shaped`. -/
 
 namespace Clap.SoundComplete
 
@@ -98,22 +98,21 @@ section Corollaries
 variable [Fact p.Prime] {ap : AllocatedProgram p} [HasTrace ap.toClapM] {ι : Type}
   {enc : ι → List (ZMod p)} {Spec : ι → Prop} {nPub nPrv : ℕ} {passes : Opt.Passes} {r : R1CSv1}
 
-/-- Soundness. Every reading of the input wires of a witness meets the spec. -/
-theorem r1cs_sound (hm : ap.Models enc Spec) (hc : compile ap.toClapM nPub nPrv passes = .ok r)
+/-- The reading of input wires of a witness that hold an encoding meets the spec. -/
+theorem r1cs_reading (hm : ap.Models enc Spec) (hc : compile ap.toClapM nPub nPrv passes = .ok r)
     (hn : nPub + nPrv = ap.numAlloc) {w : ℕ → ZMod p} (hw : r.Sat w) {v : ι}
     (hv : enc v = List.ofFn fun i : Fin ap.numAlloc ↦ w (i + 1)) : Spec v :=
   (hm (Vector.ofFn fun i ↦ w (i + 1)) v (by rw [hv, Vector.toList_ofFn])).mp
     (compile_sound hn hc hw)
 
-/-- Soundness with the reading. The input wires of a witness have a reading that meets the
-spec. -/
-theorem r1cs_sound_shaped (hm : ap.Models enc Spec) (hshape : ap.Shaped enc)
+/-- Soundness. The input wires of a witness hold the encoding of a value that meets the spec. -/
+theorem r1cs_sound (hm : ap.Models enc Spec) (hshape : ap.Shaped enc)
     (hc : compile ap.toClapM nPub nPrv passes = .ok r) (hn : nPub + nPrv = ap.numAlloc)
     {w : ℕ → ZMod p} (hw : r.Sat w) :
     ∃ v, enc v = (List.ofFn fun i : Fin ap.numAlloc ↦ w (i + 1)) ∧ Spec v := by
   obtain ⟨v, hv⟩ := hshape _ (compile_sound hn hc hw)
   rw [Vector.toList_ofFn] at hv
-  exact ⟨v, hv, r1cs_sound hm hc hn hw hv⟩
+  exact ⟨v, hv, r1cs_reading hm hc hn hw hv⟩
 
 /-- Completeness, C3. On the encoding of a value that meets the spec, split at `nPub`,
 `compileWithWitness` gives the R1CS of `compile` and a witness of it that carries the encoding. -/
@@ -158,12 +157,19 @@ theorem r1cs_accepts_iff (hm : ap.Models enc Spec) (hshape : ap.Shaped enc)
 
 /-! ### The same on the files -/
 
-/-- Soundness on the file. -/
-theorem file_sound (hm : ap.Models enc Spec) (hc : compile ap.toClapM nPub nPrv passes = .ok r)
+/-- The reading on the file, for input wires that hold an encoding. -/
+theorem file_reading (hm : ap.Models enc Spec) (hc : compile ap.toClapM nPub nPrv passes = .ok r)
     (hn : nPub + nPrv = ap.numAlloc) {w : ℕ → ZMod p}
     (hw : FileSat p r.layout w) {v : ι}
     (hv : enc v = List.ofFn fun i : Fin ap.numAlloc ↦ w (i + 1)) : Spec v :=
-  r1cs_sound hm hc hn ((fileSat_layout (compile_wf hc)).mp hw) hv
+  r1cs_reading hm hc hn ((fileSat_layout (compile_wf hc)).mp hw) hv
+
+/-- Soundness on the file, for a shaped encoding. -/
+theorem file_sound (hm : ap.Models enc Spec) (hshape : ap.Shaped enc)
+    (hc : compile ap.toClapM nPub nPrv passes = .ok r) (hn : nPub + nPrv = ap.numAlloc)
+    {w : ℕ → ZMod p} (hw : FileSat p r.layout w) :
+    ∃ v, enc v = (List.ofFn fun i : Fin ap.numAlloc ↦ w (i + 1)) ∧ Spec v :=
+  r1cs_sound hm hshape hc hn ((fileSat_layout (compile_wf hc)).mp hw)
 
 /-- The verifier's view on the file, for a shaped encoding of fixed width. -/
 theorem file_accepts_iff (hm : ap.Models enc Spec) (hshape : ap.Shaped enc)
@@ -195,15 +201,23 @@ variable [Fact p.Prime] {ap : AllocatedProgram p} [HasTrace ap.toClapM]
   {conv : Conversion p ap.InputT} {Spec : conv.IdealT → Prop} {nPub nPrv : ℕ}
   {passes : Opt.Passes} {r : R1CSv1}
 
-/-- Soundness from the program's `convertsM`. Every reading of the input wires of a witness meets
-the spec. -/
-theorem r1cs_sound_of_convertsM (hlay : ap.LaysOut conv)
+/-- The reading from the program's `convertsM`, for input wires that hold an encoding. -/
+theorem r1cs_reading_of_convertsM (hlay : ap.LaysOut conv)
     (hspec : ∀ {state : ClapMState p} {a : ap.InputT} {v : conv.IdealT},
       Converts conv state a v → ConvertsM FUnit.conversion (ap.program a) state () (Spec v))
     (hc : compile ap.toClapM nPub nPrv passes = .ok r) (hn : nPub + nPrv = ap.numAlloc)
     {w : ℕ → ZMod p} (hw : r.Sat w) {v : conv.IdealT}
     (hv : conv.conversion v = List.ofFn fun i : Fin ap.numAlloc ↦ w (i + 1)) : Spec v :=
-  r1cs_sound (models_of_convertsM hlay hspec) hc hn hw hv
+  r1cs_reading (models_of_convertsM hlay hspec) hc hn hw hv
+
+/-- Soundness from the program's `convertsM`, for an onto conversion. -/
+theorem r1cs_sound_of_convertsM (hlay : ap.LaysOut conv)
+    (hspec : ∀ {state : ClapMState p} {a : ap.InputT} {v : conv.IdealT},
+      Converts conv state a v → ConvertsM FUnit.conversion (ap.program a) state () (Spec v))
+    (honto : Onto conv.conversion ap.numAlloc) (hc : compile ap.toClapM nPub nPrv passes = .ok r)
+    (hn : nPub + nPrv = ap.numAlloc) {w : ℕ → ZMod p} (hw : r.Sat w) :
+    ∃ v, conv.conversion v = (List.ofFn fun i : Fin ap.numAlloc ↦ w (i + 1)) ∧ Spec v :=
+  r1cs_sound (models_of_convertsM hlay hspec) honto.shaped hc hn hw
 
 /-- Completeness from the program's `convertsM`. On the encoding of a value that meets the spec,
 split at `nPub`, `compileWithWitness` gives the R1CS of `compile` and a witness of it that carries
