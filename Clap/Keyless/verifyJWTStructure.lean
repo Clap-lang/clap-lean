@@ -39,7 +39,7 @@ def verifyJWTStructure (jwtRaw : JWTRawInput bn254) (rsa : RSAInput bn254) :
   let paddingStart ←
     jwtRaw.b64u_jwt_header_w_dot.len + jwtRaw.b64u_jwt_payload_sha2_padded.len
   let sha2Hash ←
-    sorry_sha256VerifiedDigest
+    sha256VerifiedDigest
       jwtRaw.b64u_jwt_no_sig_sha2_padded
       paddingStart
       jwtRaw.sha2_num_blocks
