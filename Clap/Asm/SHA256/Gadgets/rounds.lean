@@ -26,8 +26,8 @@ lemma convertsM
   {w : Vector (F32 p) 64}
   {st_val : Vector (BitVec 32) 8}
   {w_val : Vector (BitVec 32) 64}
-  (h₁ : ∀ i : Fin 8, FArray.NormalizedWithValues clapState st[i] st_val[i])
-  (h₃ : ∀ i : Fin 64, FArray.NormalizedWithValues clapState w[i] w_val[i])
+  (h_st : ∀ i : Fin 8, FArray.NormalizedWithValues clapState st[i] st_val[i])
+  (h_w : ∀ i : Fin 64, FArray.NormalizedWithValues clapState w[i] w_val[i])
   :
   ConvertsM (FArray.conversion.vector 8) (sha256Rounds st w) clapState
     ((Spec.SHA256.sha256Rounds st_val w_val).map BitVec.toBits)
@@ -35,9 +35,9 @@ lemma convertsM
 := by
   haveI : p.AtLeastTwo := ⟨(Fact.out : Nat.Prime p).two_le⟩
   have h_w : Converts (FArray.conversion.vector 64) clapState w (w_val.map BitVec.toBits) :=
-    Conversion.vector.converts_of_forall fun i ↦ by simpa [Vector.getElem_map] using h₃ i
+    Conversion.vector.converts_of_forall fun i ↦ by simpa [Vector.getElem_map] using h_w i
   have h_st : Converts (FArray.conversion.vector 8) clapState st (st_val.map BitVec.toBits) :=
-    Conversion.vector.converts_of_forall fun i ↦ by simpa [Vector.getElem_map] using h₁ i
+    Conversion.vector.converts_of_forall fun i ↦ by simpa [Vector.getElem_map] using h_st i
   refine convertsM_of_convertsM
     (convertsM_foldlRange (C_acc := FArray.conversion.vector 8) (fun v ↦ v.map BitVec.toBits)
       (C_ctx := FArray.conversion.vector 64) (ctx := w) (ctx_val := w_val.map BitVec.toBits)

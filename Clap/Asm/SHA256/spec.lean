@@ -67,4 +67,14 @@ def sha256Rounds (state : Vector (BitVec 32) 8) (w : Vector (BitVec 32) 64) :
 :=
   Fin.foldl 64 (fun s i => sha256Round s K[i].toBitVec w[i]) state
 
+-- Process one 512-bit block (16 big-endian 32-bit words)
+def compressBlock
+  (state : Vector (BitVec 32) 8)
+  (block : Vector (BitVec 32) 16) :
+  Vector (BitVec 32) 8
+:=
+  let w := messageSchedule block
+  let state' := sha256Rounds state w
+  Vector.ofFn fun i => state[i] + state'[i]
+
 end Clap.Spec.SHA256
