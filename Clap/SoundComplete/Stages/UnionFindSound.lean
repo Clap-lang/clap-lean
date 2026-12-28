@@ -87,34 +87,46 @@ theorem forall_join_set! {Q : ℕ → Coefficients p → Prop} {forms : Array (O
 
 /-- `solve` keeps `θ` or solves `d` for a wire of `d` past the inputs. -/
 theorem _root_.Clap.Opt.UnionFind.Subst.solve_cases [Fact p.Prime] (θ : Opt.UnionFind.Subst p)
-    (k cap : ℕ) (uses : Array ℕ) (d : Coefficients p) :
-    (θ.solve k cap uses d).1 = θ ∨ ∃ v c, (v, c) ∈ d ∧ k < v ∧ (θ.solve k cap uses d).1 =
+    (k cap : ℕ) (occs : Array ℕ) (d : Coefficients p) :
+    (θ.solve k cap occs d).1 = θ ∨ ∃ v c, (v, c) ∈ d ∧ k < v ∧ (θ.solve k cap occs d).1 =
       ⟨θ.forms.set! v (some (Opt.scaled (-Opt.inv c) (d.filter (·.1 != v))))⟩ := by
   unfold Opt.UnionFind.Subst.solve
   split
   · exact .inl rfl
-  · dsimp only
-    split
-    · exact .inl rfl
-    · rename_i v c hvc
-      obtain ⟨hmem, hk⟩ := List.foldlRecOn
-        (motive := fun best : Option (ℕ × ZMod p) ↦ ∀ x, best = some x → x ∈ d ∧ k < x.1) d _
-        (fun x hx ↦ by cases hx) (fun best hb t ht ↦ by
-          rcases t with ⟨i, c⟩
-          dsimp only
-          intro x hx
-          split at hx
-          · rename_i hcond
-            simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
-            split at hx
-            · split at hx
-              · obtain rfl := Option.some.inj hx
-                exact ⟨ht, hcond.1⟩
-              · exact hb x hx
-            · obtain rfl := Option.some.inj hx
-              exact ⟨ht, hcond.1⟩
-          · exact hb x hx) (v, c) hvc
-      exact .inr ⟨v, c, hmem, hk, rfl⟩
+  · rename_i v c hpiv
+    unfold Opt.UnionFind.Subst.pivot? at hpiv
+    by_cases hlen : d.length > (if cap == 1 then 2 else Opt.UnionFind.maxTerms + 1)
+    · rw [if_pos hlen] at hpiv
+      cases hpiv
+    · rw [if_neg hlen] at hpiv
+      dsimp only at hpiv
+      split at hpiv
+      · cases hpiv
+      · rename_i v' c' hvc
+        by_cases hok : (cap == 1 ||
+            decide ((occs[v']?.getD 0 - 1) * (d.length - 2) ≤ d.length + cap)) = true
+        · rw [if_pos hok] at hpiv
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hpiv.symm)
+          obtain ⟨hmem, hk⟩ := List.foldlRecOn
+            (motive := fun best : Option (ℕ × ZMod p) ↦ ∀ x, best = some x → x ∈ d ∧ k < x.1) d _
+            (fun x hx ↦ by cases hx) (fun best hb t ht ↦ by
+              rcases t with ⟨i, c⟩
+              dsimp only
+              intro x hx
+              split at hx
+              · rename_i hcond
+                simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
+                split at hx
+                · split_ifs at hx
+                  all_goals first
+                    | (obtain rfl := Option.some.inj hx; exact ⟨ht, hcond.1⟩)
+                    | exact hb x hx
+                · obtain rfl := Option.some.inj hx
+                  exact ⟨ht, hcond.1⟩
+              · exact hb x hx) (v, c) hvc
+          exact .inr ⟨v, c, hmem, hk, rfl⟩
+        · rw [if_neg hok] at hpiv
+          cases hpiv
 
 section
 
@@ -184,39 +196,44 @@ theorem _root_.Clap.Opt.UnionFind.addAll_inv {k : ℕ} {acc : Opt.UnionFind.Subs
   exact hu'
 
 /-- `sweep` keeps a property of the forms that `visit` keeps on each row. -/
-theorem _root_.Clap.Opt.UnionFind.sweep_inv {rows : Opt.Rows p} {cap : ℕ} {uses : Array ℕ}
-    (hv : ∀ (θ : Opt.UnionFind.Subst p) q, q ∈ rows.rows → P θ.forms →
-      P (Opt.UnionFind.visit rows.numInputs cap uses θ q).1.forms)
-    {θ : Opt.UnionFind.Subst p} (h : P θ.forms) (seen : Array (Option (List ℕ))) :
-    P (Opt.UnionFind.sweep rows cap uses θ seen).1.forms := by
+theorem _root_.Clap.Opt.UnionFind.sweep_inv {rows : Opt.Rows p} {cap : ℕ}
+    (hv : ∀ (occs : Array ℕ) (θ : Opt.UnionFind.Subst p) q, q ∈ rows.rows → P θ.forms →
+      P (Opt.UnionFind.visit rows.numInputs cap occs θ q).1.forms)
+    (occs : Array ℕ) {θ : Opt.UnionFind.Subst p} (h : P θ.forms)
+    (seen : Array (Option (List ℕ))) :
+    P (Opt.UnionFind.sweep rows cap occs θ seen).1.forms := by
   unfold Opt.UnionFind.sweep
-  refine foldIdx_inv (fun acc : Opt.UnionFind.Subst p × Array (Option (List ℕ)) × Bool ↦
-      P acc.1.forms) h fun i hi acc ha ↦ ?_
-  obtain ⟨θ, seen, changed⟩ := acc
+  refine foldIdx_inv
+    (fun acc : Opt.UnionFind.Subst p × Array ℕ × Array (Option (List ℕ)) × Bool ↦ P acc.1.forms)
+    h fun i hi acc ha ↦ ?_
+  obtain ⟨θ, occs, seen, changed⟩ := acc
   dsimp only at ha ⊢
   repeat' split
   all_goals first
     | exact ha
-    | exact hv _ _ (Array.getElem_mem hi) ha
+    | exact hv _ _ _ (Array.getElem_mem hi) ha
 
 /-- `build.go` keeps a property of the forms that `gateSweep`, `sweep` and `flatten` keep. -/
 theorem _root_.Clap.Opt.UnionFind.build_go_inv {circuit : Circuit} {σ : HashConsSt p}
     {rows : Opt.Rows p} (hg : ∀ θ : Opt.UnionFind.Subst p, P θ.forms →
       P (Opt.UnionFind.gateSweep circuit σ rows.numInputs θ).1.forms)
-    (hs : ∀ cap uses (θ : Opt.UnionFind.Subst p) seen, P θ.forms →
-      P (Opt.UnionFind.sweep rows cap uses θ seen).1.forms)
-    (hf : ∀ θ : Opt.UnionFind.Subst p, P θ.forms → P θ.flatten.forms) (uses : Array ℕ) :
-    ∀ (n : ℕ) (θ : Opt.UnionFind.Subst p) (eqs elims : Array (Option (List ℕ))),
-      P θ.forms → P (Opt.UnionFind.build.go circuit σ rows uses n θ eqs elims).forms
-  | 0, θ, _, _, h => by
+    (hs : ∀ cap occs (θ : Opt.UnionFind.Subst p) seen, P θ.forms →
+      P (Opt.UnionFind.sweep rows cap occs θ seen).1.forms)
+    (hf : ∀ θ : Opt.UnionFind.Subst p, P θ.forms → P θ.flatten.forms) :
+    ∀ (n : ℕ) (occs : Array ℕ) (θ : Opt.UnionFind.Subst p)
+      (eqs elims : Array (Option (List ℕ))),
+      P θ.forms → P (Opt.UnionFind.build.go circuit σ rows n occs θ eqs elims).forms
+  | 0, _, θ, _, _, h => by
     rw [Opt.UnionFind.build.go.eq_1]
     exact hf θ h
-  | n + 1, θ, eqs, elims, h => by
+  | n + 1, occs, θ, eqs, elims, h => by
     rw [Opt.UnionFind.build.go.eq_2]
-    have h' := hs Opt.UnionFind.cap uses _ elims (hs 1 #[] _ eqs (hg θ h))
+    have h' := hs Opt.UnionFind.fillCap
+      (Opt.UnionFind.sweep rows 1 occs (Opt.UnionFind.gateSweep circuit σ rows.numInputs θ).1 eqs).2.1
+      _ elims (hs 1 occs _ eqs (hg θ h))
     dsimp only
     split
-    · exact Opt.UnionFind.build_go_inv hg hs hf uses n _ _ _ h'
+    · exact Opt.UnionFind.build_go_inv hg hs hf n _ _ _ _ h'
     · exact hf _ h'
 
 end
@@ -560,9 +577,9 @@ theorem _root_.Clap.Opt.UnionFind.Inv.gateSweep [Fact p.Prime] {k N : ℕ} {circ
 
 /-- `visit` keeps the invariant when `q` is over wires below `N`. -/
 theorem _root_.Clap.Opt.UnionFind.Inv.visit [Fact p.Prime] {k N : ℕ} {θ : Opt.UnionFind.Subst p}
-    (h : Opt.UnionFind.Inv k N θ.forms) (cap : ℕ) (uses : Array ℕ) {q : NormalQuadratic p}
+    (h : Opt.UnionFind.Inv k N θ.forms) (cap : ℕ) (occs : Array ℕ) {q : NormalQuadratic p}
     (hq : ∀ t ∈ q.A ++ q.B ++ q.C, t.1 < N) :
-    Opt.UnionFind.Inv k N (Opt.UnionFind.visit k cap uses θ q).1.forms := by
+    Opt.UnionFind.Inv k N (Opt.UnionFind.visit k cap occs θ q).1.forms := by
   have hA : ∀ t ∈ q.A, t.1 < N := fun t ht ↦
     hq t (List.mem_append_left _ (List.mem_append_left _ ht))
   have hB : ∀ t ∈ q.B, t.1 < N := fun t ht ↦
@@ -577,7 +594,7 @@ theorem _root_.Clap.Opt.UnionFind.Inv.visit [Fact p.Prime] {k N : ℕ} {θ : Opt
   · rename_i L hL
     obtain ⟨h3, h3'⟩ := h2.resolveCoeffs L
     have hd := h3' (lt_of_mem_linearForm? (h1' hA) (h2' hB) hC hL)
-    have hs := h3.solve cap uses hd
+    have hs := h3.solve cap occs hd
     split
     · rename_i θ' heq
       rw [heq] at hs
@@ -588,11 +605,11 @@ theorem _root_.Clap.Opt.UnionFind.Inv.visit [Fact p.Prime] {k N : ℕ} {θ : Opt
 
 /-- `sweep` keeps the invariant when every row is over wires below `N`. -/
 theorem _root_.Clap.Opt.UnionFind.Inv.sweep [Fact p.Prime] {N : ℕ} {rows : Opt.Rows p}
-    (hrows : ∀ q ∈ rows.rows, ∀ t ∈ q.A ++ q.B ++ q.C, t.1 < N) (cap : ℕ) (uses : Array ℕ)
+    (hrows : ∀ q ∈ rows.rows, ∀ t ∈ q.A ++ q.B ++ q.C, t.1 < N) (cap : ℕ) (occs : Array ℕ)
     {θ : Opt.UnionFind.Subst p} (h : Opt.UnionFind.Inv rows.numInputs N θ.forms)
     (seen : Array (Option (List ℕ))) :
-    Opt.UnionFind.Inv rows.numInputs N (Opt.UnionFind.sweep rows cap uses θ seen).1.forms :=
-  Opt.UnionFind.sweep_inv (fun _ q hq h' ↦ h'.visit cap uses (hrows q hq)) h seen
+    Opt.UnionFind.Inv rows.numInputs N (Opt.UnionFind.sweep rows cap occs θ seen).1.forms :=
+  Opt.UnionFind.sweep_inv (fun u _ q hq h' ↦ h'.visit cap u (hrows q hq)) occs h seen
 
 /-- `flatten` keeps the invariant. -/
 theorem _root_.Clap.Opt.UnionFind.Inv.flatten [Fact p.Prime] {k N : ℕ}
@@ -604,13 +621,14 @@ theorem _root_.Clap.Opt.UnionFind.Inv.flatten [Fact p.Prime] {k N : ℕ}
 /-- `build.go` keeps the invariant when the circuit has `N` wires and the rows are over them. -/
 theorem _root_.Clap.Opt.UnionFind.Inv.build_go [Fact p.Prime] {N : ℕ} {circuit : Circuit}
     {σ : HashConsSt p} {rows : Opt.Rows p} (hN : N = circuit.numVars rows.numInputs + 1)
-    (hrows : ∀ q ∈ rows.rows, ∀ t ∈ q.A ++ q.B ++ q.C, t.1 < N) (uses : Array ℕ) :
-    ∀ (n : ℕ) (θ : Opt.UnionFind.Subst p) (eqs elims : Array (Option (List ℕ))),
+    (hrows : ∀ q ∈ rows.rows, ∀ t ∈ q.A ++ q.B ++ q.C, t.1 < N) :
+    ∀ (n : ℕ) (occs : Array ℕ) (θ : Opt.UnionFind.Subst p)
+      (eqs elims : Array (Option (List ℕ))),
       Opt.UnionFind.Inv rows.numInputs N θ.forms →
         Opt.UnionFind.Inv rows.numInputs N
-          (Opt.UnionFind.build.go circuit σ rows uses n θ eqs elims).forms :=
+          (Opt.UnionFind.build.go circuit σ rows n occs θ eqs elims).forms :=
   Opt.UnionFind.build_go_inv (fun _ h ↦ h.gateSweep σ hN)
-    (fun cap u _ seen h ↦ h.sweep hrows cap u seen) (fun _ h ↦ h.flatten) uses
+    (fun cap u _ seen h ↦ h.sweep hrows cap u seen) (fun _ h ↦ h.flatten)
 
 /-- On well formed rows over the circuit's layout `build` gives forms with the invariant. -/
 theorem _root_.Clap.Opt.UnionFind.inv_build [Fact p.Prime] {circuit : Circuit}

@@ -1,4 +1,5 @@
 import Clap.Compiler.Compile
+import Clap.Util.Primes
 import Clap.Test.R1CS.Pipeline
 import Clap.Lang.Core.F.conditionalSwap
 import Clap.Lang.Core.FB.assertBool
@@ -920,22 +921,36 @@ def commonFactorShareProgram : ClapM 7 Unit := do
   let s ← share (← x * y)
   eq0 (← (← (← x * z) - s) - (← lit 2))
 
-/-- Single-use quadratic share in a linear sum wider than the union-find cap. -/
+/-- Linear triples nonzero at `(1, 3, 0)` over `ZMod 7`. -/
+def wideLinearTriples : List (ℕ × ℕ × ℕ) :=
+  let all := (List.range 6).flatMap fun a0 ↦
+    let a := a0 + 1
+    (List.range 7).flatMap fun b ↦
+      if (a + 3 * b) % 7 == 0 then []
+      else (List.range 7).map fun c ↦ (a, b, c)
+  all.take 136
+
+/-- Quadratic share read in two linear sums past the Markowitz fill-in bound. -/
 def wideLinearQuadShareProgram : ClapM 7 Unit := do
   let x ← input 0
   let y ← input 1
   let z ← input 2
-  let mut terms : List (HashConsM.BoundRef 7) := []
-  for k in List.range 7 do
-    terms := (← isZero (← x + (← lit (k : ZMod 7)))) :: terms
-  for k in List.range 7 do
-    terms := (← isZero (← y + (← lit (k : ZMod 7)))) :: terms
-  for k in List.range 3 do
-    terms := (← isZero (← z + (← lit (k : ZMod 7)))) :: terms
+  let mut terms1 : List (HashConsM.BoundRef 7) := []
+  let mut terms2 : List (HashConsM.BoundRef 7) := []
+  let mut idx := 0
+  for (a, b, c) in wideLinearTriples do
+    let ax ← (← lit (a : ZMod 7)) * x
+    let by_ ← (← lit (b : ZMod 7)) * y
+    let cz ← (← lit (c : ZMod 7)) * z
+    let flag ← isZero (← (← ax + by_) + cz)
+    if idx < 68 then terms1 := flag :: terms1 else terms2 := flag :: terms2
+    idx := idx + 1
   let s ← share (← x * y)
-  let z0 ← lit 0
-  let acc ← terms.foldlM (· + ·) z0
-  eq0 (← acc - s)
+  let c3 ← lit 3
+  let acc1 ← terms1.foldlM (· + ·) c3
+  let acc2 ← terms2.foldlM (· + ·) c3
+  eq0 (← acc1 - s)
+  eq0 (← acc2 - s)
 
 /-- Shared boolean `and`, `or`, `xor` and `conditionallyAssert` chain. -/
 def sharedBoolChainProgram : ClapM 7 Unit := do
@@ -974,7 +989,7 @@ example : let c := rowsWith commonFactorShareProgram compacted
     (c.rows.size, c.numWires) == (2, 5) && (i.rows.size, i.numWires) == (1, 4) := by
   native_decide
 
--- Single-use quadratic share inlines into a wide linear row past the union-find cap.
+-- Quadratic share inlines into two wide linear rows past the Markowitz fill-in bound.
 example : let c := rowsWith wideLinearQuadShareProgram compacted
     let i := rowsWith wideLinearQuadShareProgram inlined
     i.rows.size + 1 == c.rows.size && i.numWires + 1 == c.numWires &&
@@ -1282,6 +1297,96 @@ example : (outputOf oneHotWrapProgram #[0, 1, 0] Opt.all).isSome &&
     sameInputsFast oneHotWrapProgram inlined &&
     csSameInputs oneHotWrapProgram Opt.all &&
     inlineLiftsBackFast oneHotWrapProgram := by
+  native_decide
+
+/-! ### Markowitz fill-in bound -/
+
+/-- Sum of the first `n` inputs over `ZMod 7`. -/
+def sumInputs7 (n : ℕ) : ClapM 7 (BoundRef 7) := do
+  let mut acc ← input 0
+  for k in List.range (n - 1) do
+    acc ← acc + (← input (k + 1))
+  return acc
+
+/-- Single-use 24-term linear share feeding one product row. -/
+def wideSingleUseSumProgram : ClapM 7 Unit := do
+  let s ← share (← sumInputs7 24)
+  eq0 (← (← s * (← input 0)) - (← input 1))
+
+/-- High-fanout 20-term linear share read in eight distinct quadratic rows. -/
+def highFanoutGuardProgram : ClapM 7 Unit := do
+  let s ← share (← sumInputs7 20)
+  for k in List.range 8 do
+    eq0 (← (← s * (← input k)) - (← input (k + 8)))
+
+/-- Linear sum equated to a high-fanout quadratic share. -/
+def eqOccTransferProgram : ClapM 7 Unit := do
+  let v ← share (← sumInputs7 24)
+  let u ← share (← (← input 0) * (← input 1))
+  eq0 (← u - v)
+  for k in List.range 8 do
+    eq0 (← (← u * (← input (k + 2))) - (← input (k + 10)))
+
+/-- Standalone 64-bit range check over BN254. -/
+def num2bits64Program : ClapM Primes.bn254 Unit := do
+  let x ← liftM (mkVar (p := Primes.bn254) 0)
+  let _ ← num2bits 64 x
+
+/-- Small multi-gate linear sum used once in a product row. -/
+def markowitzElimSmallProgram : ClapM 7 Unit := do
+  let x ← input 0
+  let y ← input 1
+  let z ← input 2
+  let b ← num2bits 2 x
+  let s ← share (← (← (← (← x + y) + z) + b[0]) + b[1])
+  eq0 (← (← s * y) - z)
+
+/-- Small linear sum equated to a quadratic share read in another product row. -/
+def markowitzTransferSmallProgram : ClapM 7 Unit := do
+  let x ← input 0
+  let y ← input 1
+  let z ← input 2
+  let v ← share (← (← x + y) + z)
+  let u ← share (← x * y)
+  eq0 (← u - v)
+  eq0 (← (← u * z) - x)
+
+/-- Total nonzero terms across all three matrices of `r`. -/
+def totalTerms (r : Clap.Serialize.R1CSv1) : ℕ :=
+  r.constraints.foldl (fun n c ↦ n + c.termsA.size + c.termsB.size + c.termsC.size) 0
+
+-- Single-use wide linear sum eliminates its share row and reduces total terms.
+example : let r0 := (compile wideSingleUseSumProgram 24 0 {}).toOption
+    let r1 := (compile wideSingleUseSumProgram 24 0 compacted).toOption
+    r0.map (fun r ↦ (r.constraints.size, r.header.nWires.toNat, totalTerms r)) ==
+      some (2, 26, 29) &&
+    r1.map (fun r ↦ (r.constraints.size, r.header.nWires.toNat, totalTerms r)) ==
+      some (1, 25, 26) := by
+  native_decide
+
+-- 64-bit range check drops its recomposition row over BN254.
+example : (outputOf num2bits64Program #[42] {}).map (fun (r, w, _, _) ↦ (r, w)) == some (65, 66) &&
+    (outputOf num2bits64Program #[42] compacted).map (fun (r, w, _, _) ↦ (r, w)) ==
+      some (64, 65) := by
+  native_decide
+
+-- High-fanout linear share stays to avoid matrix fill-in across eight rows.
+example : (compile highFanoutGuardProgram 20 0 {}).toOption.map
+      (fun r ↦ (r.constraints.size, r.header.nWires.toNat)) == some (9, 22) &&
+    (compile highFanoutGuardProgram 20 0 compacted).toOption.map
+      (fun r ↦ (r.constraints.size, r.header.nWires.toNat)) == some (9, 22) := by
+  native_decide
+
+-- Equality sweep transfers occurrences from `u` to `v` so `v` stays uneliminated.
+example : (compile eqOccTransferProgram 24 0 {}).toOption.map
+      (fun r ↦ (r.constraints.size, r.header.nWires.toNat)) == some (11, 27) &&
+    (compile eqOccTransferProgram 24 0 compacted).toOption.map
+      (fun r ↦ (r.constraints.size, r.header.nWires.toNat)) == some (10, 26) := by
+  native_decide
+
+-- Small Markowitz test programs keep accepted inputs and lift every witness back.
+example : [markowitzElimSmallProgram, markowitzTransferSmallProgram].all fun program ↦
+    sameInputs program && liftsBack program := by
   native_decide
 
 /-! ## Selecting passes -/

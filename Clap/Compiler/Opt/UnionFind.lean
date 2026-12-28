@@ -19,8 +19,8 @@ variable {p : ℕ} [Fact (Nat.Prime p)]
 /-- Linear forms with more terms compare by structure. -/
 def maxTerms : ℕ := 512
 
-/-- The most terms of the form an eliminated wire becomes. -/
-def cap : ℕ := 16
+/-- Maximum net nonzero fill-in allowed when eliminating a linear wire. -/
+def fillCap : ℕ := 64
 
 /-- The most rounds. -/
 def rounds : ℕ := 8
@@ -94,27 +94,41 @@ def resolveCoeffs (θ : Subst p) (a : Coefficients p) : Coefficients p × Subst 
 def flatten (θ : Subst p) : Subst p :=
   foldRange 0 θ.forms.size θ find
 
-/-- `θ` with `d = 0` solved for a wire past the inputs, the one in the fewest `uses` and the largest
-of those, unless `d` has more than `cap + 1` terms. Also whether it changed. `d` is over wires that
-are not replaced. -/
-def solve (θ : Subst p) (numInputs cap : ℕ) (uses : Array ℕ) (d : Coefficients p) :
-    Subst p × Bool :=
-  if d.length > cap + 1 then (θ, false) else
-  let pivot := d.foldl (init := none) fun best (i, c) ↦
-    if numInputs < i && i < θ.forms.size then
+/-- Selected pivot wire and coefficient for `d = 0` when within the `cap` bound. -/
+def pivot? (numInputs numWires cap : ℕ) (occs : Array ℕ) (d : Coefficients p) :
+    Option (ℕ × ZMod p) :=
+  if d.length > (if cap == 1 then 2 else maxTerms + 1) then none else
+  let cand := d.foldl (init := none) fun best (i, c) ↦
+    if numInputs < i && i < numWires then
       match best with
-      | some (j, _) => if uses[i]?.getD 0 ≤ uses[j]?.getD 0 then some (i, c) else best
+      | some (j, _) =>
+        let take :=
+          if cap == 1 then j ≤ i
+          else
+            let oi := occs[i]?.getD 0
+            let oj := occs[j]?.getD 0
+            oi < oj || (oi == oj && j ≤ i)
+        if take then some (i, c) else best
       | none => some (i, c)
     else best
-  match pivot with
+  match cand with
+  | none => none
+  | some (v, c) =>
+    if cap == 1 || (occs[v]?.getD 0 - 1) * (d.length - 2) ≤ d.length + cap then some (v, c)
+    else none
+
+/-- `θ` with `d = 0` solved for its chosen pivot wire when within the `cap` bound. -/
+def solve (θ : Subst p) (numInputs cap : ℕ) (occs : Array ℕ) (d : Coefficients p) :
+    Subst p × Bool :=
+  match pivot? numInputs θ.forms.size cap occs d with
   | none => (θ, false)
   | some (v, c) => (⟨θ.forms.set! v (some (scaled (-inv c) (d.filter (·.1 != v))))⟩, true)
 
 /-- `solve` on `d` resolved under `θ`. -/
-def union (θ : Subst p) (numInputs cap : ℕ) (uses : Array ℕ) (d : Coefficients p) :
+def union (θ : Subst p) (numInputs cap : ℕ) (occs : Array ℕ) (d : Coefficients p) :
     Subst p × Bool :=
   let (d, θ) := θ.resolveCoeffs d
-  θ.solve numInputs cap uses d
+  θ.solve numInputs cap occs d
 
 end Subst
 
@@ -261,11 +275,24 @@ def gateSweep (circuit : Circuit) (σ : HashConsSt p) (numInputs : ℕ) (θ : Su
 
 /-! ## Rows -/
 
-/-- The number of rows each wire is in. -/
-def usesOf (numWires : ℕ) (rows : Array (NormalQuadratic p)) : Array ℕ :=
-  (foldIdx rows (Array.replicate numWires 0, Array.replicate numWires 0) fun (uses, mark) q j ↦
-    let (ws, mark) := wiresOf mark (j + 1) q
-    (ws.foldl (fun uses i ↦ uses.modify i (· + 1)) uses, mark)).1
+/-- Side-occurrence count of each positive wire below `numWires` across `rows`. -/
+def occsOf (numWires : ℕ) (rows : Array (NormalQuadratic p)) : Array ℕ :=
+  let side (acc : Array ℕ × Array ℕ) (stamp : ℕ) (a : Coefficients p) : Array ℕ × Array ℕ :=
+    a.foldl (init := acc) fun (occs, mark) (i, c) ↦
+      if 0 < i && i < numWires && c.val != 0 && mark[i]?.getD 0 != stamp then
+        (occs.modify i (· + 1), mark.setIfInBounds i stamp)
+      else (occs, mark)
+  (foldIdx rows (Array.replicate numWires 0, Array.replicate numWires 0) fun acc q j ↦
+    let acc := side acc (3 * j + 1) q.A
+    let acc := side acc (3 * j + 2) q.B
+    side acc (3 * j + 3) q.C).1
+
+/-- Updated side-occurrence counts after eliminating pivot `v` using row `d = 0`. -/
+def updateOccs (occs : Array ℕ) (v : ℕ) (d : Coefficients p) : Array ℕ :=
+  let ov := occs[v]?.getD 0
+  let occs := d.foldl (init := occs) fun occs (w, _) ↦
+    if 0 < w && w != v then occs.modify w fun ow ↦ (ow + ov) - 2 else occs
+  occs.setIfInBounds v 0
 
 /-- The wires of `a` past the inputs, then `acc`. -/
 def wiresPast (numInputs : ℕ) (a : Coefficients p) (acc : List ℕ) : List ℕ :=
@@ -274,48 +301,49 @@ def wiresPast (numInputs : ℕ) (a : Coefficients p) (acc : List ℕ) : List ℕ
 /-- Whether no wire of `ws` is replaced. -/
 def unreplaced (θ : Subst p) (ws : List ℕ) : Bool := ws.all fun w ↦ (θ.form? w).isNone
 
-/-- Row `q` under `θ` solved for a wire when it is linear and the rest has at most `cap` terms,
-whether a wire was replaced, and the wires whose replacement can change the outcome. -/
-def visit (numInputs cap : ℕ) (uses : Array ℕ) (θ : Subst p) (q : NormalQuadratic p) :
-    Subst p × Bool × List ℕ :=
+/-- Row `q` under `θ` solved for a pivot wire when linear and within the `cap` bound. -/
+def visit (numInputs cap : ℕ) (occs : Array ℕ) (θ : Subst p) (q : NormalQuadratic p) :
+    Subst p × Array ℕ × Bool × List ℕ :=
   let (A, θ) := θ.resolveCoeffs q.A
   let (B, θ) := θ.resolveCoeffs q.B
   match linearForm? A B q.C with
-  | none => (θ, false, wiresPast numInputs A (wiresPast numInputs B []))
+  | none => (θ, occs, false, wiresPast numInputs A (wiresPast numInputs B []))
   | some L =>
     let (d, θ) := θ.resolveCoeffs L
-    match θ.solve numInputs cap uses d with
-    | (θ, true) => (θ, true, [])
-    | (θ, false) => (θ, false, wiresPast numInputs d [])
+    let numWires := θ.forms.size
+    match θ.solve numInputs cap occs d with
+    | (θ, true) =>
+      let occs := match Subst.pivot? numInputs numWires cap occs d with
+        | some (v, _) => updateOccs occs v d
+        | none => occs
+      (θ, occs, true, [])
+    | (θ, false) => (θ, occs, false, wiresPast numInputs d [])
 
-/-- `visit` on each row in order, and whether a wire was replaced. A row whose wires were not
-replaced since its last visit is skipped. -/
-def sweep (rows : Rows p) (cap : ℕ) (uses : Array ℕ) (θ : Subst p)
-    (seen : Array (Option (List ℕ))) : Subst p × Array (Option (List ℕ)) × Bool :=
-  foldIdx rows.rows (θ, seen, false) fun (θ, seen, changed) q i ↦
+/-- `visit` on each dirty row in order while threading updated occurrence counts. -/
+def sweep (rows : Rows p) (cap : ℕ) (occs : Array ℕ) (θ : Subst p)
+    (seen : Array (Option (List ℕ))) : Subst p × Array ℕ × Array (Option (List ℕ)) × Bool :=
+  foldIdx rows.rows (θ, occs, seen, false) fun (θ, occs, seen, changed) q i ↦
     if (match seen[i]? with | some (some ws) => unreplaced θ ws | _ => false) then
-      (θ, seen, changed)
+      (θ, occs, seen, changed)
     else
-      let (θ, replaced, ws) := visit rows.numInputs cap uses θ q
-      (θ, seen.set! i (some ws), changed || replaced)
+      let (θ, occs, replaced, ws) := visit rows.numInputs cap occs θ q
+      (θ, occs, seen.set! i (some ws), changed || replaced)
 
 /-! ## Driver -/
 
-/-- The substitution for `rows`. Each round adds the equalities of the gates, then each row that is
-`x = c * y` or `x = k`, then eliminates the wire in the fewest rows with each linear row. Rounds run
-until one replaces no wire. -/
+/-- Substitution built in rounds of gate equalities, row equalities and linear eliminations. -/
 def build (circuit : Circuit) (σ : HashConsSt p) (rows : Rows p) : Subst p :=
-  let uses := usesOf rows.numWires rows.rows
-  go uses rounds ⟨.replicate rows.numWires none⟩ (.replicate rows.rows.size none)
+  let occs := occsOf rows.numWires rows.rows
+  go rounds occs ⟨.replicate rows.numWires none⟩ (.replicate rows.rows.size none)
     (.replicate rows.rows.size none)
 where
-  go (uses : Array ℕ) : ℕ → Subst p → Array (Option (List ℕ)) → Array (Option (List ℕ)) → Subst p
-    | 0, θ, _, _ => θ.flatten
-    | n + 1, θ, equalities, eliminations =>
+  go : ℕ → Array ℕ → Subst p → Array (Option (List ℕ)) → Array (Option (List ℕ)) → Subst p
+    | 0, _, θ, _, _ => θ.flatten
+    | n + 1, occs, θ, equalities, eliminations =>
       let (θ, c₀) := gateSweep circuit σ rows.numInputs θ
-      let (θ, equalities, c₁) := sweep rows 1 #[] θ equalities
-      let (θ, eliminations, c₂) := sweep rows cap uses θ eliminations
-      if c₀ || c₁ || c₂ then go uses n θ equalities eliminations else θ.flatten
+      let (θ, occs, equalities, c₁) := sweep rows 1 occs θ equalities
+      let (θ, occs, eliminations, c₂) := sweep rows fillCap occs θ eliminations
+      if c₀ || c₁ || c₂ then go n occs θ equalities eliminations else θ.flatten
 
 /-- The rows under the substitution. -/
 def run (circuit : Circuit) (σ : HashConsSt p) (rows : Rows p) : Rows p × RowsOrigin :=

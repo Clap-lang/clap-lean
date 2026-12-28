@@ -118,8 +118,8 @@ theorem _root_.Clap.Opt.UnionFind.Fixes.addAll [Fact p.Prime] {w : ℕ → ZMod 
 /-- `visit` keeps `Fixes` when ONE is 1 and `q` holds. -/
 theorem _root_.Clap.Opt.UnionFind.Fixes.visit [Fact p.Prime] {w : ℕ → ZMod p} {k : ℕ}
     {θ : Opt.UnionFind.Subst p} (h : Opt.UnionFind.Fixes w θ.forms) (h0 : w 0 = 1) (cap : ℕ)
-    (uses : Array ℕ) {q : NormalQuadratic p} (hq : q.Holds w) :
-    Opt.UnionFind.Fixes w (Opt.UnionFind.visit k cap uses θ q).1.forms := by
+    (occs : Array ℕ) {q : NormalQuadratic p} (hq : q.Holds w) :
+    Opt.UnionFind.Fixes w (Opt.UnionFind.visit k cap occs θ q).1.forms := by
   obtain ⟨h1, hA, -⟩ := h.resolveCoeffs q.A
   obtain ⟨h2, hB, -⟩ := h1.resolveCoeffs q.B
   unfold Opt.UnionFind.visit
@@ -132,7 +132,7 @@ theorem _root_.Clap.Opt.UnionFind.Fixes.visit [Fact p.Prime] {w : ℕ → ZMod p
       unfold NormalQuadratic.Holds at hq
       simp only [evalCoeffs_eq_termsValue] at hA hB hq ⊢
       rw [termsValue_linearForm? h0 hL, hA, hB, hq, sub_self]
-    have hs := h3.solve k cap uses hc (hd.trans hL0)
+    have hs := h3.solve k cap occs hc (hd.trans hL0)
     split
     · rename_i θ' heq
       rw [heq] at hs
@@ -144,10 +144,10 @@ theorem _root_.Clap.Opt.UnionFind.Fixes.visit [Fact p.Prime] {w : ℕ → ZMod p
 /-- `sweep` keeps `Fixes` when ONE is 1 and every row holds. -/
 theorem _root_.Clap.Opt.UnionFind.Fixes.sweep [Fact p.Prime] {w : ℕ → ZMod p} {rows : Opt.Rows p}
     {θ : Opt.UnionFind.Subst p} (h : Opt.UnionFind.Fixes w θ.forms) (h0 : w 0 = 1)
-    (hrows : ∀ q ∈ rows.rows, q.Holds w) (cap : ℕ) (uses : Array ℕ)
+    (hrows : ∀ q ∈ rows.rows, q.Holds w) (cap : ℕ) (occs : Array ℕ)
     (seen : Array (Option (List ℕ))) :
-    Opt.UnionFind.Fixes w (Opt.UnionFind.sweep rows cap uses θ seen).1.forms :=
-  Opt.UnionFind.sweep_inv (fun _ q hq h' ↦ h'.visit h0 cap uses (hrows q hq)) h seen
+    Opt.UnionFind.Fixes w (Opt.UnionFind.sweep rows cap occs θ seen).1.forms :=
+  Opt.UnionFind.sweep_inv (fun u _ q hq h' ↦ h'.visit h0 cap u (hrows q hq)) occs h seen
 
 /-- `flatten` keeps `Fixes`. -/
 theorem _root_.Clap.Opt.UnionFind.Fixes.flatten [Fact p.Prime] {w : ℕ → ZMod p}
@@ -161,13 +161,13 @@ theorem _root_.Clap.Opt.UnionFind.Fixes.build_go [Fact p.Prime] {w : ℕ → ZMo
     {circuit : Circuit} {σ : HashConsSt p} {rows : Opt.Rows p} (h0 : w 0 = 1)
     (hrows : ∀ q ∈ rows.rows, q.Holds w)
     (hg : ∀ θ : Opt.UnionFind.Subst p, Opt.UnionFind.Fixes w θ.forms →
-      Opt.UnionFind.Fixes w (Opt.UnionFind.gateSweep circuit σ rows.numInputs θ).1.forms)
-    (uses : Array ℕ) :
-    ∀ (n : ℕ) (θ : Opt.UnionFind.Subst p) (eqs elims : Array (Option (List ℕ))),
+      Opt.UnionFind.Fixes w (Opt.UnionFind.gateSweep circuit σ rows.numInputs θ).1.forms) :
+    ∀ (n : ℕ) (occs : Array ℕ) (θ : Opt.UnionFind.Subst p)
+      (eqs elims : Array (Option (List ℕ))),
       Opt.UnionFind.Fixes w θ.forms →
-        Opt.UnionFind.Fixes w (Opt.UnionFind.build.go circuit σ rows uses n θ eqs elims).forms :=
+        Opt.UnionFind.Fixes w (Opt.UnionFind.build.go circuit σ rows n occs θ eqs elims).forms :=
   Opt.UnionFind.build_go_inv hg (fun cap u _ seen h ↦ h.sweep h0 hrows cap u seen)
-    (fun _ h ↦ h.flatten) uses
+    (fun _ h ↦ h.flatten)
 
 /-- `build` gives forms with `Fixes` when ONE is 1, every row holds and the gate sweep keeps it. -/
 theorem _root_.Clap.Opt.UnionFind.fixes_build [Fact p.Prime] {w : ℕ → ZMod p} {circuit : Circuit}
