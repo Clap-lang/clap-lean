@@ -30,17 +30,56 @@ private theorem rowAllowed_some {rows : Array (NormalQuadratic p)} {excluded : A
     exact ⟨hc.1, hc.2, h⟩
   · cases h
 
-/-- One validated `BoolStep` produces a boolean wire on `w`. -/
-theorem checkBoolStep_sound [Fact p.Prime] {rows : Array (NormalQuadratic p)}
-    {excluded isBool : Array Bool} {w : ℕ → ZMod p} (h0 : w 0 = 1)
+/-- Every recorded pair in `excl` has zero product on `w`. -/
+def ExclPairsSound [Fact p.Prime] (w : ℕ → ZMod p) (excl : Opt.Inline.ExclPairs) : Prop :=
+  ∀ pr, excl.contains pr = true → w pr.1 * w pr.2 = 0
+
+/-- Querying a sound `ExclPairs` set yields a zero product. -/
+theorem hasExclPair_sound [Fact p.Prime] {w : ℕ → ZMod p} {excl : Opt.Inline.ExclPairs}
+    (hex : ExclPairsSound w excl) {u v : ℕ} (h : Opt.Inline.hasExclPair excl u v = true) :
+    w u * w v = 0 := by
+  unfold Opt.Inline.hasExclPair at h
+  simp only [Bool.and_eq_true] at h
+  have hpr := hex (Opt.Inline.normPair u v) h.2
+  unfold Opt.Inline.normPair at hpr
+  split at hpr
+  · exact hpr
+  · rw [mul_comm]; exact hpr
+
+/-- Inserting a proved zero-product pair preserves `ExclPairsSound`. -/
+theorem insertExclPair_sound [Fact p.Prime] {w : ℕ → ZMod p} {excl : Opt.Inline.ExclPairs}
+    {u v : ℕ} (hex : ExclPairsSound w excl) (huv : w u * w v = 0) :
+    ExclPairsSound w (Opt.Inline.insertExclPair excl u v) := by
+  unfold Opt.Inline.insertExclPair
+  split
+  · exact hex
+  · intro pr hpr
+    rw [Std.HashSet.contains_insert] at hpr
+    rcases Bool.or_eq_true_iff.mp hpr with heq | hold
+    · have hpeq : Opt.Inline.normPair u v = pr := beq_iff_eq.mp heq
+      rw [← hpeq]
+      unfold Opt.Inline.normPair
+      split
+      · exact huv
+      · rw [mul_comm]; exact huv
+    · exact hex pr hold
+
+/-- One validated `FactStep` produces a sound boolean or mutual-exclusion fact on `w`. -/
+theorem checkFactStep_sound [Fact p.Prime] {numWires : ℕ} {rows : Array (NormalQuadratic p)}
+    {excluded isBool : Array Bool} {excl : Opt.Inline.ExclPairs} {w : ℕ → ZMod p} (h0 : w 0 = 1)
     (hrows : ∀ r q, r < rows.size → excluded[r]?.getD false = false → rows[r]? = some q → q.Holds w)
-    (hprev : ∀ b, isBool[b]?.getD false = true → w b * w b = w b)
-    {step : Opt.Inline.BoolStep p} {b : ℕ}
-    (hstep : Opt.Inline.checkBoolStep rows excluded isBool step = some b) :
-    w b * w b = w b := by
+    (hprevB : ∀ b, isBool[b]?.getD false = true → w b * w b = w b)
+    (hprevE : ExclPairsSound w excl)
+    {step : Opt.Inline.FactStep p} {out : Opt.Inline.VerifiedFact}
+    (hstep : Opt.Inline.checkFactStep numWires rows excluded isBool excl step = some out) :
+    match out with
+    | .bool b => w b * w b = w b
+    | .excl u v => w u * w v = 0 := by
+  have heFn : ∀ u v, Opt.Inline.hasExclPair excl u v = true → w u * w v = 0 :=
+    fun _ _ h ↦ hasExclPair_sound hprevE h
   cases step with
   | bitRow r bw =>
-    unfold Opt.Inline.checkBoolStep at hstep
+    unfold Opt.Inline.checkFactStep at hstep
     dsimp only at hstep
     split at hstep
     · cases hstep
@@ -61,7 +100,7 @@ theorem checkBoolStep_sound [Fact p.Prime] {rows : Array (NormalQuadratic p)}
           exact bitRow_bool hlt.1 hc.1 hc.2 hf0
         · cases hstep
   | isZeroPair r1 r2 o =>
-    unfold Opt.Inline.checkBoolStep at hstep
+    unfold Opt.Inline.checkFactStep at hstep
     dsimp only at hstep
     split at hstep
     · cases hstep
@@ -93,7 +132,7 @@ theorem checkBoolStep_sound [Fact p.Prime] {rows : Array (NormalQuadratic p)}
               exact isZeroPair_bool hlt.1 hc.1.1.1 hc.1.1.2 hc.1.2 hc.2 hf1 hf2
             · cases hstep
   | derived r y P =>
-    unfold Opt.Inline.checkBoolStep at hstep
+    unfold Opt.Inline.checkFactStep at hstep
     dsimp only at hstep
     split at hstep
     · cases hstep
@@ -111,35 +150,134 @@ theorem checkBoolStep_sound [Fact p.Prime] {rows : Array (NormalQuadratic p)}
           obtain ⟨hrlt, hex, hget⟩ := rowAllowed_some hr
           have hf0 := (holds_iff_eval_ofQuadratic_eq_zero h0 q).mp (hrows r q hrlt hex hget)
           simp only [Bool.and_eq_true] at hc
-          exact derived_bool hprev hlt.1.1 hc.1.1 hc.1.2 hc.2 hf0
+          exact derived_bool_env hprevB heFn hlt.1.1 hc.1.1 hc.1.2 hc.2 hf0
         · cases hstep
+  | zeroProd r u v =>
+    unfold Opt.Inline.checkFactStep at hstep
+    dsimp only at hstep
+    split at hstep
+    · cases hstep
+    · rename_i hlt
+      have hu : 0 < u ∧ 0 < v := by
+        cases h1 : decide (0 < u) <;> cases h2 : decide (0 < v) <;> simp [h1, h2] at hlt
+        exact ⟨of_decide_eq_true h1, of_decide_eq_true h2⟩
+      cases hr : Opt.Inline.rowAllowed rows excluded r with
+      | none => rw [hr] at hstep; cases hstep
+      | some q =>
+        rw [hr] at hstep
+        dsimp only at hstep
+        split at hstep
+        · cases hstep
+        · generalize (if u ≤ v then [u, v] else [v, u]) = m at hstep
+          split at hstep
+          · rename_i hc
+            obtain rfl := Option.some.inj hstep
+            obtain ⟨hrlt, hex, hget⟩ := rowAllowed_some hr
+            have hf0 := (holds_iff_eval_ofQuadratic_eq_zero h0 q).mp (hrows r q hrlt hex hget)
+            simp only [Bool.and_eq_true] at hc
+            exact zeroProd_excl hu.1 hu.2 hc.1 hc.2 hf0
+          · cases hstep
+  | offsetExcl r1 r2 u v =>
+    unfold Opt.Inline.checkFactStep at hstep
+    dsimp only at hstep
+    split at hstep
+    · cases hstep
+    · rename_i hlt
+      have huv : 0 < u ∧ 0 < v := by
+        cases h1 : decide (0 < u) <;> cases h2 : decide (0 < v) <;> simp [h1, h2] at hlt
+        exact ⟨of_decide_eq_true h1, of_decide_eq_true h2⟩
+      cases hr1 : Opt.Inline.rowAllowed rows excluded r1 with
+      | none => rw [hr1] at hstep; cases hstep
+      | some q1 =>
+        cases hr2 : Opt.Inline.rowAllowed rows excluded r2 with
+        | none => rw [hr1, hr2] at hstep; cases hstep
+        | some q2 =>
+          rw [hr1, hr2] at hstep
+          dsimp only at hstep
+          split at hstep
+          · cases hstep
+          · cases hw : Opt.Inline.extractOffsetExclWitness q1 q2 u v with
+            | none => rw [hw] at hstep; cases hstep
+            | some wit =>
+              obtain ⟨E, δ1, δ2, k1, k2⟩ := wit
+              rw [hw] at hstep
+              dsimp only at hstep
+              split at hstep
+              · rename_i hc
+                obtain rfl := Option.some.inj hstep
+                obtain ⟨h1lt, h1ex, h1get⟩ := rowAllowed_some hr1
+                obtain ⟨h2lt, h2ex, h2get⟩ := rowAllowed_some hr2
+                have hf1 := (holds_iff_eval_ofQuadratic_eq_zero h0 q1).mp (hrows r1 q1 h1lt h1ex h1get)
+                have hf2 := (holds_iff_eval_ofQuadratic_eq_zero h0 q2).mp (hrows r2 q2 h2lt h2ex h2get)
+                simp only [Bool.and_eq_true] at hc
+                have hz1 := offsetFactor_zero huv.1 hc.1.1.1.1.1 hc.1.2 hf1
+                have hz2 := offsetFactor_zero huv.2 hc.1.1.1.1.2 hc.2 hf2
+                exact offsetPair_excl hz1 hz2 hc.1.1.1.2
+              · cases hstep
+  | derivedExcl r y v P =>
+    unfold Opt.Inline.checkFactStep at hstep
+    dsimp only at hstep
+    split at hstep
+    · cases hstep
+    · rename_i hlt
+      have hyv : 0 < y ∧ 0 < v := by
+        cases h1 : decide (0 < y) <;> cases h2 : decide (0 < v) <;> simp [h1, h2] at hlt
+        exact ⟨of_decide_eq_true h1, of_decide_eq_true h2⟩
+      cases hr : Opt.Inline.rowAllowed rows excluded r with
+      | none => rw [hr] at hstep; cases hstep
+      | some q =>
+        rw [hr] at hstep
+        dsimp only at hstep
+        split at hstep
+        · cases hstep
+        · split at hstep
+          · rename_i hc
+            obtain rfl := Option.some.inj hstep
+            obtain ⟨hrlt, hex, hget⟩ := rowAllowed_some hr
+            have hf0 := (holds_iff_eval_ofQuadratic_eq_zero h0 q).mp (hrows r q hrlt hex hget)
+            simp only [Bool.and_eq_true] at hc
+            exact derived_excl hprevB heFn hyv.1 hyv.2 hc.1.1 hc.1.2 hc.2 hf0
+          · cases hstep
 
-/-- Every wire marked by `evalBoolCert` is boolean whenever all non-excluded rows hold on `w`. -/
-theorem validBoolCert_sound [Fact p.Prime] {numWires : ℕ} {rows : Array (NormalQuadratic p)}
-    {excluded : Array Bool} {cert : Opt.Inline.BoolCert p} {w : ℕ → ZMod p} (h0 : w 0 = 1)
+/-- Every fact produced by `evalFactCert` holds whenever all non-excluded rows hold on `w`. -/
+theorem evalFactCert_sound [Fact p.Prime] {numWires : ℕ} {rows : Array (NormalQuadratic p)}
+    {excluded : Array Bool} {cert : Opt.Inline.FactCert p} {w : ℕ → ZMod p} (h0 : w 0 = 1)
     (hrows : ∀ r q, r < rows.size → excluded[r]?.getD false = false → rows[r]? = some q → q.Holds w) :
-    ∀ b, (Opt.Inline.evalBoolCert numWires rows excluded cert)[b]?.getD false = true →
-      w b * w b = w b := by
-  unfold Opt.Inline.evalBoolCert
-  refine foldIdx_inv
-    (fun arr : Array Bool ↦ ∀ b, arr[b]?.getD false = true → w b * w b = w b)
-    (fun b hb ↦ by
-      rw [Array.getElem?_replicate] at hb
-      split at hb <;> simp at hb) ?_
-  intro idx _ arr harr
-  cases hs : Opt.Inline.checkBoolStep rows excluded arr cert[idx] with
-  | none => exact harr
-  | some b0 =>
-    have hb0 := checkBoolStep_sound h0 hrows harr hs
-    intro b hb
-    rw [Array.getElem?_setIfInBounds] at hb
-    split at hb
-    · split at hb
-      · rename_i heq _
-        subst heq
-        exact hb0
-      · simp at hb
-    · exact harr b hb
+    let res := Opt.Inline.evalFactCert numWires rows excluded cert
+    (∀ b, res.1[b]?.getD false = true → w b * w b = w b) ∧
+      (∀ u v, Opt.Inline.hasExclPair res.2 u v = true → w u * w v = 0) := by
+  have hfold :
+      let res := Opt.Inline.evalFactCert numWires rows excluded cert
+      (∀ b, res.1[b]?.getD false = true → w b * w b = w b) ∧ ExclPairsSound w res.2 := by
+    unfold Opt.Inline.evalFactCert
+    refine foldIdx_inv
+      (fun acc : Array Bool × Opt.Inline.ExclPairs ↦
+        (∀ b, acc.1[b]?.getD false = true → w b * w b = w b) ∧ ExclPairsSound w acc.2)
+      ⟨fun b hb ↦ by
+        rw [Array.getElem?_replicate] at hb
+        split at hb <;> simp at hb,
+       fun pr hpr ↦ by simp at hpr⟩ ?_
+    intro idx _ acc ⟨hB, hE⟩
+    obtain ⟨isBool, excl⟩ := acc
+    dsimp only at hB hE ⊢
+    cases hs : Opt.Inline.checkFactStep numWires rows excluded isBool excl cert[idx] with
+    | none => exact ⟨hB, hE⟩
+    | some out =>
+      have hout := checkFactStep_sound h0 hrows hB hE hs
+      cases out with
+      | bool b0 =>
+        refine ⟨fun b hb ↦ ?_, hE⟩
+        rw [Array.getElem?_setIfInBounds] at hb
+        split at hb
+        · split at hb
+          · rename_i heq _
+            subst heq
+            exact hout
+          · simp at hb
+        · exact hB b hb
+      | excl u v =>
+        exact ⟨hB, insertExclPair_sound hE hout⟩
+  exact ⟨hfold.1, fun _ _ h ↦ hasExclPair_sound hfold.2 h⟩
 
 /-! ### Row mentions helper -/
 
@@ -207,7 +345,7 @@ private theorem applyRowRewrite_spec [Fact p.Prime] {rows : Opt.Rows p}
         obtain rfl := Option.some.inj h
         have hjlt : j < rows.rows.size := (Array.getElem?_eq_some_iff.mp hqj).1
         set excluded := (Array.replicate rows.rows.size false).setIfInBounds j true
-        set B := Opt.Inline.evalBoolCert rows.numWires rows.rows excluded cert
+        set res := Opt.Inline.evalFactCert rows.numWires rows.rows excluded cert
         have hexcl : ∀ r, r < rows.rows.size → excluded[r]?.getD false = false → r ≠ j := by
           intro r hr hne e
           subst e
@@ -218,11 +356,12 @@ private theorem applyRowRewrite_spec [Fact p.Prime] {rows : Opt.Rows p}
               rows.rows[r]? = some q → q.Holds w) →
             (q'.Holds w ↔ qj.Holds w) := by
           intro w h0 hrest
-          have hb := validBoolCert_sound (numWires := rows.numWires) (cert := cert) h0 hrest
-          have h0red : Opt.Poly4.eval w (Opt.Poly4.reduceBool (fun b ↦ B[b]?.getD false)
+          obtain ⟨hb, he⟩ := evalFactCert_sound (numWires := rows.numWires) (cert := cert) h0 hrest
+          have h0red : Opt.Poly4.eval w (Opt.Poly4.reduceEnv (fun b ↦ res.1[b]?.getD false)
+              (Opt.Inline.hasExclPair res.2)
               (Opt.Poly4.sub (Opt.Poly4.ofQuadratic q') (Opt.Poly4.ofQuadratic qj))) = 0 := by
             rw [List.isEmpty_iff.mp hred]; rfl
-          rw [eval_reduceBool w _ hb, eval_poly4_sub, sub_eq_zero] at h0red
+          rw [eval_poly4_reduceEnv w _ _ hb he, eval_poly4_sub, sub_eq_zero] at h0red
           rw [holds_iff_eval_ofQuadratic_eq_zero h0, holds_iff_eval_ofQuadratic_eq_zero h0, h0red]
         exact ⟨rfl, qj, hqj, hjlt, hq'Can, excluded, hexcl, heqv⟩
       · cases h
@@ -342,8 +481,9 @@ private inductive WireInlineSpec [Fact p.Prime] (rows : Opt.Rows p) (y d : ℕ)
             CanonicalOver rows.numWires q'.C) ∧
           Opt.Inline.rowMentions y q' = false ∧
           ∃ subF, Opt.Poly4.substVar? y P_y (Opt.Poly4.ofQuadratic qi) = some subF ∧
-            (Opt.Poly4.reduceBool
-              (fun b ↦ (Opt.Inline.evalBoolCert rows.numWires rows.rows excluded cert)[b]?.getD false)
+            (Opt.Poly4.reduceEnv
+              (fun b ↦ (Opt.Inline.evalFactCert rows.numWires rows.rows excluded cert).1[b]?.getD false)
+              (Opt.Inline.hasExclPair (Opt.Inline.evalFactCert rows.numWires rows.rows excluded cert).2)
               (Opt.Poly4.sub (Opt.Poly4.ofQuadratic q') subF)).isEmpty = true
         | some qi, none => Opt.Inline.rowMentions y qi = false
         | none, _ => False)
@@ -431,8 +571,9 @@ private theorem applyWireInline_spec [Fact p.Prime] {rows : Opt.Rows p} (hwf : r
             rw [hbr] at hi
             exact hi
           obtain ⟨hrmSz, hexSz, hexRel⟩ := hbuildInv
-          set B := Opt.Inline.evalBoolCert rows.numWires rows.rows excluded cert
-          set isBool : ℕ → Bool := fun b ↦ B[b]?.getD false
+          set res := Opt.Inline.evalFactCert rows.numWires rows.rows excluded cert
+          set isBool : ℕ → Bool := fun b ↦ res.1[b]?.getD false
+          set isExcl : ℕ → ℕ → Bool := Opt.Inline.hasExclPair res.2
           set okRows := Opt.foldRange 0 m true fun ok i ↦
             if !ok || i == d then ok
             else
@@ -444,7 +585,7 @@ private theorem applyWireInline_spec [Fact p.Prime] {rows : Opt.Rows p} (hwf : r
                 !Opt.Inline.rowMentions y q' &&
                 match Opt.Poly4.substVar? y P_y (Opt.Poly4.ofQuadratic qi) with
                 | some subF =>
-                  (Opt.Poly4.reduceBool isBool (Opt.Poly4.sub (Opt.Poly4.ofQuadratic q') subF)).isEmpty
+                  (Opt.Poly4.reduceEnv isBool isExcl (Opt.Poly4.sub (Opt.Poly4.ofQuadratic q') subF)).isEmpty
                 | none => false
               | some qi, none => !Opt.Inline.rowMentions y qi
               | none, _ => false
@@ -464,7 +605,7 @@ private theorem applyWireInline_spec [Fact p.Prime] {rows : Opt.Rows p} (hwf : r
                     CanonicalOver rows.numWires q'.C) ∧
                   Opt.Inline.rowMentions y q' = false ∧
                   ∃ subF, Opt.Poly4.substVar? y P_y (Opt.Poly4.ofQuadratic qi) = some subF ∧
-                    (Opt.Poly4.reduceBool isBool (Opt.Poly4.sub (Opt.Poly4.ofQuadratic q') subF)).isEmpty = true
+                    (Opt.Poly4.reduceEnv isBool isExcl (Opt.Poly4.sub (Opt.Poly4.ofQuadratic q') subF)).isEmpty = true
                 | some qi, none => Opt.Inline.rowMentions y qi = false
                 | none, _ => False := by
               have hfold := foldRange_induction (n := m) (init := true)
@@ -479,7 +620,7 @@ private theorem applyWireInline_spec [Fact p.Prime] {rows : Opt.Rows p} (hwf : r
                       !Opt.Inline.rowMentions y q' &&
                       match Opt.Poly4.substVar? y P_y (Opt.Poly4.ofQuadratic qi) with
                       | some subF =>
-                        (Opt.Poly4.reduceBool isBool (Opt.Poly4.sub (Opt.Poly4.ofQuadratic q') subF)).isEmpty
+                        (Opt.Poly4.reduceEnv isBool isExcl (Opt.Poly4.sub (Opt.Poly4.ofQuadratic q') subF)).isEmpty
                       | none => false
                     | some qi, none => !Opt.Inline.rowMentions y qi
                     | none, _ => false)
@@ -490,7 +631,7 @@ private theorem applyWireInline_spec [Fact p.Prime] {rows : Opt.Rows p} (hwf : r
                       CanonicalOver rows.numWires q'.C) ∧
                     Opt.Inline.rowMentions y q' = false ∧
                     ∃ subF, Opt.Poly4.substVar? y P_y (Opt.Poly4.ofQuadratic qi) = some subF ∧
-                      (Opt.Poly4.reduceBool isBool (Opt.Poly4.sub (Opt.Poly4.ofQuadratic q') subF)).isEmpty = true
+                      (Opt.Poly4.reduceEnv isBool isExcl (Opt.Poly4.sub (Opt.Poly4.ofQuadratic q') subF)).isEmpty = true
                   | some qi, none => Opt.Inline.rowMentions y qi = false
                   | none, _ => False)
                 (fun _ i hi ↦ absurd hi (Nat.not_lt_zero i))
@@ -707,7 +848,7 @@ theorem applyWireInline_sound [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF)
       rw [hupdGet r hr, hrm]
       exact hget
     exact hsat q hmem
-  have hb := validBoolCert_sound (numWires := rows.numWires) (cert := cert) h0 hrest
+  obtain ⟨hb, he⟩ := evalFactCert_sound (numWires := rows.numWires) (cert := cert) h0 hrest
   set w' := Function.update w y (Opt.Poly4.eval w P_y)
   have hw'0 : w' 0 = 1 := by
     dsimp only [w']
@@ -746,11 +887,12 @@ theorem applyWireInline_sound [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF)
         refine ⟨i, (hkeptMem i).mpr ⟨him, hid⟩, ?_⟩
         rw [hupdGet i him, hrm]
       have hq'0 := (holds_iff_eval_ofQuadratic_eq_zero h0 q').mp (hsat q' hmem)
-      have hred0 : Opt.Poly4.eval w (Opt.Poly4.reduceBool
-          (fun b ↦ (Opt.Inline.evalBoolCert rows.numWires rows.rows excluded cert)[b]?.getD false)
+      have hred0 : Opt.Poly4.eval w (Opt.Poly4.reduceEnv
+          (fun b ↦ (Opt.Inline.evalFactCert rows.numWires rows.rows excluded cert).1[b]?.getD false)
+          (Opt.Inline.hasExclPair (Opt.Inline.evalFactCert rows.numWires rows.rows excluded cert).2)
           (Opt.Poly4.sub (Opt.Poly4.ofQuadratic q') subF)) = 0 := by
         rw [List.isEmpty_iff.mp hred]; rfl
-      rw [eval_reduceBool w _ hb, eval_poly4_sub, hq'0, zero_sub, neg_eq_zero] at hred0
+      rw [eval_poly4_reduceEnv w _ _ hb he, eval_poly4_sub, hq'0, zero_sub, neg_eq_zero] at hred0
       rw [holds_iff_eval_ofQuadratic_eq_zero hw'0]
       rw [← eval_substVar? w hnotY hsub]
       exact hred0
@@ -770,7 +912,7 @@ theorem applyWireInline_complete [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.
   have hrest : ∀ r q, r < rows.rows.size → excluded[r]?.getD false = false →
       rows.rows[r]? = some q → q.Holds w :=
     fun _ q _ _ hget ↦ hrows q (Array.mem_of_getElem? hget)
-  have hb := validBoolCert_sound (numWires := rows.numWires) (cert := cert) h0 hrest
+  obtain ⟨hb, he⟩ := evalFactCert_sound (numWires := rows.numWires) (cert := cert) h0 hrest
   have hqd0 := (holds_iff_eval_ofQuadratic_eq_zero h0 qd).mp
     (hrows qd (Array.mem_of_getElem? hqd))
   have hwy : w y = Opt.Poly4.eval w P_y := wireDef_eq hyPos hcNe hdefEq hqd0
@@ -799,11 +941,12 @@ theorem applyWireInline_complete [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.
         (hrows qi (Array.mem_of_getElem? hri))
       have hsub0 : Opt.Poly4.eval w subF = 0 := by
         rw [eval_substVar? w hnotY hsub, hupdEq, hqi0]
-      have hred0 : Opt.Poly4.eval w (Opt.Poly4.reduceBool
-          (fun b ↦ (Opt.Inline.evalBoolCert rows.numWires rows.rows excluded cert)[b]?.getD false)
+      have hred0 : Opt.Poly4.eval w (Opt.Poly4.reduceEnv
+          (fun b ↦ (Opt.Inline.evalFactCert rows.numWires rows.rows excluded cert).1[b]?.getD false)
+          (Opt.Inline.hasExclPair (Opt.Inline.evalFactCert rows.numWires rows.rows excluded cert).2)
           (Opt.Poly4.sub (Opt.Poly4.ofQuadratic q') subF)) = 0 := by
         rw [List.isEmpty_iff.mp hred]; rfl
-      rw [eval_reduceBool w _ hb, eval_poly4_sub, hsub0, sub_zero] at hred0
+      rw [eval_poly4_reduceEnv w _ _ hb he, eval_poly4_sub, hsub0, sub_zero] at hred0
       exact (holds_iff_eval_ofQuadratic_eq_zero h0 q').mpr hred0
 
 /-- `applyWireInline` is both sound and complete for every witness. -/
@@ -902,11 +1045,11 @@ private theorem stepWireInline_equiv [Fact p.Prime] {rows : Opt.Rows p}
 
 /-- `simplifyBoolRowStep` preserves `RowsPassEquiv`. -/
 private theorem simplifyBoolRowStep_equiv [Fact p.Prime] {rows : Opt.Rows p}
-    (stepIdx : Array (Option (Opt.Inline.BoolStep p))) (globalBool : Array Bool)
+    (idx : Opt.Inline.FactIndex p)
     (acc : Opt.Inline.InlineState p × Bool) (j : ℕ)
     (hacc : RowsPassEquiv rows acc.1.1 (Opt.Inline.applyBack acc.1.2)) :
-    RowsPassEquiv rows (Opt.Inline.simplifyBoolRowStep stepIdx globalBool acc j).1.1
-      (Opt.Inline.applyBack (Opt.Inline.simplifyBoolRowStep stepIdx globalBool acc j).1.2) := by
+    RowsPassEquiv rows (Opt.Inline.simplifyBoolRowStep idx acc j).1.1
+      (Opt.Inline.applyBack (Opt.Inline.simplifyBoolRowStep idx acc j).1.2) := by
   obtain ⟨st', changed⟩ := acc
   unfold Opt.Inline.simplifyBoolRowStep
   dsimp only at hacc ⊢
@@ -923,32 +1066,34 @@ private theorem simplifyBoolRowStep_equiv [Fact p.Prime] {rows : Opt.Rows p}
         · split
           · exact hacc
           · split
-            · exact stepRowRewrite_equiv hacc j _ _
             · exact hacc
+            · split
+              · exact stepRowRewrite_equiv hacc j _ _
+              · exact hacc
 
 /-- `simplifyBoolRows` preserves `RowsPassEquiv`. -/
 private theorem simplifyBoolRows_equiv [Fact p.Prime] {rows : Opt.Rows p}
     {st : Opt.Inline.InlineState p} (h : RowsPassEquiv rows st.1 (Opt.Inline.applyBack st.2))
-    (cert : Opt.Inline.BoolCert p) (globalBool : Array Bool) :
-    RowsPassEquiv rows (Opt.Inline.simplifyBoolRows st cert globalBool).1.1
-      (Opt.Inline.applyBack (Opt.Inline.simplifyBoolRows st cert globalBool).1.2) := by
+    (idx : Opt.Inline.FactIndex p) :
+    RowsPassEquiv rows (Opt.Inline.simplifyBoolRows st idx).1.1
+      (Opt.Inline.applyBack (Opt.Inline.simplifyBoolRows st idx).1.2) := by
   unfold Opt.Inline.simplifyBoolRows
   split
   · exact h
   · exact foldRange_inv
       (fun acc : Opt.Inline.InlineState p × Bool ↦
         RowsPassEquiv rows acc.1.1 (Opt.Inline.applyBack acc.1.2)) h
-      fun j acc _ hacc ↦ simplifyBoolRowStep_equiv _ globalBool acc j hacc
+      fun j acc _ hacc ↦ simplifyBoolRowStep_equiv idx acc j hacc
 
 /-- `inlineCandStep` preserves `RowsPassEquiv`. -/
 private theorem inlineCandStep_equiv [Fact p.Prime] {rows : Opt.Rows p}
-    (stepIdx : Array (Option (Opt.Inline.BoolStep p))) (globalBool : Array Bool)
+    (idx : Opt.Inline.FactIndex p)
     (useRows : Array (Array ℕ))
     (acc : Opt.Inline.InlineState p × Array (Option ℕ) × Array Bool × Bool)
     (cand : Opt.Inline.InlineCand p)
     (hacc : RowsPassEquiv rows acc.1.1 (Opt.Inline.applyBack acc.1.2)) :
-    RowsPassEquiv rows (Opt.Inline.inlineCandStep stepIdx globalBool useRows acc cand).1.1
-      (Opt.Inline.applyBack (Opt.Inline.inlineCandStep stepIdx globalBool useRows acc cand).1.2) := by
+    RowsPassEquiv rows (Opt.Inline.inlineCandStep idx useRows acc cand).1.1
+      (Opt.Inline.applyBack (Opt.Inline.inlineCandStep idx useRows acc cand).1.2) := by
   obtain ⟨st', o2c, rt, ch⟩ := acc
   unfold Opt.Inline.inlineCandStep
   dsimp only at hacc ⊢
@@ -967,28 +1112,26 @@ private theorem inlineCandStep_equiv [Fact p.Prime] {rows : Opt.Rows p}
 /-- `inlineWiresRound` preserves `RowsPassEquiv`. -/
 private theorem inlineWiresRound_equiv [Fact p.Prime] {rows : Opt.Rows p}
     {st : Opt.Inline.InlineState p} (h : RowsPassEquiv rows st.1 (Opt.Inline.applyBack st.2))
-    (cert : Opt.Inline.BoolCert p) (globalBool : Array Bool)
+    (idx : Opt.Inline.FactIndex p)
     (useRows : Array (Array ℕ)) (mulUses : Array ℕ) :
-    RowsPassEquiv rows (Opt.Inline.inlineWiresRound st cert globalBool useRows mulUses).1.1
-      (Opt.Inline.applyBack (Opt.Inline.inlineWiresRound st cert globalBool useRows mulUses).1.2) := by
+    RowsPassEquiv rows (Opt.Inline.inlineWiresRound st idx useRows mulUses).1.1
+      (Opt.Inline.applyBack (Opt.Inline.inlineWiresRound st idx useRows mulUses).1.2) := by
   unfold Opt.Inline.inlineWiresRound
   dsimp only
   have hfold : ∀ (l : List (Opt.Inline.InlineCand p))
       (acc : Opt.Inline.InlineState p × Array (Option ℕ) × Array Bool × Bool),
       RowsPassEquiv rows acc.1.1 (Opt.Inline.applyBack acc.1.2) →
       RowsPassEquiv rows
-        (l.foldl (Opt.Inline.inlineCandStep (Opt.Inline.buildStepIndex st.1.1.numWires cert)
-          globalBool useRows) acc).1.1
+        (l.foldl (Opt.Inline.inlineCandStep idx useRows) acc).1.1
         (Opt.Inline.applyBack
-          (l.foldl (Opt.Inline.inlineCandStep (Opt.Inline.buildStepIndex st.1.1.numWires cert)
-            globalBool useRows) acc).1.2) := by
+          (l.foldl (Opt.Inline.inlineCandStep idx useRows) acc).1.2) := by
     intro l
     induction l with
     | nil => intro acc hacc; exact hacc
     | cons cand rest ih =>
       intro acc hacc
       rw [List.foldl_cons]
-      exact ih _ (inlineCandStep_equiv _ globalBool useRows acc cand hacc)
+      exact ih _ (inlineCandStep_equiv idx useRows acc cand hacc)
   exact hfold _ _ h
 
 /-- `runRound` preserves `RowsPassEquiv`. -/
@@ -998,7 +1141,7 @@ private theorem runRound_equiv [Fact p.Prime] {rows : Opt.Rows p}
       (Opt.Inline.applyBack (Opt.Inline.runRound st).1.2) := by
   unfold Opt.Inline.runRound
   dsimp only
-  exact inlineWiresRound_equiv (simplifyBoolRows_equiv h _ _) _ _ _ _
+  exact inlineWiresRound_equiv (simplifyBoolRows_equiv h _) _ _ _
 
 /-- `runWithLog` satisfies `RowsPassEquiv` on well-formed rows. -/
 private theorem runWithLog_equiv [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF) :

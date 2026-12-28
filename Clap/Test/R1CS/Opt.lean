@@ -7,6 +7,10 @@ import Clap.Lang.Core.FB.or
 import Clap.Lang.Core.FB.xor
 import Clap.Lang.Core.FB.not
 import Clap.Lang.Core.FB.conditionallyAssert
+import Clap.Lang.Core.FB.eq
+import Clap.Lang.Core.FB.ofBool
+import Clap.Lang.Data.FArray.OneHotRaw
+import Clap.Lang.Data.FArray.xorScan
 
 /-!
 # Optimization passes
@@ -997,6 +1001,287 @@ example : [(rowsWith onlyAssertBoolProgram inlined).rows.size,
 example : [commonFactorShareProgram, sharedBoolChainProgram, sharedMuxChainProgram,
     onlyAssertBoolProgram, onlyNum2BitsProgram].all fun program ↦
     sameInputs program inlined && inlineLiftsBack program := by
+  native_decide
+
+/-! ### Mutual exclusion and one-hot reduction -/
+
+/-- Largest wire index appearing in row `q`. -/
+private def maxWireOfRow (q : NormalQuadratic 7) : ℕ :=
+  let mA := q.A.foldl (fun acc (i, _) ↦ max acc i) 0
+  let mB := q.B.foldl (fun acc (i, _) ↦ max acc i) mA
+  q.C.foldl (fun acc (i, _) ↦ max acc i) mB
+
+/-- Group rows by their maximum wire index. -/
+private def bucketRows (rows : Rows 7) : Array (List (NormalQuadratic 7)) :=
+  rows.rows.foldl (init := Array.replicate rows.numWires []) fun acc q ↦
+    let mw := maxWireOfRow q
+    if mw < acc.size then acc.modify mw (q :: ·) else acc
+
+/-- Check whether row `q` holds on wire array `w`. -/
+private def holdsArr (w : Array (ZMod 7)) (q : NormalQuadratic 7) : Bool :=
+  let wf (i : ℕ) : ZMod 7 := w[i]?.getD 0
+  evalCoeffs wf q.A * evalCoeffs wf q.B == evalCoeffs wf q.C
+
+/-- Exact backtracking search for a satisfying assignment of `rows` extending `inputs`. -/
+private def acceptsFastWith (numWires numInputs : ℕ)
+    (buckets : Array (List (NormalQuadratic 7))) (inputs : List (ZMod 7)) : Bool :=
+  let initW : Array (ZMod 7) := Array.ofFn fun i : Fin numWires ↦
+    if i.val == 0 then 1
+    else if i.val ≤ numInputs then inputs.getD (i.val - 1) 0
+    else 0
+  let okPrefix := (List.range (min numWires (numInputs + 1))).all fun k ↦
+    (buckets[k]?.getD []).all (holdsArr initW)
+  if !okPrefix then false
+  else go buckets initW (numInputs + 1) numWires
+where
+  go (buckets : Array (List (NormalQuadratic 7))) (w : Array (ZMod 7)) (k : ℕ) : ℕ → Bool
+    | 0 => true
+    | fuel + 1 =>
+      if k ≥ w.size then true
+      else
+        let qs := buckets[k]?.getD []
+        (List.range 7).any fun v ↦
+          let w' := w.setIfInBounds k (v : ZMod 7)
+          qs.all (holdsArr w') && go buckets w' (k + 1) fuel
+
+/-- Enumerate all satisfying wire assignments of `rows` by max-wire backtracking. -/
+private def allSatWitnesses (rows : Rows 7) : List (Array (ZMod 7)) :=
+  let buckets := bucketRows rows
+  let initW := (Array.replicate rows.numWires (0 : ZMod 7)).setIfInBounds 0 1
+  if !(buckets[0]?.getD []).all (holdsArr initW) then []
+  else go buckets initW 1 rows.numWires
+where
+  go (buckets : Array (List (NormalQuadratic 7))) (w : Array (ZMod 7)) (k : ℕ) :
+      ℕ → List (Array (ZMod 7))
+    | 0 => [w]
+    | fuel + 1 =>
+      if k ≥ w.size then [w]
+      else
+        let qs := buckets[k]?.getD []
+        (List.range 7).flatMap fun v ↦
+          let w' := w.setIfInBounds k (v : ZMod 7)
+          if qs.all (holdsArr w') then go buckets w' (k + 1) fuel else []
+
+/-- Maximum trace slot referenced by each heap node plus one, or zero when constant. -/
+private def heapMaxSlots (σ : HashConsSt 7) : Array ℕ :=
+  Id.run do
+    let mut out : Array ℕ := Array.emptyWithCapacity σ.size
+    for i in [0:σ.size] do
+      let ms := match σ.exprs[i]? with
+        | some (.c _) => 0
+        | some (.v s) => s + 1
+        | some (.binary_op l r _) => max (out[l]?.getD 0) (out[r]?.getD 0)
+        | none => 0
+      out := out.push ms
+    return out
+
+/-- Evaluate heap nodes up to `hi` in bottom-up order against trace array `T`. -/
+private def evalRefsArr (σ : HashConsSt 7) (T : Array (ZMod 7)) (refs : List ExprRef) : Bool :=
+  let hi := refs.foldl max 0
+  Id.run do
+    let mut cache : Array (Option (ZMod 7)) := Array.emptyWithCapacity (hi + 1)
+    for i in [0:hi + 1] do
+      let v := match σ.exprs[i]? with
+        | some (.c k) => some k
+        | some (.v s) => T[s]?
+        | some (.binary_op l r' op) =>
+          match cache[l]?.join, cache[r']?.join with
+          | some a, some b =>
+            match op with
+            | .add => some (a + b)
+            | .sub => some (a - b)
+            | .mul => some (a * b)
+          | _, _ => none
+        | none => none
+      cache := cache.push v
+    return refs.all fun r ↦ cache[r]?.join == some 0
+
+/-- Exact backtracking search for a satisfying trace of `cs` extending `inputs`. -/
+private def acceptsCsWith (numInputs numSlots : ℕ) (σ : HashConsSt 7)
+    (buckets : Array (List ExprRef)) (inputs : List (ZMod 7)) : Bool :=
+  let initT : Array (ZMod 7) := Array.ofFn fun i : Fin numSlots ↦
+    if i.val < numInputs then inputs.getD i.val 0 else 0
+  let okPrefix := (List.range (min (numSlots + 1) (numInputs + 1))).all fun k ↦
+    let refs := buckets[k]?.getD []
+    refs.isEmpty || evalRefsArr σ initT refs
+  if !okPrefix then false
+  else go σ buckets initT numInputs numSlots
+where
+  go (σ : HashConsSt 7) (buckets : Array (List ExprRef)) (T : Array (ZMod 7)) (slot : ℕ) :
+      ℕ → Bool
+    | 0 => true
+    | fuel + 1 =>
+      if slot ≥ T.size then true
+      else
+        let refs := buckets[slot + 1]?.getD []
+        (List.range 7).any fun v ↦
+          let T' := T.setIfInBounds slot (v : ZMod 7)
+          (refs.isEmpty || evalRefsArr σ T' refs) && go σ buckets T' (slot + 1) fuel
+
+/-- Exact acceptance equivalence for rows passes using pruned backtracking. -/
+def sameInputsFast (program : ClapM 7 Unit) (passes : Passes := compacted) : Bool :=
+  let (circuit, σ, rows) := loweredOf program
+  let (out, _) := runRows passes circuit σ rows
+  let bRows := bucketRows rows
+  let bOut := bucketRows out
+  (assignments 3).all fun inputs ↦
+    acceptsFastWith rows.numWires rows.numInputs bRows inputs ==
+      acceptsFastWith out.numWires out.numInputs bOut inputs
+
+/-- Exact acceptance equivalence across pre-lowering `runCs`, lowering and `runRows`. -/
+def csSameInputs (program : ClapM 7 Unit) (passes : Passes) : Bool :=
+  let circuit := circuitOf program
+  let cs := constraintsOf program
+  let numVars := circuit.numVars 3
+  let (cs', _) := Opt.runCs passes cs
+  match lowerRows cs' 3 0 numVars with
+  | .error _ => false
+  | .ok base =>
+    let (out, _) := runRows passes circuit cs'.σ ⟨numVars + 1, 3, base⟩
+    let maxS := heapMaxSlots cs.σ
+    let bCs := cs.eq0s.foldl (init := Array.replicate (numVars + 1) ([] : List ExprRef))
+      fun acc ref ↦
+        let ms := maxS[ref]?.getD (numVars + 1)
+        if ms < acc.size then acc.modify ms (ref :: ·) else acc
+    let bOut := bucketRows out
+    (assignments 3).all fun inputs ↦
+      acceptsCsWith 3 numVars cs.σ bCs inputs ==
+        acceptsFastWith out.numWires out.numInputs bOut inputs
+
+/-- Exact witness lift check over every satisfying output witness via `Inline.back`. -/
+def inlineLiftsBackFast (program : ClapM 7 Unit) : Bool :=
+  let (circuit, σ, rows) := loweredOf program
+  let θ := UnionFind.build circuit σ rows
+  let (afterUf, _) := UnionFind.run circuit σ rows
+  let ((afterInl, _), inlLog) := Inline.runWithLog afterUf
+  let (beforeFree, _) := Duplicates.run afterInl
+  let (reduced, _) := FreeRows.run beforeFree
+  let (out, _) := Compact.run reduced
+  (allSatWitnesses out).all fun arr ↦
+    let outW (i : ℕ) : ZMod 7 := arr[i]?.getD 0
+    let w := Compact.embed reduced outW
+    let w := FreeRows.extend beforeFree w
+    let w := Inline.applyBack inlLog w
+    let w := fun i ↦ evalCoeffs w (θ.apply i)
+    holds rows w && (List.range 4).all fun i ↦ w i == outW i
+
+/-- Unshared `oneHotRaw 4` followed by `xorScan true'` with output multiplied by an input. -/
+def unsharedOneHotXorMulProgram : ClapM 7 Unit := do
+  let idx ← input 0
+  let x ← input 1
+  let z ← input 2
+  let hot ← Lang.oneHotRaw 4 idx
+  let true' ← Lang.FB.ofBool true
+  let mask ← Lang.FArray.xorScan true' hot
+  let masked ← mask[3] * x
+  eq0 (← masked - z)
+
+/-- Unshared `oneHotRaw 4` followed by `xorScan true'` with outputs asserted equal to inputs. -/
+def unsharedOneHotXorPinProgram : ClapM 7 Unit := do
+  let idx ← input 0
+  let x ← input 1
+  let z ← input 2
+  let hot ← Lang.oneHotRaw 4 idx
+  let true' ← Lang.FB.ofBool true
+  let mask ← Lang.FArray.xorScan true' hot
+  eq0 (← mask[1] - x)
+  eq0 (← mask[3] - z)
+
+/-- Shared `oneHotRaw 4` followed by a three-step shared `xorScan` chain. -/
+def sharedOneHotXorScanProgram : ClapM 7 Unit := do
+  let idx ← input 0
+  let x ← input 1
+  let z ← input 2
+  let hot ← Lang.oneHotRaw 4 idx
+  let m0 ← Lang.not hot[0]
+  let s1 ← share (← Lang.FB.xor m0 hot[1])
+  let s2 ← share (← Lang.FB.xor s1 hot[2])
+  let s3 ← share (← Lang.FB.xor s2 hot[3])
+  eq0 (← (← s3 * x) - z)
+
+/-- Product `(eq x 1) * (eq x 2)` asserted equal to `y`. -/
+def disjointEqProdProgram : ClapM 7 Unit := do
+  let x ← input 0
+  let y ← input 1
+  let e1 ← Lang.eq x (← lit 1)
+  let e2 ← Lang.eq x (← lit 2)
+  let prod ← e1 * e2
+  eq0 (← prod - y)
+
+/-- Redundant zero assertion `(eq x 1) * (eq x 2) = 0`. -/
+def disjointEqZeroProgram : ClapM 7 Unit := do
+  let x ← input 0
+  let e1 ← Lang.eq x (← lit 1)
+  let e2 ← Lang.eq x (← lit 2)
+  eq0 (← e1 * e2)
+
+/-- Redundant `assertBool` on the sum of a three-element `oneHotRaw`. -/
+def oneHotBoolSumProgram : ClapM 7 Unit := do
+  let x ← input 0
+  let hot ← Lang.oneHotRaw 3 x
+  let s ← (← hot[0] + hot[1]) + hot[2]
+  Lang.FB.assertBool s
+
+/-- Redundant `assertBool` on a shared sum of a three-element `oneHotRaw`. -/
+def sharedOneHotBoolSumProgram : ClapM 7 Unit := do
+  let x ← input 0
+  let hot ← Lang.oneHotRaw 3 x
+  let s ← share (← (← hot[0] + hot[1]) + hot[2])
+  Lang.FB.assertBool s
+
+/-- Wraparound regression test with `oneHotRaw 9` over `ZMod 7` multiplying `hot[0]` and `hot[7]`. -/
+def oneHotWrapProgram : ClapM 7 Unit := do
+  let x ← input 0
+  let y ← input 1
+  let hot ← Lang.oneHotRaw 9 x
+  let prod ← hot[0] * hot[7]
+  eq0 (← prod - y)
+
+-- Unshared one-hot `xorScan` fails without `inline` and compiles and preserves inputs with it.
+example : [unsharedOneHotXorMulProgram, unsharedOneHotXorPinProgram].all fun program ↦
+    compiledMessage program {} != "ok" &&
+    compiledMessage program onlyCfold != "ok" &&
+    compiledMessage program onlyInline == "ok" &&
+    compiledMessage program Opt.all == "ok" &&
+    csSameInputs program onlyInline &&
+    csSameInputs program Opt.all := by
+  native_decide
+
+-- Post-lowering scan collapse drops all three quadratic XOR-share rows and wires.
+example : countsOf sharedOneHotXorScanProgram compacted == (12, 15) &&
+    countsOf sharedOneHotXorScanProgram inlined == (9, 12) &&
+    (outputOf sharedOneHotXorScanProgram #[2, 5, 0] Opt.all).map (fun (r, w, _, _) ↦ (r, w)) ==
+      some (9, 12) &&
+    (outputOf sharedOneHotXorScanProgram #[4, 5, 5] Opt.all).map (fun (r, w, _, _) ↦ (r, w)) ==
+      some (9, 12) &&
+    sameInputsFast sharedOneHotXorScanProgram inlined &&
+    csSameInputs sharedOneHotXorScanProgram Opt.all &&
+    inlineLiftsBackFast sharedOneHotXorScanProgram := by
+  native_decide
+
+-- Disjoint `eq` products collapse to zero and one-hot sum boolean checks drop.
+example : countsOf disjointEqZeroProgram compacted == (5, 8) &&
+    countsOf disjointEqZeroProgram inlined == (4, 8) &&
+    (outputOf disjointEqZeroProgram #[1, 0, 0] Opt.all).map (·.1) == some 4 &&
+    (outputOf disjointEqProdProgram #[1, 0, 0] Opt.all).isSome &&
+    (outputOf disjointEqProdProgram #[2, 0, 0] Opt.all).isSome &&
+    witnessError disjointEqProdProgram #[1, 1, 0] #[] Opt.all != "ok" &&
+    countsOf oneHotBoolSumProgram compacted == (7, 10) &&
+    countsOf oneHotBoolSumProgram inlined == (6, 10) &&
+    (outputOf oneHotBoolSumProgram #[1, 0, 0] Opt.all).map (·.1) == some 6 &&
+    countsOf sharedOneHotBoolSumProgram inlined == (6, 10) &&
+    (outputOf sharedOneHotBoolSumProgram #[1, 0, 0] Opt.all).map (·.1) == some 6 &&
+    [disjointEqProdProgram, disjointEqZeroProgram, oneHotBoolSumProgram,
+      sharedOneHotBoolSumProgram].all fun program ↦
+      sameInputsFast program inlined && inlineLiftsBackFast program := by
+  native_decide
+
+-- Over `ZMod 7`, `hot[0]` and `hot[7]` share residue zero and must not be marked exclusive.
+example : (outputOf oneHotWrapProgram #[0, 1, 0] Opt.all).isSome &&
+    witnessError oneHotWrapProgram #[0, 0, 0] #[] Opt.all != "ok" &&
+    sameInputsFast oneHotWrapProgram inlined &&
+    csSameInputs oneHotWrapProgram Opt.all &&
+    inlineLiftsBackFast oneHotWrapProgram := by
   native_decide
 
 /-! ## Selecting passes -/

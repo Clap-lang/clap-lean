@@ -185,6 +185,20 @@ theorem polyVarsIn_reduceBool [Fact p.Prime] {S : Set ℕ} (isBool : ℕ → Boo
   obtain ⟨s, hs, rfl⟩ := List.mem_map.mp ht
   exact hf s hs w (mem_of_mem_reduceMonom isBool hw)
 
+/-- `Poly4.reduceEnv` preserves `PolyVarsIn`. -/
+theorem polyVarsIn_reduceEnv [Fact p.Prime] {S : Set ℕ} (isBool : ℕ → Bool)
+    (isExcl : ℕ → ℕ → Bool) {f : Opt.Poly4 p} (hf : PolyVarsIn S f) :
+    PolyVarsIn S (Opt.Poly4.reduceEnv isBool isExcl f) := by
+  unfold Opt.Poly4.reduceEnv
+  refine polyVarsIn_canonical fun t ht w hw ↦ ?_
+  obtain ⟨s, hs, hfm⟩ := List.mem_filterMap.mp ht
+  obtain ⟨m, c⟩ := s
+  dsimp only at hfm
+  split at hfm
+  · cases hfm
+  · obtain rfl := Option.some.inj hfm
+    exact hf (m, c) hs w (mem_of_mem_reduceMonom isBool hw)
+
 /-- Every wire in `Poly4.vars f` appears in some monomial of `f`. -/
 theorem exists_mem_of_mem_vars [Fact p.Prime] {f : Opt.Poly4 p} {w : ℕ}
     (hw : w ∈ Opt.Poly4.vars f) : ∃ t ∈ f, w ∈ t.1 := by
@@ -580,6 +594,190 @@ theorem markBool_sound [Fact p.Prime] {T : Array (ZMod p)} {bools : Array Bool} 
       exact hwb
     · exact hgrow (b + 1) bools hb i hi
 
+/-- Every recorded explicit pair and offset-zero group entry holds on `fullWires T`. -/
+structure CsExclSound [Fact p.Prime] (T : Array (ZMod p)) (ex : Opt.Inline.CsExcl p) : Prop where
+  pairs : ∀ pr, ex.pairs.contains pr = true → fullWires T pr.1 * fullWires T pr.2 = 0
+  groups : ∀ u gid d, (gid, d) ∈ ex.wireGroups[u]?.getD [] →
+    ∃ E, ex.groupPolys[gid]? = some E ∧
+      fullWires T u * (Opt.Poly4.eval (fullWires T) E + d) = 0
+
+/-- The empty mutual-exclusion index is sound. -/
+theorem csExclSound_empty [Fact p.Prime] (T : Array (ZMod p)) :
+    CsExclSound T (Opt.Inline.CsExcl.empty (p := p)) where
+  pairs := by intro pr h; simp [Opt.Inline.CsExcl.empty] at h
+  groups := by intro u gid d h; simp [Opt.Inline.CsExcl.empty] at h
+
+/-- Querying a sound mutual-exclusion index produces only zero products. -/
+theorem csExcl_query_sound [Fact p.Prime] {T : Array (ZMod p)} {ex : Opt.Inline.CsExcl p}
+    (hex : CsExclSound T ex) :
+    ∀ u v, ex.query u v = true → fullWires T u * fullWires T v = 0 := by
+  intro u v hq
+  unfold Opt.Inline.CsExcl.query at hq
+  split at hq
+  · cases hq
+  · split at hq
+    · rename_i hp
+      have hpr := hex.pairs (Opt.Inline.normPairCs u v) hp
+      unfold Opt.Inline.normPairCs at hpr
+      split at hpr
+      · exact hpr
+      · rw [mul_comm]; exact hpr
+    · obtain ⟨gd1, hgd1, hany2⟩ := List.any_eq_true.mp hq
+      obtain ⟨gid1, d1⟩ := gd1
+      obtain ⟨gd2, hgd2, hcond⟩ := List.any_eq_true.mp hany2
+      obtain ⟨gid2, d2⟩ := gd2
+      simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+      obtain ⟨rfl, hne⟩ := hcond
+      obtain ⟨E1, hE1, hu1⟩ := hex.groups u gid1 d1 hgd1
+      obtain ⟨E2, hE2, hv2⟩ := hex.groups v gid1 d2 hgd2
+      rw [hE1, Option.some.injEq] at hE2
+      subst hE2
+      exact offsetPair_excl hu1 hv2 hne
+
+/-- Growing an array with `defVal` preserves `getD defVal` at every index. -/
+private theorem getElem?_growArray_getD {α : Type} (arr : Array α) (idx i : ℕ) (defVal : α) :
+    (Opt.Inline.growArray arr idx defVal)[i]?.getD defVal = arr[i]?.getD defVal := by
+  unfold Opt.Inline.growArray
+  split
+  · rfl
+  · have hinv : ∀ (a : Array α), arr.size ≤ a.size ∧ a[i]?.getD defVal = arr[i]?.getD defVal →
+        arr.size ≤ (a.push defVal).size ∧ (a.push defVal)[i]?.getD defVal = arr[i]?.getD defVal := by
+      intro a ⟨hle, heq⟩
+      refine ⟨by rw [Array.size_push]; omega, ?_⟩
+      by_cases hlt : i < a.size
+      · rw [Array.getElem?_push_lt hlt, ← Array.getElem?_eq_getElem hlt]
+        exact heq
+      · have hnot : ¬ i < arr.size := by omega
+        have hnone : arr[i]? = none := Array.getElem?_eq_none (Nat.le_of_not_lt hnot)
+        rw [hnone, Option.getD_none]
+        by_cases heqsz : i = a.size
+        · subst heqsz
+          rw [Array.getElem?_push_size, Option.getD_some]
+        · have hge : (a.push defVal).size ≤ i := by rw [Array.size_push]; omega
+          rw [Array.getElem?_eq_none hge, Option.getD_none]
+    exact (foldRange_inv
+      (fun a : Array α ↦ arr.size ≤ a.size ∧ a[i]?.getD defVal = arr[i]?.getD defVal)
+      ⟨Nat.le_refl _, rfl⟩ (fun _ a _ ha ↦ hinv a ha)).2
+
+/-- Recording a proved zero-product pair preserves `CsExclSound`. -/
+theorem csExcl_addPair_sound [Fact p.Prime] {T : Array (ZMod p)} {ex : Opt.Inline.CsExcl p}
+    {u v : ℕ} (hex : CsExclSound T ex) (huv : fullWires T u * fullWires T v = 0) :
+    CsExclSound T (ex.addPair u v) := by
+  rcases ex with ⟨groupIds, groupPolys, groupMembers, wireGroups, pairs, adj⟩
+  unfold Opt.Inline.CsExcl.addPair
+  dsimp only
+  split
+  · exact hex
+  · split
+    · exact hex
+    · refine ⟨fun pr hpr ↦ ?_, hex.groups⟩
+      rw [Std.HashSet.contains_insert] at hpr
+      rcases Bool.or_eq_true_iff.mp hpr with heq | hold
+      · have hpeq : Opt.Inline.normPairCs u v = pr := beq_iff_eq.mp heq
+        rw [← hpeq]
+        unfold Opt.Inline.normPairCs
+        split
+        · exact huv
+        · rw [mul_comm]; exact huv
+      · exact hex.pairs pr hold
+
+/-- Recording a proved offset zero-product membership preserves `CsExclSound`. -/
+theorem csExcl_addOffset_sound [Fact p.Prime] {T : Array (ZMod p)} {ex : Opt.Inline.CsExcl p}
+    {o : ℕ} {ENorm : Opt.Poly4 p} {δ : ZMod p} (hex : CsExclSound T ex)
+    (ho : fullWires T o * (Opt.Poly4.eval (fullWires T) ENorm + δ) = 0) :
+    CsExclSound T (ex.addOffset o ENorm δ) := by
+  rcases ex with ⟨groupIds, groupPolys, groupMembers, wireGroups, pairs, adj⟩
+  unfold Opt.Inline.CsExcl.addOffset
+  dsimp only
+  set existing? : Option ℕ := match groupIds[ENorm]? with
+    | some gid =>
+      match groupPolys[gid]? with
+      | some E' => if (Opt.Poly4.sub E' ENorm).isEmpty then some gid else none
+      | none => none
+    | none => none
+  have hexist : ∀ gid, existing? = some gid →
+      ∃ E', groupPolys[gid]? = some E' ∧
+        fullWires T o * (Opt.Poly4.eval (fullWires T) E' + δ) = 0 := by
+    intro gid hg
+    dsimp only [existing?] at hg
+    cases hgi : groupIds[ENorm]? with
+    | none => simp [hgi] at hg
+    | some gid0 =>
+      simp only [hgi] at hg
+      cases hgp : groupPolys[gid0]? with
+      | none => simp [hgp] at hg
+      | some E' =>
+        simp only [hgp] at hg
+        split at hg
+        · rename_i hsub
+          obtain rfl := Option.some.inj hg
+          refine ⟨E', hgp, ?_⟩
+          rw [eval_eq_of_sub_isEmpty hsub (fullWires T)]
+          exact ho
+        · cases hg
+  have hstep : ∀ (gid : ℕ) (gp' : Array (Opt.Poly4 p)) (gi' : Std.HashMap (Opt.Poly4 p) ℕ)
+      (gm' : Array (List (ℕ × ZMod p))),
+      (∀ (g : ℕ) E, groupPolys[g]? = some E → gp'[g]? = some E) →
+      (∃ E', gp'[gid]? = some E' ∧ fullWires T o * (Opt.Poly4.eval (fullWires T) E' + δ) = 0) →
+      CsExclSound T (if (wireGroups[o]?.getD []).any (fun (g, (d : ZMod p)) ↦ g == gid && d.val == δ.val) then
+        ⟨gi', gp', gm', wireGroups, pairs, adj⟩
+      else
+        let wg1 := Opt.Inline.growArray wireGroups o []
+        let wg2 := wg1.modify o ((gid, δ) :: ·)
+        let gm2 := if (gm'[gid]?.getD []).length < 64 then gm'.modify gid ((o, δ) :: ·) else gm'
+        ⟨gi', gp', gm2, wg2, pairs, adj⟩) := by
+    intro gid gp' gi' gm' hmono ⟨Eo, hEo, hvalEo⟩
+    split
+    · refine ⟨hex.pairs, fun u g d hmem ↦ ?_⟩
+      obtain ⟨E, hE, hu⟩ := hex.groups u g d hmem
+      exact ⟨E, hmono g E hE, hu⟩
+    · refine ⟨hex.pairs, fun u g d hmem ↦ ?_⟩
+      dsimp only at hmem
+      rw [Array.getElem?_modify] at hmem
+      by_cases hou : o = u
+      · subst hou
+        rw [if_pos rfl] at hmem
+        cases hwg : (Opt.Inline.growArray wireGroups o [])[o]? with
+        | none =>
+          rw [hwg] at hmem
+          simp at hmem
+        | some lst =>
+          rw [hwg, Option.map_some, Option.getD_some, List.mem_cons, Prod.mk.injEq] at hmem
+          rcases hmem with ⟨rfl, rfl⟩ | hmem
+          · exact ⟨Eo, hEo, hvalEo⟩
+          · have hmem' : (g, d) ∈ wireGroups[o]?.getD [] := by
+              have hget := getElem?_growArray_getD wireGroups o o []
+              rw [hwg, Option.getD_some] at hget
+              rw [← hget]
+              exact hmem
+            obtain ⟨E, hE, hu⟩ := hex.groups o g d hmem'
+            exact ⟨E, hmono g E hE, hu⟩
+      · rw [if_neg hou, getElem?_growArray_getD] at hmem
+        obtain ⟨E, hE, hu⟩ := hex.groups u g d hmem
+        exact ⟨E, hmono g E hE, hu⟩
+  change CsExclSound T (let (gid, gi', gp', gm') := match existing? with
+    | some gid => (gid, groupIds, groupPolys, groupMembers)
+    | none => (groupPolys.size, groupIds.insert ENorm groupPolys.size,
+        groupPolys.push ENorm, groupMembers.push [])
+    if (wireGroups[o]?.getD []).any (fun (g, (d : ZMod p)) ↦ g == gid && d.val == δ.val) then
+      ⟨gi', gp', gm', wireGroups, pairs, adj⟩
+    else
+      let wg1 := Opt.Inline.growArray wireGroups o []
+      let wg2 := wg1.modify o ((gid, δ) :: ·)
+      let gm2 := if (gm'[gid]?.getD []).length < 64 then gm'.modify gid ((o, δ) :: ·) else gm'
+      ⟨gi', gp', gm2, wg2, pairs, adj⟩)
+  cases he : existing? with
+  | some gid =>
+    exact hstep gid groupPolys groupIds groupMembers (fun _ _ h ↦ h) (hexist gid he)
+  | none =>
+    refine hstep groupPolys.size (groupPolys.push ENorm)
+      (groupIds.insert ENorm groupPolys.size) (groupMembers.push []) ?_ ?_
+    · intro g E hg
+      have hlt : g < groupPolys.size := (Array.getElem?_eq_some_iff.mp hg).1
+      rw [Array.getElem?_push_lt hlt, ← Array.getElem?_eq_getElem hlt]
+      exact hg
+    · exact ⟨ENorm, Array.getElem?_push_size, ho⟩
+
 /-- Inserting a valid entry preserves `MemoSound`. -/
 private theorem memoSound_insert [Fact p.Prime] {σ : HashConsSt p} {T : Array (ZMod p)}
     {memo : Std.HashMap ExprRef (Opt.Poly4 p)} {r : ExprRef} {f : Opt.Poly4 p}
@@ -600,11 +798,12 @@ private theorem memoSound_insert [Fact p.Prime] {σ : HashConsSt p} {T : Array (
 
 /-- `stepPoly4` preserves `MemoSound`. -/
 theorem stepPoly4_sound [Fact p.Prime] {σ : HashConsSt p} {T : Array (ZMod p)}
-    {isBool : ℕ → Bool} {defs : Std.HashMap ℕ (Opt.Poly4 p)} {useDefs : Bool}
-    {memo : Std.HashMap ExprRef (Opt.Poly4 p)} (r : ExprRef)
+    {isBool : ℕ → Bool} {isExcl : ℕ → ℕ → Bool} {defs : Std.HashMap ℕ (Opt.Poly4 p)}
+    {useDefs : Bool} {memo : Std.HashMap ExprRef (Opt.Poly4 p)} (r : ExprRef)
     (hbool : ∀ b, isBool b = true → fullWires T b * fullWires T b = fullWires T b)
+    (hexcl : ∀ u v, isExcl u v = true → fullWires T u * fullWires T v = 0)
     (hdefs : useDefs = true → DefsSound T defs) (hm : MemoSound σ T memo) :
-    MemoSound σ T (Opt.Inline.stepPoly4 σ isBool defs useDefs memo r) := by
+    MemoSound σ T (Opt.Inline.stepPoly4 σ isBool isExcl defs useDefs memo r) := by
   unfold Opt.Inline.stepPoly4
   cases hd : σ.exprs[r]? with
   | none => exact hm
@@ -685,21 +884,23 @@ theorem stepPoly4_sound [Fact p.Prime] {σ : HashConsSt p} {T : Array (ZMod p)}
             | some f =>
               refine memoSound_insert hm fun hr ↦ ?_
               obtain ⟨hLv, hRv, hop⟩ := hbin hr
-              refine ⟨polyVarsIn_reduceBool isBool (polyVarsIn_mul? hLv hRv hmul), fun val hv ↦ ?_⟩
+              refine ⟨polyVarsIn_reduceEnv isBool isExcl (polyVarsIn_mul? hLv hRv hmul),
+                fun val hv ↦ ?_⟩
               obtain ⟨a, b, rfl, rfl, rfl⟩ := hop val hv
-              rw [eval_reduceBool _ isBool hbool, eval_poly4_mul? _ hmul]
+              rw [eval_poly4_reduceEnv _ isBool isExcl hbool hexcl, eval_poly4_mul? _ hmul]
               rfl
 
 /-- `evalTopoPoly4` builds a sound memo table. -/
 theorem evalTopoPoly4_sound [Fact p.Prime] {σ : HashConsSt p} {T : Array (ZMod p)}
-    {isBool : ℕ → Bool} {defs : Std.HashMap ℕ (Opt.Poly4 p)} {useDefs : Bool}
-    (topo : Array ExprRef)
+    {isBool : ℕ → Bool} {isExcl : ℕ → ℕ → Bool} {defs : Std.HashMap ℕ (Opt.Poly4 p)}
+    {useDefs : Bool} (topo : Array ExprRef)
     (hbool : ∀ b, isBool b = true → fullWires T b * fullWires T b = fullWires T b)
+    (hexcl : ∀ u v, isExcl u v = true → fullWires T u * fullWires T v = 0)
     (hdefs : useDefs = true → DefsSound T defs) :
-    MemoSound σ T (Opt.Inline.evalTopoPoly4 σ isBool defs useDefs topo) := by
+    MemoSound σ T (Opt.Inline.evalTopoPoly4 σ isBool isExcl defs useDefs topo) := by
   unfold Opt.Inline.evalTopoPoly4
   refine foldIdx_inv (MemoSound σ T) (fun r f h ↦ by simp at h) fun i _ memo hm ↦
-    stepPoly4_sound topo[i] hbool hdefs hm
+    stepPoly4_sound topo[i] hbool hexcl hdefs hm
 
 /-- If `rowForPoly? f = some q` and `PolyVarsIn (Set.Iio T.size) f`, then `q`'s wires fit `T` and `q` matches `f`. -/
 theorem rowForPoly?_spec [Fact p.Prime] {T : Array (ZMod p)} {f : Opt.Poly4 p}
@@ -783,12 +984,13 @@ private theorem rewriteInv_insert [Fact p.Prime] {σ heap heap' : HashConsSt p}
 
 /-- `rewriteAssertion` extends `heap` unconditionally and preserves `root`'s value under sound facts. -/
 theorem rewriteAssertion_sound [Fact p.Prime] {σ heap : HashConsSt p} {T : Array (ZMod p)}
-    {isBool : ℕ → Bool} {defs : Std.HashMap ℕ (Opt.Poly4 p)} {topo : Array ExprRef}
-    {memoPlain : Std.HashMap ExprRef (Opt.Poly4 p)} {root : ExprRef} {origins : Array ExprRef}
-    (hext : MonotonicExt σ heap) :
-    let res := Opt.Inline.rewriteAssertion σ isBool defs topo memoPlain root heap origins
+    {isBool : ℕ → Bool} {isExcl : ℕ → ℕ → Bool} {defs : Std.HashMap ℕ (Opt.Poly4 p)}
+    {topo : Array ExprRef} {memoPlain : Std.HashMap ExprRef (Opt.Poly4 p)} {root : ExprRef}
+    {origins : Array ExprRef} (hext : MonotonicExt σ heap) :
+    let res := Opt.Inline.rewriteAssertion σ isBool isExcl defs topo memoPlain root heap origins
     MonotonicExt heap res.2.1 ∧
       ((∀ b, isBool b = true → fullWires T b * fullWires T b = fullWires T b) →
+        (∀ u v, isExcl u v = true → fullWires T u * fullWires T v = 0) →
         DefsSound T defs →
         MemoSound σ T memoPlain →
         VarsIn σ root (Set.Iio T.size) →
@@ -798,34 +1000,83 @@ theorem rewriteAssertion_sound [Fact p.Prime] {σ heap : HashConsSt p} {T : Arra
   dsimp only
   split
   · split
-    · refine ⟨MonotonicExt.refl heap, fun _ _ _ hr ↦ ?_⟩
+    · refine ⟨MonotonicExt.refl heap, fun _ _ _ _ hr ↦ ?_⟩
       exact ⟨hr.mono hext, eval_eq_some_of_wellFormed_of_isPrefixOf hr.1 hext⟩
-    · cases hm : memoPlain[root]? with
-      | none =>
-        refine ⟨MonotonicExt.refl heap, fun _ _ _ hr ↦ ?_⟩
-        exact ⟨hr.mono hext, eval_eq_some_of_wellFormed_of_isPrefixOf hr.1 hext⟩
-      | some f =>
-        dsimp only
-        split
-        · cases hrow : Opt.Inline.rowForPoly? f with
+    · have hdefsFallback : ∀ (cond : Bool),
+          let res := if cond then
+            match (Opt.Inline.evalTopoPoly4 σ isBool isExcl defs true topo)[root]? with
+            | some fDefs =>
+              if Opt.Poly4.maxDeg fDefs ≤ 1 then
+                match Opt.Inline.rowForPoly? fDefs with
+                | some q => Opt.Inline.runWithOrigin root (Opt.Inline.materializeRow q) heap origins
+                | none => (root, heap, origins)
+              else (root, heap, origins)
+            | none => (root, heap, origins)
+          else (root, heap, origins)
+          MonotonicExt heap res.2.1 ∧
+            ((∀ b, isBool b = true → fullWires T b * fullWires T b = fullWires T b) →
+              (∀ u v, isExcl u v = true → fullWires T u * fullWires T v = 0) →
+              DefsSound T defs → MemoSound σ T memoPlain → VarsIn σ root (Set.Iio T.size) →
+              VarsIn res.2.1 res.1 (Set.Iio T.size) ∧
+                [traceStore T, res.2.1 | res.1] = [traceStore T, σ | root]) := by
+        intro cond
+        cases cond
+        · exact ⟨MonotonicExt.refl heap, fun _ _ _ _ hr ↦
+            ⟨hr.mono hext, eval_eq_some_of_wellFormed_of_isPrefixOf hr.1 hext⟩⟩
+        · simp only [↓reduceIte]
+          cases hmd : (Opt.Inline.evalTopoPoly4 σ isBool isExcl defs true topo)[root]? with
           | none =>
-            refine ⟨MonotonicExt.refl heap, fun _ _ _ hr ↦ ?_⟩
-            exact ⟨hr.mono hext, eval_eq_some_of_wellFormed_of_isPrefixOf hr.1 hext⟩
-          | some q =>
+            exact ⟨MonotonicExt.refl heap, fun _ _ _ _ hr ↦
+              ⟨hr.mono hext, eval_eq_some_of_wellFormed_of_isPrefixOf hr.1 hext⟩⟩
+          | some fDefs =>
             dsimp only
-            unfold Opt.Inline.runWithOrigin
-            rcases hrun : (Opt.Inline.materializeRow q).run heap with ⟨ref, heap'⟩
-            dsimp only
-            refine ⟨(materializeRow_mono q heap).of_run hrun |>.1, fun _ _ hmp hr ↦ ?_⟩
-            obtain ⟨hfv, hfe⟩ := hmp root f hm hr
-            obtain ⟨hqw, hqe⟩ := rowForPoly?_spec hfv hrow
-            obtain ⟨val, hve⟩ := eval_isSome_of_varsIn hr
-            have hspec := (materializeRow_spec (T := T) (heap := heap) q hqw).of_run hrun
-            refine ⟨hspec.2.1, ?_⟩
-            rw [hspec.2.2, hqe, hfe val hve, hve]
-        · refine ⟨MonotonicExt.refl heap, fun _ _ _ hr ↦ ?_⟩
-          exact ⟨hr.mono hext, eval_eq_some_of_wellFormed_of_isPrefixOf hr.1 hext⟩
-  · let memoDefs := if defs.isEmpty then {} else Opt.Inline.evalTopoPoly4 σ isBool defs true topo
+            by_cases hdeg : Opt.Poly4.maxDeg fDefs ≤ 1
+            · simp only [hdeg, ↓reduceIte]
+              cases hrow : Opt.Inline.rowForPoly? fDefs with
+              | none =>
+                exact ⟨MonotonicExt.refl heap, fun _ _ _ _ hr ↦
+                  ⟨hr.mono hext, eval_eq_some_of_wellFormed_of_isPrefixOf hr.1 hext⟩⟩
+              | some q =>
+                dsimp only
+                unfold Opt.Inline.runWithOrigin
+                rcases hrun : (Opt.Inline.materializeRow q).run heap with ⟨ref, heap'⟩
+                dsimp only
+                refine ⟨(materializeRow_mono q heap).of_run hrun |>.1, fun hbool hexcl hdefs _ hr ↦ ?_⟩
+                have hmdSound : MemoSound σ T (Opt.Inline.evalTopoPoly4 σ isBool isExcl defs true topo) :=
+                  evalTopoPoly4_sound topo hbool hexcl (fun _ ↦ hdefs)
+                obtain ⟨hfv, hfe⟩ := hmdSound root fDefs hmd hr
+                obtain ⟨hqw, hqe⟩ := rowForPoly?_spec hfv hrow
+                obtain ⟨val, hve⟩ := eval_isSome_of_varsIn hr
+                have hspec := (materializeRow_spec (T := T) (heap := heap) q hqw).of_run hrun
+                refine ⟨hspec.2.1, ?_⟩
+                rw [hspec.2.2, hqe, hfe val hve, hve]
+            · simp only [hdeg, ↓reduceIte]
+              exact ⟨MonotonicExt.refl heap, fun _ _ _ _ hr ↦
+                ⟨hr.mono hext, eval_eq_some_of_wellFormed_of_isPrefixOf hr.1 hext⟩⟩
+      split
+      · rename_i q hpm
+        have hexF : ∃ f, memoPlain[root]? = some f ∧ Opt.Inline.rowForPoly? f = some q := by
+          cases hm : memoPlain[root]? with
+          | none => rw [hm] at hpm; cases hpm
+          | some f =>
+            rw [hm] at hpm
+            dsimp only at hpm
+            split at hpm
+            · exact ⟨f, rfl, hpm⟩
+            · cases hpm
+        unfold Opt.Inline.runWithOrigin
+        rcases hrun : (Opt.Inline.materializeRow q).run heap with ⟨ref, heap'⟩
+        dsimp only
+        refine ⟨(materializeRow_mono q heap).of_run hrun |>.1, fun _ _ _ hmp hr ↦ ?_⟩
+        obtain ⟨f, hm, hrow⟩ := hexF
+        obtain ⟨hfv, hfe⟩ := hmp root f hm hr
+        obtain ⟨hqw, hqe⟩ := rowForPoly?_spec hfv hrow
+        obtain ⟨val, hve⟩ := eval_isSome_of_varsIn hr
+        have hspec := (materializeRow_spec (T := T) (heap := heap) q hqw).of_run hrun
+        refine ⟨hspec.2.1, ?_⟩
+        rw [hspec.2.2, hqe, hfe val hve, hve]
+      · exact hdefsFallback _
+  · let memoDefs := if defs.isEmpty then {} else Opt.Inline.evalTopoPoly4 σ isBool isExcl defs true topo
     let RwAcc := Std.HashMap ExprRef ExprRef × Std.HashMap ExprRef Opt.Inline.AstRank ×
       HashConsSt p × Array ExprRef
     let out : RwAcc := Opt.foldIdx topo
@@ -862,26 +1113,24 @@ theorem rewriteAssertion_sound [Fact p.Prime] {σ heap : HashConsSt p} {T : Arra
           | none =>
             if l' != l || r'' != r' then
               let (ref, heap, origins) :=
-                Opt.Inline.runWithOrigin r (HashConsM.saveExpr (.binary_op l' r'' op))
-                  heap origins
+                Opt.Inline.runWithOrigin r (HashConsM.saveExpr (.binary_op l' r'' op)) heap origins
               (rewritten.insert r ref, ranks.insert r curRank, heap, origins)
             else
               (rewritten, ranks.insert r curRank, heap, origins)
         | none => (rewritten, ranks, heap, origins)
-    have hfold :
-        MonotonicExt heap out.2.2.1 ∧
-          ((∀ b, isBool b = true → fullWires T b * fullWires T b = fullWires T b) →
-            DefsSound T defs →
-            MemoSound σ T memoPlain →
-            RewriteInv σ out.2.2.1 T out.1) := by
+    have hfold : MonotonicExt heap out.2.2.1 ∧
+        ((∀ b, isBool b = true → fullWires T b * fullWires T b = fullWires T b) →
+          (∀ u v, isExcl u v = true → fullWires T u * fullWires T v = 0) →
+          DefsSound T defs → MemoSound σ T memoPlain →
+          RewriteInv σ out.2.2.1 T out.1) := by
       refine foldIdx_inv
         (fun acc : RwAcc ↦ MonotonicExt heap acc.2.2.1 ∧
           ((∀ b, isBool b = true → fullWires T b * fullWires T b = fullWires T b) →
-            DefsSound T defs →
-            MemoSound σ T memoPlain →
+            (∀ u v, isExcl u v = true → fullWires T u * fullWires T v = 0) →
+            DefsSound T defs → MemoSound σ T memoPlain →
             RewriteInv σ acc.2.2.1 T acc.1))
-        ⟨MonotonicExt.refl heap, fun _ _ _ ↦ ⟨hext, fun r r' h ↦ by simp at h⟩⟩ ?_
-      intro idx hidx acc ⟨hmono, hinv⟩
+        ⟨MonotonicExt.refl heap, fun _ _ _ _ ↦ ⟨hext, fun _ _ h _ ↦ by simp at h⟩⟩ ?_
+      intro idx _ acc ⟨hmono, hinv⟩
       obtain ⟨rewritten, ranks, heap₁, origins₁⟩ := acc
       set r := topo[idx]
       dsimp only at hmono hinv ⊢
@@ -926,12 +1175,12 @@ theorem rewriteAssertion_sound [Fact p.Prime] {σ heap : HashConsSt p} {T : Arra
             rcases hrun : (Opt.Inline.materializeRow q).run heap₁ with ⟨ref, heap₂⟩
             dsimp only
             have hstep : MonotonicExt heap₁ heap₂ := (materializeRow_mono q heap₁).of_run hrun |>.1
-            refine ⟨hmono.trans hstep, fun hbool hdefs hmp ↦ ?_⟩
+            refine ⟨hmono.trans hstep, fun hbool hexcl hdefs hmp ↦ ?_⟩
             have hmd : MemoSound σ T memoDefs := by
               dsimp only [memoDefs]
               split
               · intro _ _ h; simp at h
-              · exact evalTopoPoly4_sound topo hbool (fun _ ↦ hdefs)
+              · exact evalTopoPoly4_sound topo hbool hexcl (fun _ ↦ hdefs)
             have hex : ∃ f, (memoPlain[r]? = some f ∨ memoDefs[r]? = some f) ∧
                 Opt.Inline.rowForPoly? f = some q := by
               cases h1 : tryMat memoPlain[r]? true with
@@ -948,7 +1197,7 @@ theorem rewriteAssertion_sound [Fact p.Prime] {σ heap : HashConsSt p} {T : Arra
                   exact ⟨f, Or.inr hf, hr⟩
                 · simp [hcr] at hmat
             obtain ⟨f, hfmem, hrow⟩ := hex
-            refine rewriteInv_insert (hinv hbool hdefs hmp) hstep fun hr ↦ ?_
+            refine rewriteInv_insert (hinv hbool hexcl hdefs hmp) hstep fun hr ↦ ?_
             have hms : PolyVarsIn (Set.Iio T.size) f ∧
                 ∀ val, [traceStore T, σ | r] = some val → Opt.Poly4.eval (fullWires T) f = val := by
               rcases hfmem with h1 | h2
@@ -969,8 +1218,8 @@ theorem rewriteAssertion_sound [Fact p.Prime] {σ heap : HashConsSt p} {T : Arra
                 have := saveExpr_binary_mono (heap := heap₁) l' r'' op
                 rw [hrun] at this
                 exact this
-              refine ⟨hmono.trans hstep, fun hbool hdefs hmp ↦ ?_⟩
-              have hrw := hinv hbool hdefs hmp
+              refine ⟨hmono.trans hstep, fun hbool hexcl hdefs hmp ↦ ?_⟩
+              have hrw := hinv hbool hexcl hdefs hmp
               refine rewriteInv_insert hrw hstep fun hr ↦ ?_
               obtain ⟨hlV, hrV⟩ := varsIn_binary_children hr hd
               obtain ⟨hl'V, hl'E⟩ := rewriteInv_getD hrw hlV
@@ -987,13 +1236,15 @@ theorem rewriteAssertion_sound [Fact p.Prime] {σ heap : HashConsSt p} {T : Arra
           else ((out.1[root]?).getD root, out.2.2.1, out.2.2.2)
         MonotonicExt heap res.2.1 ∧
           ((∀ b, isBool b = true → fullWires T b * fullWires T b = fullWires T b) →
+            (∀ u v, isExcl u v = true → fullWires T u * fullWires T v = 0) →
             DefsSound T defs → MemoSound σ T memoPlain → VarsIn σ root (Set.Iio T.size) →
             VarsIn res.2.1 res.1 (Set.Iio T.size) ∧
               [traceStore T, res.2.1 | res.1] = [traceStore T, σ | root]) := by
       intro flag
       cases flag
-      · exact ⟨hfold.1, fun hbool hdefs hmp hr ↦ rewriteInv_getD (hfold.2 hbool hdefs hmp) hr⟩
-      · exact ⟨MonotonicExt.refl heap, fun _ _ _ hr ↦
+      · exact ⟨hfold.1, fun hbool hexcl hdefs hmp hr ↦
+          rewriteInv_getD (hfold.2 hbool hexcl hdefs hmp) hr⟩
+      · exact ⟨MonotonicExt.refl heap, fun _ _ _ _ hr ↦
           ⟨hr.mono hext, eval_eq_some_of_wellFormed_of_isPrefixOf hr.1 hext⟩⟩
     exact hres (out.2.1[root]?.getD .nonRank1 == .nonRank1)
 
@@ -1072,10 +1323,11 @@ private theorem extractDef?_sound [Fact p.Prime] {T : Array (ZMod p)} {f P : Opt
       ∃ k : ZMod p, k.val != 0 ∧
         (Opt.Poly4.sub f (Opt.Poly4.scale k (Opt.Poly4.sub (Opt.Poly4.var y) P))).isEmpty = true := by
   unfold Opt.Inline.extractDef? at h
+  dsimp +zetaHave only at h
+  generalize (if Opt.Poly4.maxDeg f ≤ 1 then Opt.maxPoly4Terms / 2 else 16) = cap at h
   split at h
   · cases h
-  · dsimp only at h
-    split at h
+  · split at h
     · cases h
     · rename_i y0 hy0eq
       split at h
@@ -1110,6 +1362,119 @@ private theorem extractDef?_sound [Fact p.Prime] {T : Array (ZMod p)} {f P : Opt
           exact ⟨hy, hPv, hwy, _, hk, heq⟩
         · cases h
 
+/-- Soundness of updating `excl` from `zeroProdOf?`. -/
+private theorem zeroProdOf?_sound [Fact p.Prime] {T : Array (ZMod p)} {ex : Opt.Inline.CsExcl p}
+    {f : Opt.Poly4 p} (hex : CsExclSound T ex) (hf0 : Opt.Poly4.eval (fullWires T) f = 0) :
+    CsExclSound T (match Opt.Inline.zeroProdOf? f with
+      | some (u, v, _) => ex.addPair u v
+      | none => ex) := by
+  cases hz : Opt.Inline.zeroProdOf? f with
+  | none => exact hex
+  | some uvk =>
+    obtain ⟨u, v, k⟩ := uvk
+    unfold Opt.Inline.zeroProdOf? at hz
+    cases f with
+    | nil => cases hz
+    | cons t rest =>
+      cases t with
+      | mk m c =>
+        cases m with
+        | nil => cases hz
+        | cons a m1 =>
+          cases m1 with
+          | nil => cases hz
+          | cons b m2 =>
+            cases m2 with
+            | cons _ _ => cases hz
+            | nil =>
+              cases rest with
+              | cons _ _ => cases hz
+              | nil =>
+                by_cases hzp : Opt.Inline.isZeroProd [([a, b], c)] a b c = true
+                · simp only [hzp, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hz
+                  obtain ⟨rfl, rfl, rfl⟩ := hz
+                  unfold Opt.Inline.isZeroProd at hzp
+                  simp only [Bool.and_eq_true, decide_eq_true_eq] at hzp
+                  exact csExcl_addPair_sound hex (zeroProd_excl hzp.1.1.1.1 hzp.1.1.1.2 hzp.1.2 hzp.2 hf0)
+                · simp [hzp] at hz
+
+/-- Every entry produced by `offsetFactorsOf f` satisfies `isOffsetFactor`. -/
+private theorem mem_offsetFactorsOf_valid [Fact p.Prime] {f : Opt.Poly4 p}
+    {entry : ℕ × Opt.Poly4 p × ZMod p × ZMod p} (h : entry ∈ Opt.Inline.offsetFactorsOf f) :
+    Opt.Inline.isOffsetFactor f entry.2.1 entry.1 entry.2.2.1 entry.2.2.2 = true := by
+  unfold Opt.Inline.offsetFactorsOf at h
+  cases f with
+  | nil => cases h
+  | cons t rest =>
+    obtain ⟨m₀, c₀⟩ := t
+    obtain ⟨o, _, hfm⟩ := List.mem_filterMap.mp h
+    dsimp only at hfm
+    split at hfm
+    · cases hfm
+    · split at hfm
+      · cases hfm
+      · split at hfm
+        · cases hfm
+        · split at hfm
+          · rename_i hok
+            obtain rfl := Option.some.inj hfm
+            exact hok
+          · cases hfm
+
+/-- Soundness of recording all offset factors of `f` into `excl`. -/
+private theorem recordOffsets_sound [Fact p.Prime] {T : Array (ZMod p)} {ex : Opt.Inline.CsExcl p}
+    {f : Opt.Poly4 p} (hex : CsExclSound T ex) (hf0 : Opt.Poly4.eval (fullWires T) f = 0) :
+    CsExclSound T ((Opt.Inline.offsetFactorsOf f).foldl
+      (fun acc (o, ENorm, δ, _) ↦ acc.addOffset o ENorm δ) ex) := by
+  have hfold : ∀ (l : List (ℕ × Opt.Poly4 p × ZMod p × ZMod p)) (acc : Opt.Inline.CsExcl p),
+      (∀ e ∈ l, Opt.Inline.isOffsetFactor f e.2.1 e.1 e.2.2.1 e.2.2.2 = true) →
+      CsExclSound T acc →
+      CsExclSound T (l.foldl (fun a (o, ENorm, δ, _) ↦ a.addOffset o ENorm δ) acc) := by
+    intro l
+    induction l with
+    | nil => intro acc _ hacc; exact hacc
+    | cons hd tl ih =>
+      intro acc hall hacc
+      obtain ⟨o, ENorm, δ, k⟩ := hd
+      rw [List.foldl_cons]
+      refine ih _ (fun e he ↦ hall e (List.mem_cons_of_mem _ he)) ?_
+      have hv := hall (o, ENorm, δ, k) List.mem_cons_self
+      unfold Opt.Inline.isOffsetFactor at hv
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hv
+      exact csExcl_addOffset_sound hacc (offsetFactor_zero hv.1.1.1.1 hv.1.1.1.2 hv.2 hf0)
+  exact hfold _ ex (fun _ h ↦ mem_offsetFactorsOf_valid h) hex
+
+/-- Soundness of recording derived mutual exclusions for `y = P` into `excl`. -/
+private theorem recordDerivedExcls_sound [Fact p.Prime] {T : Array (ZMod p)}
+    {isBool : ℕ → Bool} {ex : Opt.Inline.CsExcl p} {f P : Opt.Poly4 p} {y : ℕ} {k : ZMod p}
+    (hb : ∀ b, isBool b = true → fullWires T b * fullWires T b = fullWires T b)
+    (hex : CsExclSound T ex) (hy : 0 < y) (hk : k.val != 0)
+    (heq : (Opt.Poly4.sub f (Opt.Poly4.scale k (Opt.Poly4.sub (Opt.Poly4.var y) P))).isEmpty = true)
+    (hf0 : Opt.Poly4.eval (fullWires T) f = 0) :
+    CsExclSound T (Opt.Inline.recordDerivedExcls isBool ex y P) := by
+  unfold Opt.Inline.recordDerivedExcls
+  have hex0 := csExcl_query_sound hex
+  have hfold : ∀ (l : List ℕ) (acc : Opt.Inline.CsExcl p),
+      CsExclSound T acc →
+      CsExclSound T (l.foldl (fun acc v ↦
+        if v > 0 && v != y && !acc.query y v &&
+            (Opt.Poly4.reduceEnv isBool ex.query (Opt.Poly4.mulRaw P (Opt.Poly4.var v))).isEmpty then
+          acc.addPair y v
+        else acc) acc) := by
+    intro l
+    induction l with
+    | nil => intro acc hacc; exact hacc
+    | cons v rest ih =>
+      intro acc hacc
+      rw [List.foldl_cons]
+      refine ih _ ?_
+      split
+      · rename_i hc
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
+        exact csExcl_addPair_sound hacc (derived_excl hb hex0 hy hc.1.1.1 hk heq hc.2 hf0)
+      · exact hacc
+  exact hfold _ ex hex
+
 /-! ### Assertion loop invariant and main theorem -/
 
 /-- Prefix-justified invariant across `stepAssertion`. -/
@@ -1118,7 +1483,7 @@ private structure CsInv [Fact p.Prime] (cs : ConstraintSystem p) (T : Array (ZMo
   size : st.eq0s.size = k
   ext : MonotonicExt cs.σ st.heap
   facts : (∀ j < k, ∀ r, cs.eq0s[j]? = some r → [traceStore T, cs.σ | r] = some 0) →
-    BoolsSound T st.bools ∧ DefsSound T st.defs ∧
+    BoolsSound T st.bools ∧ CsExclSound T st.excl ∧ DefsSound T st.defs ∧
       ∀ f, st.prevPoly = some f → Opt.Poly4.eval (fullWires T) f = 0
   eqv : ∀ a < k,
     (∀ j < a, ∀ r, cs.eq0s[j]? = some r → [traceStore T, cs.σ | r] = some 0) →
@@ -1130,7 +1495,7 @@ private theorem stepAssertion_inv [Fact p.Prime] {cs : ConstraintSystem p} {T : 
     (hvb : cs.VarsBelow T.size) {k : ℕ} (hk : k < cs.eq0s.size) {st : Opt.Inline.CsState p}
     (hinv : CsInv cs T k st) :
     CsInv cs T (k + 1) (Opt.Inline.stepAssertion cs.σ st cs.eq0s[k]) := by
-  rcases st with ⟨eq0s, heap, origins, bools, defs, prevPoly⟩
+  rcases st with ⟨eq0s, heap, origins, bools, excl, defs, prevPoly⟩
   have hsize := hinv.size
   have hext := hinv.ext
   have hfacts := hinv.facts
@@ -1140,12 +1505,13 @@ private theorem stepAssertion_inv [Fact p.Prime] {cs : ConstraintSystem p} {T : 
   dsimp only
   set root := cs.eq0s[k]
   set isBool : ℕ → Bool := fun b ↦ bools[b]?.getD false
+  set isExcl : ℕ → ℕ → Bool := fun u v ↦ excl.query u v
   set topo := Opt.Inline.collectTopo cs.σ root
-  set memoPlain := Opt.Inline.evalTopoPoly4 cs.σ isBool {} false topo
-  rcases hrw : Opt.Inline.rewriteAssertion cs.σ isBool defs topo memoPlain root heap origins with
+  set memoPlain := Opt.Inline.evalTopoPoly4 cs.σ isBool isExcl {} false topo
+  rcases hrw : Opt.Inline.rewriteAssertion cs.σ isBool isExcl defs topo memoPlain root heap origins with
     ⟨root', heap', origins'⟩
   have hrwSpec := rewriteAssertion_sound (σ := cs.σ) (heap := heap) (T := T)
-    (isBool := isBool) (defs := defs) (topo := topo) (memoPlain := memoPlain)
+    (isBool := isBool) (isExcl := isExcl) (defs := defs) (topo := topo) (memoPlain := memoPlain)
     (root := root) (origins := origins) hext
   rw [hrw] at hrwSpec
   dsimp only at hrwSpec
@@ -1156,14 +1522,16 @@ private theorem stepAssertion_inv [Fact p.Prime] {cs : ConstraintSystem p} {T : 
   · intro hall
     have hprev : ∀ j < k, ∀ r, cs.eq0s[j]? = some r → [traceStore T, cs.σ | r] = some 0 :=
       fun j hj ↦ hall j (Nat.lt_succ_of_lt hj)
-    obtain ⟨hb0, hd0, hp0⟩ := hfacts hprev
+    obtain ⟨hb0, hex0, hd0, hp0⟩ := hfacts hprev
+    have hex0q : ∀ u v, isExcl u v = true → fullWires T u * fullWires T v = 0 :=
+      csExcl_query_sound hex0
     have hroot0 : [traceStore T, cs.σ | root] = some 0 :=
       hall k (Nat.lt_succ_self k) root (Array.getElem?_eq_getElem hk)
     have hmp : MemoSound cs.σ T memoPlain :=
-      evalTopoPoly4_sound topo hb0 (fun h ↦ nomatch h)
+      evalTopoPoly4_sound topo hb0 hex0q (fun h ↦ nomatch h)
     cases hmf : memoPlain[root]? with
     | none =>
-      exact ⟨hb0, hd0, fun _ h ↦ nomatch h⟩
+      exact ⟨hb0, hex0, hd0, fun _ h ↦ nomatch h⟩
     | some f =>
       obtain ⟨hfv, hfe⟩ := hmp root f hmf hrootV
       have hf0 : Opt.Poly4.eval (fullWires T) f = 0 := hfe 0 hroot0
@@ -1171,46 +1539,145 @@ private theorem stepAssertion_inv [Fact p.Prime] {cs : ConstraintSystem p} {T : 
         | some b => Opt.Inline.markBool bools b
         | none => bools
       have hb1 : BoolsSound T bools1 := bitWireOf?_sound hb0 hf0
-      set bools2 := match prevPoly with
+      set bd2 := match prevPoly with
         | some fPrev =>
           match Opt.Inline.matchIsZeroPair? fPrev f with
-          | some (o, _, _, _, _) => Opt.Inline.markBool bools1 o
-          | none => bools1
-        | none => bools1
-      have hb2 : BoolsSound T bools2 := by
-        dsimp only [bools2]
+          | some (o, _, _, _, _) => (Opt.Inline.markBool bools1 o, defs.erase o)
+          | none => (bools1, defs)
+        | none => (bools1, defs)
+      have hbd2 : BoolsSound T bd2.1 ∧ DefsSound T bd2.2 := by
+        dsimp only [bd2]
         cases hpp : prevPoly with
-        | none => exact hb1
+        | none => exact ⟨hb1, hd0⟩
         | some fPrev =>
           cases hiz : Opt.Inline.matchIsZeroPair? fPrev f with
-          | none => simp only [hiz]; exact hb1
+          | none => simp only [hiz]; exact ⟨hb1, hd0⟩
           | some res =>
             simp only [hiz]
             obtain ⟨o, A, E, k1, k2⟩ := res
-            exact markBool_sound hb1 (matchIsZeroPair?_sound (hp0 fPrev hpp) hf0 hiz)
-      cases hdef : Opt.Inline.extractDef? f with
+            refine ⟨markBool_sound hb1 (matchIsZeroPair?_sound (hp0 fPrev hpp) hf0 hiz), ?_⟩
+            intro y' P' hget
+            rw [Std.HashMap.getElem?_erase] at hget
+            split at hget
+            · cases hget
+            · exact hd0 y' P' hget
+      obtain ⟨hb2, hd2⟩ := hbd2
+      set excl1 := match Opt.Inline.zeroProdOf? f with
+        | some (u, v, _) => excl.addPair u v
+        | none => excl
+      have hex1 : CsExclSound T excl1 := zeroProdOf?_sound hex0 hf0
+      set excl2 := (Opt.Inline.offsetFactorsOf f).foldl
+        (fun ex (o, ENorm, δ, _) ↦ ex.addOffset o ENorm δ) excl1
+      have hex2 : CsExclSound T excl2 := recordOffsets_sound hex1 hf0
+      have hex2q : ∀ u v, excl2.query u v = true → fullWires T u * fullWires T v = 0 :=
+        csExcl_query_sound hex2
+      have hDefPair : ∀ y P,
+          Opt.Inline.selectStepDef? cs.σ isBool isExcl bd2.2 topo root f = some (y, P) →
+          ∃ fd, PolyVarsIn (Set.Iio T.size) fd ∧ Opt.Poly4.eval (fullWires T) fd = 0 ∧
+            Opt.Inline.extractDef? fd = some (y, P) := by
+        intro y P hdp
+        have hmdSound : MemoSound cs.σ T
+            (Opt.Inline.evalTopoPoly4 cs.σ isBool isExcl bd2.2 true topo) :=
+          evalTopoPoly4_sound topo hb0 hex0q (fun _ ↦ hd2)
+        unfold Opt.Inline.selectStepDef? at hdp
+        cases hdf : Opt.Inline.extractDef? f with
+        | some yP0 =>
+          obtain ⟨y0, P0⟩ := yP0
+          rw [hdf] at hdp
+          dsimp only at hdp
+          split at hdp
+          · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hdp)
+            exact ⟨f, hfv, hf0, hdf⟩
+          · split at hdp
+            · cases hmd : (Opt.Inline.evalTopoPoly4 cs.σ isBool isExcl bd2.2 true topo)[root]? with
+              | none =>
+                rw [hmd] at hdp
+                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hdp)
+                exact ⟨f, hfv, hf0, hdf⟩
+              | some fDefs =>
+                rw [hmd] at hdp
+                dsimp only at hdp
+                split at hdp
+                · cases hdfd : Opt.Inline.extractDef? fDefs with
+                  | some res =>
+                    rw [hdfd] at hdp
+                    obtain rfl := Option.some.inj hdp
+                    obtain ⟨hfvD, hfeD⟩ := hmdSound root fDefs hmd hrootV
+                    exact ⟨fDefs, hfvD, hfeD 0 hroot0, hdfd⟩
+                  | none =>
+                    rw [hdfd] at hdp
+                    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hdp)
+                    exact ⟨f, hfv, hf0, hdf⟩
+                · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hdp)
+                  exact ⟨f, hfv, hf0, hdf⟩
+            · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hdp)
+              exact ⟨f, hfv, hf0, hdf⟩
+        | none =>
+          rw [hdf] at hdp
+          dsimp only at hdp
+          split at hdp
+          · cases hmd : (Opt.Inline.evalTopoPoly4 cs.σ isBool isExcl bd2.2 true topo)[root]? with
+            | none => rw [hmd] at hdp; cases hdp
+            | some fDefs =>
+              rw [hmd] at hdp
+              dsimp only at hdp
+              split at hdp
+              · obtain ⟨hfvD, hfeD⟩ := hmdSound root fDefs hmd hrootV
+                exact ⟨fDefs, hfvD, hfeD 0 hroot0, hdp⟩
+              · cases hdp
+          · cases hdp
+      change BoolsSound T (match Opt.Inline.selectStepDef? cs.σ isBool isExcl bd2.2 topo root f with
+          | some (y, P) =>
+            let bools3 := if (Opt.Poly4.reduceEnv (fun b ↦ bd2.1[b]?.getD false)
+                (fun u v ↦ excl2.query u v) (Opt.Poly4.sub (Opt.Poly4.mulRaw P P) P)).isEmpty then
+              Opt.Inline.markBool bd2.1 y else bd2.1
+            (bools3, Opt.Inline.recordDerivedExcls (fun b ↦ bools3[b]?.getD false) excl2 y P,
+              if bd2.2.contains y then bd2.2 else bd2.2.insert y P)
+          | none => (bd2.1, excl2, bd2.2)).1 ∧
+        CsExclSound T (match Opt.Inline.selectStepDef? cs.σ isBool isExcl bd2.2 topo root f with
+          | some (y, P) =>
+            let bools3 := if (Opt.Poly4.reduceEnv (fun b ↦ bd2.1[b]?.getD false)
+                (fun u v ↦ excl2.query u v) (Opt.Poly4.sub (Opt.Poly4.mulRaw P P) P)).isEmpty then
+              Opt.Inline.markBool bd2.1 y else bd2.1
+            (bools3, Opt.Inline.recordDerivedExcls (fun b ↦ bools3[b]?.getD false) excl2 y P,
+              if bd2.2.contains y then bd2.2 else bd2.2.insert y P)
+          | none => (bd2.1, excl2, bd2.2)).2.1 ∧
+        DefsSound T (match Opt.Inline.selectStepDef? cs.σ isBool isExcl bd2.2 topo root f with
+          | some (y, P) =>
+            let bools3 := if (Opt.Poly4.reduceEnv (fun b ↦ bd2.1[b]?.getD false)
+                (fun u v ↦ excl2.query u v) (Opt.Poly4.sub (Opt.Poly4.mulRaw P P) P)).isEmpty then
+              Opt.Inline.markBool bd2.1 y else bd2.1
+            (bools3, Opt.Inline.recordDerivedExcls (fun b ↦ bools3[b]?.getD false) excl2 y P,
+              if bd2.2.contains y then bd2.2 else bd2.2.insert y P)
+          | none => (bd2.1, excl2, bd2.2)).2.2 ∧
+        ∀ f', some f = some f' → Opt.Poly4.eval (fullWires T) f' = 0
+      cases hdef : Opt.Inline.selectStepDef? cs.σ isBool isExcl bd2.2 topo root f with
       | none =>
-        simp only [hdef]
-        refine ⟨hb2, hd0, fun f' hf' ↦ ?_⟩
+        refine ⟨hb2, hex2, hd2, fun f' hf' ↦ ?_⟩
         obtain rfl := Option.some.inj hf'
         exact hf0
       | some yP =>
         obtain ⟨y, P⟩ := yP
-        simp only [hdef]
-        obtain ⟨hy, hPv, hwy, k1, hk1, heq1⟩ := extractDef?_sound hfv hf0 hdef
-        refine ⟨?_, ?_, fun f' hf' ↦ ?_⟩
-        · change BoolsSound T (if (Opt.Poly4.reduceBool (fun b ↦ bools2[b]?.getD false)
-              (Opt.Poly4.sub (Opt.Poly4.mulRaw P P) P)).isEmpty = true then
-              Opt.Inline.markBool bools2 y else bools2)
-          by_cases hidem : (Opt.Poly4.reduceBool (fun b ↦ bools2[b]?.getD false)
-              (Opt.Poly4.sub (Opt.Poly4.mulRaw P P) P)).isEmpty = true
+        dsimp only
+        obtain ⟨fd, hfdv, hfd0, hfdExt⟩ := hDefPair y P hdef
+        obtain ⟨hy, hPv, hwy, k1, hk1, heq1⟩ := extractDef?_sound hfdv hfd0 hfdExt
+        set bools3 :=
+          if (Opt.Poly4.reduceEnv (fun b ↦ bd2.1[b]?.getD false) (fun u v ↦ excl2.query u v)
+              (Opt.Poly4.sub (Opt.Poly4.mulRaw P P) P)).isEmpty then
+            Opt.Inline.markBool bd2.1 y
+          else bd2.1
+        have hb3 : BoolsSound T bools3 := by
+          dsimp only [bools3]
+          by_cases hidem : (Opt.Poly4.reduceEnv (fun b ↦ bd2.1[b]?.getD false)
+              (fun u v ↦ excl2.query u v) (Opt.Poly4.sub (Opt.Poly4.mulRaw P P) P)).isEmpty = true
           · rw [if_pos hidem]
-            exact markBool_sound hb2 (derived_bool hb2 hy hk1 heq1 hidem hf0)
+            exact markBool_sound hb2 (derived_bool_env hb2 hex2q hy hk1 heq1 hidem hfd0)
           · rw [if_neg hidem]
             exact hb2
-        · by_cases hcont : defs.contains y = true
+        refine ⟨hb3, recordDerivedExcls_sound hb3 hex2 hy hk1 heq1 hfd0, ?_, fun f' hf' ↦ ?_⟩
+        · by_cases hcont : bd2.2.contains y = true
           · rw [if_pos hcont]
-            exact hd0
+            exact hd2
           · rw [if_neg hcont]
             intro y' P' hget
             rw [Std.HashMap.getElem?_insert] at hget
@@ -1220,7 +1687,7 @@ private theorem stepAssertion_inv [Fact p.Prime] {cs : ConstraintSystem p} {T : 
               subst hyy
               obtain rfl := Option.some.inj hget
               exact ⟨hPv, hwy⟩
-            · exact hd0 y' P' hget
+            · exact hd2 y' P' hget
         · obtain rfl := Option.some.inj hf'
           exact hf0
   · intro a ha hprev r r' hcs heq0s'
@@ -1238,10 +1705,11 @@ private theorem stepAssertion_inv [Fact p.Prime] {cs : ConstraintSystem p} {T : 
       subst hcs
       rw [← hsize, Array.getElem?_push_size, Option.some.injEq] at heq0s'
       subst heq0s'
-      obtain ⟨hb0, hd0, _⟩ := hfacts hprev
+      obtain ⟨hb0, hex0, hd0, _⟩ := hfacts hprev
+      have hex0q := csExcl_query_sound hex0
       have hmp : MemoSound cs.σ T memoPlain :=
-        evalTopoPoly4_sound topo hb0 (fun h ↦ nomatch h)
-      exact (hrwSpec.2 hb0 hd0 hmp hrootV).2
+        evalTopoPoly4_sound topo hb0 hex0q (fun h ↦ nomatch h)
+      exact (hrwSpec.2 hb0 hex0q hd0 hmp hrootV).2
 
 /-- Pre-lowering `inline` preserves constraint system satisfaction on traces covering its slots. -/
 theorem inlineCs_sat [Fact p.Prime] {cs : ConstraintSystem p} {T : Array (ZMod p)}
@@ -1251,15 +1719,18 @@ theorem inlineCs_sat [Fact p.Prime] {cs : ConstraintSystem p} {T : Array (ZMod p
   split_ifs
   · have hloop := Opt.foldIdx_induction
       (as := cs.eq0s)
-      (init := (⟨.emptyWithCapacity cs.eq0s.size, cs.σ, #[], #[], {}, none⟩ : Opt.Inline.CsState p))
+      (init := (⟨.emptyWithCapacity cs.eq0s.size, cs.σ, #[], #[], Opt.Inline.CsExcl.empty, {}, none⟩ :
+        Opt.Inline.CsState p))
       (f := fun st root _ ↦ Opt.Inline.stepAssertion cs.σ st root)
       (P := fun k st ↦ CsInv cs T k st)
       ⟨rfl, MonotonicExt.refl cs.σ,
-        fun _ ↦ ⟨fun b hb ↦ by simp at hb, fun _ _ hget ↦ by simp at hget, fun _ h ↦ nomatch h⟩,
+        fun _ ↦ ⟨fun b hb ↦ by simp at hb, csExclSound_empty T,
+          fun _ _ hget ↦ by simp at hget, fun _ h ↦ nomatch h⟩,
         fun a ha ↦ absurd ha (Nat.not_lt_zero a)⟩
       fun i hi st hst ↦ stepAssertion_inv h hi hst
     set st := Opt.foldIdx cs.eq0s
-      (⟨.emptyWithCapacity cs.eq0s.size, cs.σ, #[], #[], {}, none⟩ : Opt.Inline.CsState p)
+      (⟨.emptyWithCapacity cs.eq0s.size, cs.σ, #[], #[], Opt.Inline.CsExcl.empty, {}, none⟩ :
+        Opt.Inline.CsState p)
       fun st root _ ↦ Opt.Inline.stepAssertion cs.σ st root
     have hsz : st.eq0s.size = cs.eq0s.size := hloop.size
     have hsat' : (⟨st.eq0s, st.heap⟩ : ConstraintSystem p).Sat T ↔

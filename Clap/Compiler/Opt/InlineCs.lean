@@ -3,9 +3,9 @@ import Clap.Compiler.Loops
 import Clap.Compiler.Opt.Poly4
 
 /-!
-# Pre-lowering boolean reduction and inlining
+# Pre-lowering boolean and mutual-exclusion reduction
 
-Rewrites constraint system assertions using strictly earlier boolean and defining assertions.
+Rewrites constraint system assertions using strictly earlier boolean, exclusion and defining facts.
 -/
 
 namespace Clap.Opt.Inline
@@ -35,9 +35,10 @@ where
           | some _ => go σ rest visited (out.push r) fuel
           | none => go σ rest visited out fuel
 
-/-- Compute the `Poly4` of node `r` from `σ`, boolean flags, definitions and `memo`. -/
-def stepPoly4 (σ : HashConsSt p) (isBool : ℕ → Bool) (defs : Std.HashMap ℕ (Poly4 p))
-    (useDefs : Bool) (memo : Std.HashMap ExprRef (Poly4 p)) (r : ExprRef) :
+/-- Compute the `Poly4` of node `r` from `σ`, facts, definitions and `memo`. -/
+def stepPoly4 (σ : HashConsSt p) (isBool : ℕ → Bool) (isExcl : ℕ → ℕ → Bool)
+    (defs : Std.HashMap ℕ (Poly4 p)) (useDefs : Bool)
+    (memo : Std.HashMap ExprRef (Poly4 p)) (r : ExprRef) :
     Std.HashMap ExprRef (Poly4 p) :=
   match σ.exprs[r]? with
   | some (.c k) => memo.insert r (Poly4.const k)
@@ -56,15 +57,16 @@ def stepPoly4 (σ : HashConsSt p) (isBool : ℕ → Bool) (defs : Std.HashMap �
         if f.length ≤ maxPoly4Terms then memo.insert r f else memo
       | .mul =>
         match Poly4.mul? fL fR with
-        | some f => memo.insert r (Poly4.reduceBool isBool f)
+        | some f => memo.insert r (Poly4.reduceEnv isBool isExcl f)
         | none => memo
     | _, _ => memo
   | none => memo
 
 /-- Evaluate `topo` into a `Poly4` memo table. -/
-def evalTopoPoly4 (σ : HashConsSt p) (isBool : ℕ → Bool) (defs : Std.HashMap ℕ (Poly4 p))
-    (useDefs : Bool) (topo : Array ExprRef) : Std.HashMap ExprRef (Poly4 p) :=
-  foldIdx topo {} fun memo r _ ↦ stepPoly4 σ isBool defs useDefs memo r
+def evalTopoPoly4 (σ : HashConsSt p) (isBool : ℕ → Bool) (isExcl : ℕ → ℕ → Bool)
+    (defs : Std.HashMap ℕ (Poly4 p)) (useDefs : Bool) (topo : Array ExprRef) :
+    Std.HashMap ExprRef (Poly4 p) :=
+  foldIdx topo {} fun memo r _ ↦ stepPoly4 σ isBool isExcl defs useDefs memo r
 
 /-- Wire indices at least one appearing in `q`. -/
 def wiresGe1 (q : NormalQuadratic p) : List ℕ :=
@@ -163,20 +165,33 @@ def rankOfRow (q : NormalQuadratic p) : AstRank :=
     if (Opt.constantOf? q.A).isSome then .const else .affine
   else .quad
 
-/-- Check whether `root` is already rank one and whether it mentions any boolean wire. -/
-private def checkAstRank (σ : HashConsSt p) (isBool : ℕ → Bool) (topo : Array ExprRef)
-    (root : ExprRef) : AstRank × Bool :=
-  let (ranks, hasBool) :=
-    foldIdx topo (({} : Std.HashMap ExprRef AstRank), false) fun (ranks, hasBool) r _ ↦
-      match σ.exprs[r]? with
-      | some (.c _) => (ranks.insert r .const, hasBool)
-      | some (.v s) => (ranks.insert r .affine, hasBool || isBool (s + 1))
-      | some (.binary_op l r' op) =>
-        let rl := (ranks[l]?).getD .nonRank1
-        let rr := (ranks[r']?).getD .nonRank1
-        (ranks.insert r (combineRank op l r' rl rr), hasBool)
-      | none => (ranks, hasBool)
-  ((ranks[root]?).getD .nonRank1, hasBool)
+/-- Check the rank of `root` and whether `topo` mentions known facts or definitions. -/
+private def checkAstRank (σ : HashConsSt p) (isBool : ℕ → Bool) (isExcl : ℕ → ℕ → Bool)
+    (defs : Std.HashMap ℕ (Poly4 p)) (topo : Array ExprRef) (root : ExprRef) :
+    AstRank × Bool × Bool :=
+  let (ranks, hasFact, hasDef, _) :=
+    foldIdx topo (({} : Std.HashMap ExprRef AstRank), false, false, ([] : List ℕ))
+      fun (ranks, hasFact, hasDef, seen) r _ ↦
+        match σ.exprs[r]? with
+        | some (.c _) => (ranks.insert r .const, hasFact, hasDef, seen)
+        | some (.v s) =>
+          let w := s + 1
+          let hasDef := hasDef || (!defs.isEmpty && defs.contains w)
+          if hasFact then
+            (ranks.insert r .affine, true, hasDef, seen)
+          else if seen.contains w then
+            (ranks.insert r .affine, false, hasDef, seen)
+          else if isBool w || seen.any (isExcl w) then
+            (ranks.insert r .affine, true, hasDef, seen)
+          else
+            let seen := if seen.length < 64 then w :: seen else seen
+            (ranks.insert r .affine, false, hasDef, seen)
+        | some (.binary_op l r' op) =>
+          let rl := (ranks[l]?).getD .nonRank1
+          let rr := (ranks[r']?).getD .nonRank1
+          (ranks.insert r (combineRank op l r' rl rr), hasFact, hasDef, seen)
+        | none => (ranks, hasFact, hasDef, seen)
+  ((ranks[root]?).getD .nonRank1, hasFact, hasDef)
 
 /-- Whether `f` is a constant or a single unit variable. -/
 private def isSimplePoly (f : Poly4 p) : Bool :=
@@ -252,14 +267,55 @@ def matchIsZeroPair? (f₁ f₂ : Poly4 p) : Option (ℕ × Poly4 p × Poly4 p �
           if isValidIsZeroPair f₁ f₂ A E o k₁ 1 then some (o, A, E, k₁, 1) else none
         | none => none
 
+/-- Validated direct zero-product `k * (u * v) = 0` check. -/
+def isZeroProd (f : Poly4 p) (u v : ℕ) (k : ZMod p) : Bool :=
+  u > 0 && v > 0 && u != v && k.val != 0 &&
+  (Poly4.sub f (Poly4.scale k (Poly4.mulRaw (Poly4.var u) (Poly4.var v)))).isEmpty
+
+/-- Extract a validated direct zero-product `(u, v, k)` from `f`. -/
+def zeroProdOf? (f : Poly4 p) : Option (ℕ × ℕ × ZMod p) :=
+  match f with
+  | [([u, v], k)] => if isZeroProd f u v k then some (u, v, k) else none
+  | _ => none
+
+/-- Validated offset zero-product `k * (o * (E + δ)) = 0` check. -/
+def isOffsetFactor (f E : Poly4 p) (o : ℕ) (δ k : ZMod p) : Bool :=
+  o > 0 && k.val != 0 && !E.isEmpty && (Poly4.coeffOf [] E).val == 0 &&
+  (Poly4.sub f (Poly4.scale k (Poly4.mulRaw (Poly4.var o) (Poly4.add E (Poly4.const δ))))).isEmpty
+
+/-- Extract all validated normalized offset zero-product factorizations `(o, E, δ, k)` from `f`. -/
+def offsetFactorsOf (f : Poly4 p) : List (ℕ × Poly4 p × ZMod p × ZMod p) :=
+  match f with
+  | [] => []
+  | (m₀, _) :: _ =>
+    let _ : Mul (ZMod p) := inferInstance
+    let cands := m₀.eraseDups.filter (· > 0)
+    cands.filterMap fun o ↦
+      if !f.all (fun (m, _) ↦ m.contains o) then none
+      else
+        let EFull := Poly4.canonical (f.map fun (m, c) ↦ (m.erase o, c))
+        let c₀ := Poly4.coeffOf [] EFull
+        let EHom := Poly4.sub EFull (Poly4.const c₀)
+        match EHom with
+        | [] => none
+        | (_, lead) :: _ =>
+          if lead.val == 0 then none
+          else
+            let invLead := Opt.inv lead
+            let ENorm := Poly4.scale invLead EHom
+            let δ := invLead * c₀
+            if isOffsetFactor f ENorm o δ lead then some (o, ENorm, δ, lead) else none
+
 /-- Validated wire definition `k * (y - P) = 0` check. -/
 def isWireDef (f P : Poly4 p) (y : ℕ) (k : ZMod p) : Bool :=
   y > 0 && k.val != 0 && !Poly4.mentionsVar y P &&
   (Poly4.sub f (Poly4.scale k (Poly4.sub (Poly4.var y) P))).isEmpty
 
-/-- Extract the largest linear-only wire definition `(y, P)` of degree at most two from `f`. -/
+/-- Extract the largest linear-only wire definition `(y, P)` from `f`. -/
 def extractDef? (f : Poly4 p) : Option (ℕ × Poly4 p) :=
-  if Poly4.maxDeg f > 2 || f.length > 17 then none
+  let d := Poly4.maxDeg f
+  let cap := if d ≤ 1 then maxPoly4Terms / 2 else 16
+  if d > 2 || f.length > cap + 1 then none
   else
     let nonLin := f.flatMap fun (m, _) ↦ if m.length ≥ 2 then m else []
     let linOnly := f.filterMap fun (m, c) ↦
@@ -275,7 +331,103 @@ def extractDef? (f : Poly4 p) : Option (ℕ × Poly4 p) :=
         let invNegK := -(Opt.inv k)
         let rest := Poly4.sub f (Poly4.scale k (Poly4.var y))
         let P := Poly4.scale invNegK rest
-        if P.length ≤ 16 && Poly4.maxDeg P ≤ 2 && isWireDef f P y k then some (y, P) else none
+        if P.length ≤ cap && Poly4.maxDeg P ≤ 2 && isWireDef f P y k then some (y, P) else none
+
+/-- Grow `arr` with `defVal` so `idx` is in bounds. -/
+def growArray {α : Type} (arr : Array α) (idx : ℕ) (defVal : α) : Array α :=
+  if idx < arr.size then arr
+  else foldRange arr.size (idx + 1) arr fun a _ ↦ a.push defVal
+
+/-- Canonical ordered wire pair `(min u v, max u v)`. -/
+def normPairCs (u v : ℕ) : ℕ × ℕ :=
+  if u ≤ v then (u, v) else (v, u)
+
+/-- Mutual-exclusion index over normalized offset-zero groups and explicit wire pairs. -/
+structure CsExcl (p : ℕ) where
+  groupIds : Std.HashMap (Poly4 p) ℕ
+  groupPolys : Array (Poly4 p)
+  groupMembers : Array (List (ℕ × ZMod p))
+  wireGroups : Array (List (ℕ × ZMod p))
+  pairs : Std.HashSet (ℕ × ℕ)
+  adj : Array (List ℕ)
+
+/-- Empty mutual-exclusion index. -/
+def CsExcl.empty : CsExcl p :=
+  ⟨{}, #[], #[], #[], {}, #[]⟩
+
+/-- Query whether wires `u` and `v` are known mutually exclusive in `ex`. -/
+def CsExcl.query (ex : CsExcl p) (u v : ℕ) : Bool :=
+  if u == 0 || v == 0 || u == v then false
+  else if ex.pairs.contains (normPairCs u v) then true
+  else
+    let gu := ex.wireGroups[u]?.getD []
+    let gv := ex.wireGroups[v]?.getD []
+    gu.any fun (gid1, d1) ↦ gv.any fun (gid2, d2) ↦ gid1 == gid2 && d1.val != d2.val
+
+/-- Record an explicit mutually exclusive wire pair `(u, v)` into `ex`. -/
+def CsExcl.addPair (ex : CsExcl p) (u v : ℕ) : CsExcl p :=
+  let ⟨groupIds, groupPolys, groupMembers, wireGroups, pairs, adj⟩ := ex
+  if u == 0 || v == 0 || u == v then
+    ⟨groupIds, groupPolys, groupMembers, wireGroups, pairs, adj⟩
+  else
+    let key := normPairCs u v
+    if pairs.contains key then
+      ⟨groupIds, groupPolys, groupMembers, wireGroups, pairs, adj⟩
+    else
+      let pairs := pairs.insert key
+      let adj := growArray adj (max u v) []
+      let adj := adj.modify u (v :: ·)
+      let adj := adj.modify v (u :: ·)
+      ⟨groupIds, groupPolys, groupMembers, wireGroups, pairs, adj⟩
+
+/-- Record an offset zero-product membership `(o, E_norm, δ)` into `ex`. -/
+def CsExcl.addOffset (ex : CsExcl p) (o : ℕ) (ENorm : Poly4 p) (δ : ZMod p) : CsExcl p :=
+  let ⟨groupIds, groupPolys, groupMembers, wireGroups, pairs, adj⟩ := ex
+  let existing? :=
+    match groupIds[ENorm]? with
+    | some gid =>
+      match groupPolys[gid]? with
+      | some E' => if (Poly4.sub E' ENorm).isEmpty then some gid else none
+      | none => none
+    | none => none
+  let (gid, groupIds, groupPolys, groupMembers) :=
+    match existing? with
+    | some gid => (gid, groupIds, groupPolys, groupMembers)
+    | none =>
+      let gid := groupPolys.size
+      (gid, groupIds.insert ENorm gid, groupPolys.push ENorm, groupMembers.push [])
+  let cur := wireGroups[o]?.getD []
+  if cur.any (fun (g, d) ↦ g == gid && d.val == δ.val) then
+    ⟨groupIds, groupPolys, groupMembers, wireGroups, pairs, adj⟩
+  else
+    let wireGroups := growArray wireGroups o []
+    let wireGroups := wireGroups.modify o ((gid, δ) :: ·)
+    let groupMembers :=
+      if (groupMembers[gid]?.getD []).length < 64 then
+        groupMembers.modify gid ((o, δ) :: ·)
+      else groupMembers
+    ⟨groupIds, groupPolys, groupMembers, wireGroups, pairs, adj⟩
+
+/-- Candidate wires to test for derived mutual exclusion against `y = P`. -/
+private def derivedExclCands (ex : CsExcl p) (y : ℕ) (P : Poly4 p) : List ℕ :=
+  let pVars := Poly4.vars P
+  let fromAdj := pVars.flatMap fun u ↦ ex.adj[u]?.getD []
+  let fromGroups := pVars.flatMap fun u ↦
+    (ex.wireGroups[u]?.getD []).flatMap fun (gid, du) ↦
+      (ex.groupMembers[gid]?.getD []).filterMap fun (v, dv) ↦
+        if dv.val != du.val then some v else none
+  let raw := pVars ++ fromAdj ++ fromGroups
+  (raw.filter fun v ↦ v > 0 && v != y).eraseDups
+
+/-- Record validated derived exclusions `(y, v)` for `y = P` into `ex`. -/
+def recordDerivedExcls (isBool : ℕ → Bool) (ex : CsExcl p) (y : ℕ) (P : Poly4 p) : CsExcl p :=
+  let cands := derivedExclCands ex y P
+  let isExcl0 := ex.query
+  cands.foldl (init := ex) fun acc v ↦
+    if v > 0 && v != y && !acc.query y v &&
+        (Poly4.reduceEnv isBool isExcl0 (Poly4.mulRaw P (Poly4.var v))).isEmpty then
+      acc.addPair y v
+    else acc
 
 /-- Mark wire `b` boolean in `bools`, growing the array when needed. -/
 def markBool (bools : Array Bool) (b : ℕ) : Array Bool :=
@@ -285,24 +437,38 @@ def markBool (bools : Array Bool) (b : ℕ) : Array Bool :=
     grown.set! b true
 
 /-- Rewrite assertion `root` on `heap` using strictly earlier facts. -/
-def rewriteAssertion (σ : HashConsSt p) (isBool : ℕ → Bool) (defs : Std.HashMap ℕ (Poly4 p))
-    (topo : Array ExprRef) (memoPlain : Std.HashMap ExprRef (Poly4 p))
+def rewriteAssertion (σ : HashConsSt p) (isBool : ℕ → Bool) (isExcl : ℕ → ℕ → Bool)
+    (defs : Std.HashMap ℕ (Poly4 p)) (topo : Array ExprRef)
+    (memoPlain : Std.HashMap ExprRef (Poly4 p))
     (root : ExprRef) (heap : HashConsSt p) (origins : Array ExprRef) :
     ExprRef × HashConsSt p × Array ExprRef :=
-  let (rootRank, hasBool) := checkAstRank σ isBool topo root
+  let (rootRank, hasFact, hasDef) := checkAstRank σ isBool isExcl defs topo root
   if rootRank != .nonRank1 then
-    if !hasBool then (root, heap, origins)
+    if !hasFact then (root, heap, origins)
     else
-      match memoPlain[root]? with
-      | some f =>
-        if isSimplePoly f then
-          match rowForPoly? f with
-          | some q => runWithOrigin root (materializeRow q) heap origins
+      let plainMat? : Option (NormalQuadratic p) :=
+        match memoPlain[root]? with
+        | some f =>
+          if isSimplePoly f || (rootRank == .quad && Poly4.maxDeg f ≤ 1) then
+            rowForPoly? f
+          else none
+        | none => none
+      match plainMat? with
+      | some q => runWithOrigin root (materializeRow q) heap origins
+      | none =>
+        if rootRank == .quad && hasDef && topo.size ≤ 64 then
+          let memoDefs := evalTopoPoly4 σ isBool isExcl defs true topo
+          match memoDefs[root]? with
+          | some fDefs =>
+            if Poly4.maxDeg fDefs ≤ 1 then
+              match rowForPoly? fDefs with
+              | some q => runWithOrigin root (materializeRow q) heap origins
+              | none => (root, heap, origins)
+            else (root, heap, origins)
           | none => (root, heap, origins)
         else (root, heap, origins)
-      | none => (root, heap, origins)
   else
-    let memoDefs := if defs.isEmpty then {} else evalTopoPoly4 σ isBool defs true topo
+    let memoDefs := if defs.isEmpty then {} else evalTopoPoly4 σ isBool isExcl defs true topo
     let (rewritten, ranks, heap', origins') :=
       foldIdx topo (({} : Std.HashMap ExprRef ExprRef), ({} : Std.HashMap ExprRef AstRank),
           heap, origins) fun (rewritten, ranks, heap, origins) r _ ↦
@@ -348,49 +514,89 @@ structure CsState (p : ℕ) where
   heap : HashConsSt p
   origins : Array ExprRef
   bools : Array Bool
+  excl : CsExcl p
   defs : Std.HashMap ℕ (Poly4 p)
   prevPoly : Option (Poly4 p)
 
+/-- Query mutual exclusion recorded in `st`. -/
+def CsState.isExcl (st : CsState p) (u v : ℕ) : Bool :=
+  st.excl.query u v
+
+/-- Choose a wire definition for `root`, preferring a linearized expansion when available. -/
+def selectStepDef? (σ : HashConsSt p) (isBool : ℕ → Bool) (isExcl : ℕ → ℕ → Bool)
+    (defs : Std.HashMap ℕ (Poly4 p)) (topo : Array ExprRef) (root : ExprRef)
+    (f : Poly4 p) : Option (ℕ × Poly4 p) :=
+  match extractDef? f with
+  | some (y, P) =>
+    if Poly4.maxDeg f ≤ 1 then some (y, P)
+    else if !defs.isEmpty && topo.size ≤ 64 then
+      match (evalTopoPoly4 σ isBool isExcl defs true topo)[root]? with
+      | some fDefs =>
+        if Poly4.maxDeg fDefs ≤ 1 then
+          match extractDef? fDefs with
+          | some res => some res
+          | none => some (y, P)
+        else some (y, P)
+      | none => some (y, P)
+    else some (y, P)
+  | none =>
+    if !defs.isEmpty && topo.size ≤ 64 then
+      match (evalTopoPoly4 σ isBool isExcl defs true topo)[root]? with
+      | some fDefs => if Poly4.maxDeg fDefs ≤ 1 then extractDef? fDefs else none
+      | none => none
+    else none
+
 /-- Process one assertion `root`, updating `st` with rewritten ref and newly justified facts. -/
 def stepAssertion (σ : HashConsSt p) (st : CsState p) (root : ExprRef) : CsState p :=
-  let ⟨eq0s, heap, origins, bools, defs, prevPoly⟩ := st
+  let ⟨eq0s, heap, origins, bools, excl, defs, prevPoly⟩ := st
   let isBool (b : ℕ) : Bool := bools[b]?.getD false
+  let isExcl (u v : ℕ) : Bool := excl.query u v
   let topo := collectTopo σ root
-  let memoPlain := evalTopoPoly4 σ isBool {} false topo
-  let (root', heap, origins) := rewriteAssertion σ isBool defs topo memoPlain root heap origins
+  let memoPlain := evalTopoPoly4 σ isBool isExcl {} false topo
+  let (root', heap, origins) :=
+    rewriteAssertion σ isBool isExcl defs topo memoPlain root heap origins
   let eq0s := eq0s.push root'
-  let (bools, defs, prevPoly) :=
+  let (bools, excl, defs, prevPoly) :=
     match memoPlain[root]? with
-    | none => (bools, defs, none)
+    | none => (bools, excl, defs, none)
     | some f =>
       let bools := match bitWireOf? f with
         | some b => markBool bools b
         | none => bools
-      let bools := match prevPoly with
+      let (bools, defs) := match prevPoly with
         | some fPrev =>
           match matchIsZeroPair? fPrev f with
-          | some (o, _, _, _, _) => markBool bools o
-          | none => bools
-        | none => bools
+          | some (o, _, _, _, _) => (markBool bools o, defs.erase o)
+          | none => (bools, defs)
+        | none => (bools, defs)
+      let excl := match zeroProdOf? f with
+        | some (u, v, _) => excl.addPair u v
+        | none => excl
+      let excl := (offsetFactorsOf f).foldl
+        (fun ex (o, ENorm, δ, _) ↦ ex.addOffset o ENorm δ) excl
+      let defPair? := selectStepDef? σ isBool isExcl defs topo root f
       let isBool' (b : ℕ) : Bool := bools[b]?.getD false
-      let (bools, defs) := match extractDef? f with
+      let isExcl' (u v : ℕ) : Bool := excl.query u v
+      let (bools, excl, defs) := match defPair? with
         | some (y, P) =>
           let bools :=
-            if (Poly4.reduceBool isBool' (Poly4.sub (Poly4.mulRaw P P) P)).isEmpty then
+            if (Poly4.reduceEnv isBool' isExcl' (Poly4.sub (Poly4.mulRaw P P) P)).isEmpty then
               markBool bools y
             else bools
+          let isBool'' (b : ℕ) : Bool := bools[b]?.getD false
+          let excl := recordDerivedExcls isBool'' excl y P
           let defs := if defs.contains y then defs else defs.insert y P
-          (bools, defs)
-        | none => (bools, defs)
-      (bools, defs, some f)
-  ⟨eq0s, heap, origins, bools, defs, prevPoly⟩
+          (bools, excl, defs)
+        | none => (bools, excl, defs)
+      (bools, excl, defs, some f)
+  ⟨eq0s, heap, origins, bools, excl, defs, prevPoly⟩
 
-/-- Rewrite `cs` using boolean idempotence and earlier definitions, returning the node origin map. -/
+/-- Rewrite `cs` using boolean idempotence, mutual exclusion and earlier definitions. -/
 def runCs (cs : ConstraintSystem p) : ConstraintSystem p × (ExprRef → ExprRef) :=
   let initSize := cs.σ.size
   if foldIdx cs.eq0s true fun inside r _ ↦ inside && r < initSize then
     let init : CsState p :=
-      ⟨.emptyWithCapacity cs.eq0s.size, cs.σ, #[], #[], {}, none⟩
+      ⟨.emptyWithCapacity cs.eq0s.size, cs.σ, #[], #[], CsExcl.empty, {}, none⟩
     let st := foldIdx cs.eq0s init fun st root _ ↦ stepAssertion cs.σ st root
     (⟨st.eq0s, st.heap⟩, fun r ↦ if r < initSize then r else st.origins[r - initSize]?.getD r)
   else (cs, fun r ↦ r)

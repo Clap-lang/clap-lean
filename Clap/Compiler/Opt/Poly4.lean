@@ -144,6 +144,16 @@ def reduceMonom (isBool : ℕ → Bool) : Monom → Monom
 def reduceBool (isBool : ℕ → Bool) (f : Poly4 p) : Poly4 p :=
   canonical (f.map fun (m, c) ↦ (reduceMonom isBool m, c))
 
+/-- Whether a monomial contains two mutually exclusive wires. -/
+def monomZero (isExcl : ℕ → ℕ → Bool) : Monom → Bool
+  | [] => false
+  | u :: rest => rest.any (isExcl u) || monomZero isExcl rest
+
+/-- Drop mutually exclusive monomials, reduce boolean exponents and recanonicalize. -/
+def reduceEnv (isBool : ℕ → Bool) (isExcl : ℕ → ℕ → Bool) (f : Poly4 p) : Poly4 p :=
+  canonical (f.filterMap fun (m, c) ↦
+    if monomZero isExcl m then none else some (reduceMonom isBool m, c))
+
 /-- Substitute `y ↦ P` into a monomial, bounded by degree four and `maxPoly4Terms`. -/
 def substMonom? (y : ℕ) (P : Poly4 p) : Monom → Option (Poly4 p)
   | [] => some [([], 1)]

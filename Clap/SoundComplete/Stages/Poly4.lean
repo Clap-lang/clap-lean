@@ -212,6 +212,52 @@ theorem eval_reduceBool [Fact p.Prime] (w : ℕ → ZMod p) (isBool : ℕ → Bo
     obtain ⟨m, c⟩ := t
     rw [List.map_cons, termsValue_cons, termsValue_cons, ih, eval_reduceMonom w isBool hb m]
 
+/-- Any member of a monomial factors out of its value. -/
+private theorem eval_monom_mem_factor [Fact p.Prime] (w : ℕ → ZMod p) :
+    ∀ {m : Opt.Monom} {v : ℕ}, v ∈ m → ∃ k : ZMod p, Opt.Monom.eval w m = w v * k
+  | [], _, hv => nomatch hv
+  | x :: xs, v, hv => by
+    rcases List.mem_cons.mp hv with rfl | hmem
+    · exact ⟨Opt.Monom.eval w xs, rfl⟩
+    · obtain ⟨k, hk⟩ := eval_monom_mem_factor w hmem
+      refine ⟨w x * k, ?_⟩
+      simp only [Opt.Monom.eval, hk, mul_left_comm]
+
+/-- A monomial containing two mutually exclusive wires evaluates to zero. -/
+theorem eval_monom_eq_zero_of_monomZero [Fact p.Prime] (w : ℕ → ZMod p)
+    (isExcl : ℕ → ℕ → Bool) (he : ∀ u v, isExcl u v = true → w u * w v = 0) :
+    ∀ {m : Opt.Monom}, Opt.Poly4.monomZero isExcl m = true → Opt.Monom.eval w m = 0
+  | [], h => by cases h
+  | u :: rest, h => by
+    unfold Opt.Poly4.monomZero at h
+    rcases Bool.or_eq_true_iff.mp h with hany | hrest
+    · obtain ⟨v, hv, huv⟩ := List.any_eq_true.mp hany
+      obtain ⟨k, hk⟩ := eval_monom_mem_factor w hv
+      simp only [Opt.Monom.eval, hk, ← mul_assoc, he u v huv, zero_mul]
+    · simp only [Opt.Monom.eval, eval_monom_eq_zero_of_monomZero w isExcl he hrest, mul_zero]
+
+/-- `reduceEnv` keeps a polynomial's value under sound boolean and exclusion facts. -/
+theorem eval_poly4_reduceEnv [Fact p.Prime] (w : ℕ → ZMod p) (isBool : ℕ → Bool)
+    (isExcl : ℕ → ℕ → Bool)
+    (hb : ∀ b, isBool b = true → w b * w b = w b)
+    (he : ∀ u v, isExcl u v = true → w u * w v = 0) (f : Opt.Poly4 p) :
+    Opt.Poly4.eval w (Opt.Poly4.reduceEnv isBool isExcl f) = Opt.Poly4.eval w f := by
+  unfold Opt.Poly4.reduceEnv
+  rw [eval_poly4_canonical, eval_poly4_eq_termsValue, eval_poly4_eq_termsValue]
+  induction f with
+  | nil => rfl
+  | cons t rest ih =>
+    obtain ⟨m, c⟩ := t
+    rw [List.filterMap_cons]
+    cases hm : Opt.Poly4.monomZero isExcl m with
+    | true =>
+      simp only [hm, ↓reduceIte, termsValue_cons, eval_monom_eq_zero_of_monomZero w isExcl he hm,
+        mul_zero, zero_add]
+      exact ih
+    | false =>
+      simp only [hm, Bool.false_eq_true, ↓reduceIte, termsValue_cons, eval_reduceMonom w isBool hb m]
+      exact congrArg _ ih
+
 /-- Updating a wire absent from `f` keeps the value of `f`. -/
 theorem eval_update_of_not_mentionsVar [Fact p.Prime] (w : ℕ → ZMod p) {y : ℕ} (v : ZMod p) :
     ∀ {f : Opt.Poly4 p}, Opt.Poly4.mentionsVar y f = false →
@@ -401,6 +447,82 @@ theorem derived_bool [Fact p.Prime] {w : ℕ → ZMod p} {isBool : ℕ → Bool}
       (Opt.Poly4.reduceBool isBool (Opt.Poly4.sub (Opt.Poly4.mulRaw P P) P)) = 0 := by
     rw [List.isEmpty_iff.mp hidem]; rfl
   rw [eval_reduceBool w isBool hb, eval_poly4_sub, eval_poly4_mulRaw, ← hwy, sub_eq_zero] at h0
+  exact h0
+
+/-- A wire defined by a polynomial idempotent under `reduceEnv` is boolean. -/
+theorem derived_bool_env [Fact p.Prime] {w : ℕ → ZMod p} {isBool : ℕ → Bool}
+    {isExcl : ℕ → ℕ → Bool}
+    (hb : ∀ b, isBool b = true → w b * w b = w b)
+    (he : ∀ u v, isExcl u v = true → w u * w v = 0)
+    {f P : Opt.Poly4 p} {y : ℕ} {k : ZMod p} (hy : 0 < y) (hk : k.val != 0)
+    (heq : (Opt.Poly4.sub f (Opt.Poly4.scale k (Opt.Poly4.sub (Opt.Poly4.var y) P))).isEmpty = true)
+    (hidem : (Opt.Poly4.reduceEnv isBool isExcl (Opt.Poly4.sub (Opt.Poly4.mulRaw P P) P)).isEmpty = true)
+    (hf : Opt.Poly4.eval w f = 0) :
+    w y * w y = w y := by
+  have hwy := wireDef_eq hy hk heq hf
+  have h0 : Opt.Poly4.eval w
+      (Opt.Poly4.reduceEnv isBool isExcl (Opt.Poly4.sub (Opt.Poly4.mulRaw P P) P)) = 0 := by
+    rw [List.isEmpty_iff.mp hidem]; rfl
+  rw [eval_poly4_reduceEnv w isBool isExcl hb he, eval_poly4_sub, eval_poly4_mulRaw, ← hwy,
+    sub_eq_zero] at h0
+  exact h0
+
+/-- A nonzero multiple of `u * v` vanishing forces `w u * w v = 0`. -/
+theorem zeroProd_excl [Fact p.Prime] {w : ℕ → ZMod p} {f : Opt.Poly4 p} {u v : ℕ} {k : ZMod p}
+    (hu : 0 < u) (hv : 0 < v) (hk : k.val != 0)
+    (heq : (Opt.Poly4.sub f (Opt.Poly4.scale k
+      (Opt.Poly4.mulRaw (Opt.Poly4.var u) (Opt.Poly4.var v)))).isEmpty = true)
+    (hf : Opt.Poly4.eval w f = 0) :
+    w u * w v = 0 := by
+  have hk0 : k ≠ 0 := fun h ↦ by simp [h] at hk
+  have hval := eval_eq_of_sub_isEmpty heq w
+  rw [hf, eval_poly4_scale, eval_poly4_mulRaw, eval_poly4_var_pos w hu,
+    eval_poly4_var_pos w hv] at hval
+  exact (mul_eq_zero.mp hval.symm).resolve_left hk0
+
+/-- A nonzero multiple of `o * (E + δ)` vanishing forces `w o * (eval w E + δ) = 0`. -/
+theorem offsetFactor_zero [Fact p.Prime] {w : ℕ → ZMod p} {f E : Opt.Poly4 p} {o : ℕ}
+    {δ k : ZMod p} (ho : 0 < o) (hk : k.val != 0)
+    (heq : (Opt.Poly4.sub f (Opt.Poly4.scale k
+      (Opt.Poly4.mulRaw (Opt.Poly4.var o) (Opt.Poly4.add E (Opt.Poly4.const δ))))).isEmpty = true)
+    (hf : Opt.Poly4.eval w f = 0) :
+    w o * (Opt.Poly4.eval w E + δ) = 0 := by
+  have hk0 : k ≠ 0 := fun h ↦ by simp [h] at hk
+  have hval := eval_eq_of_sub_isEmpty heq w
+  rw [hf, eval_poly4_scale, eval_poly4_mulRaw, eval_poly4_var_pos w ho, eval_poly4_add,
+    eval_poly4_const] at hval
+  exact (mul_eq_zero.mp hval.symm).resolve_left hk0
+
+/-- Two offset zero products sharing `valE` with distinct offsets force `w u * w v = 0`. -/
+theorem offsetPair_excl [Fact p.Prime] {w : ℕ → ZMod p} {u v : ℕ} {valE δ₁ δ₂ : ZMod p}
+    (h₁ : w u * (valE + δ₁) = 0) (h₂ : w v * (valE + δ₂) = 0)
+    (hne : (δ₁.val != δ₂.val) = true) :
+    w u * w v = 0 := by
+  by_cases hu : w u = 0
+  · simp [hu]
+  · by_cases hv : w v = 0
+    · simp [hv]
+    · have he1 : valE + δ₁ = 0 := (mul_eq_zero.mp h₁).resolve_left hu
+      have he2 : valE + δ₂ = 0 := (mul_eq_zero.mp h₂).resolve_left hv
+      have hdeq : δ₁ = δ₂ := add_left_cancel (he1.trans he2.symm)
+      simp [hdeq] at hne
+
+/-- A wire defined by `P` whose product with `v` reduces to zero is exclusive with `v`. -/
+theorem derived_excl [Fact p.Prime] {w : ℕ → ZMod p} {isBool : ℕ → Bool}
+    {isExcl : ℕ → ℕ → Bool}
+    (hb : ∀ b, isBool b = true → w b * w b = w b)
+    (he : ∀ u v, isExcl u v = true → w u * w v = 0)
+    {f P : Opt.Poly4 p} {y v : ℕ} {k : ZMod p} (hy : 0 < y) (hv : 0 < v) (hk : k.val != 0)
+    (heq : (Opt.Poly4.sub f (Opt.Poly4.scale k (Opt.Poly4.sub (Opt.Poly4.var y) P))).isEmpty = true)
+    (hzero : (Opt.Poly4.reduceEnv isBool isExcl (Opt.Poly4.mulRaw P (Opt.Poly4.var v))).isEmpty = true)
+    (hf : Opt.Poly4.eval w f = 0) :
+    w y * w v = 0 := by
+  have hwy := wireDef_eq hy hk heq hf
+  have h0 : Opt.Poly4.eval w
+      (Opt.Poly4.reduceEnv isBool isExcl (Opt.Poly4.mulRaw P (Opt.Poly4.var v))) = 0 := by
+    rw [List.isEmpty_iff.mp hzero]; rfl
+  rw [eval_poly4_reduceEnv w isBool isExcl hb he, eval_poly4_mulRaw, eval_poly4_var_pos w hv,
+    ← hwy] at h0
   exact h0
 
 end Clap.SoundComplete
