@@ -22,6 +22,7 @@ import Clap.SoundComplete.Gates.Num2bits
 import Clap.SoundComplete.Gates.FpMul
 import Clap.SoundComplete.Gates.Witness
 import Clap.SoundComplete.Stages.Forms
+import Clap.SoundComplete.Opt
 import Clap.SoundComplete.Compile
 import Clap.SoundComplete.Files
 import Clap.SoundComplete.Program.Layout

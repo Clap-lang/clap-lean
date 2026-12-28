@@ -1,5 +1,5 @@
 import Clap.SoundComplete.Stages.ToWg
-import Clap.SoundComplete.Stages.RowsPasses
+import Clap.SoundComplete.Opt
 import Clap.SoundComplete.Stages.RowsToR1CS
 
 /-! The compiler theorems, from the stage statements. -/
@@ -66,10 +66,10 @@ theorem sound_core [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n nPu
   obtain ⟨hlow, hpass, hr1cs⟩ := hl
   have hreach := runRows_sound (σ := σ) passes (lowerRows_wf hlow).1 hn rfl
   rw [hpass] at hreach
-  obtain ⟨back, hback, hbi⟩ := hreach.sound
   have hW : out.1.numWires < UInt32.size := hreach.numWires_le.trans_lt (lowerRows_wf hlow).2
-  exact model_of_base hr hlow (hback w ⟨hw.1, ((rowsToR1CS_sat hr1cs hreach.wf.2 hW w).mp hw).2⟩)
-    fun i hi ↦ by simp [hbi w (i + 1) (show i + 1 ≤ nPub + nPrv by omega)]
+  exact model_of_base hr hlow
+    (hreach.sound w ⟨hw.1, ((rowsToR1CS_sat hr1cs hreach.wf.2 hW w).mp hw).2⟩)
+    fun i hi ↦ by simp [hreach.back_inputs w (i + 1) (show i + 1 ≤ nPub + nPrv by omega)]
 
 /-- The model's constraints at `x` give the lowered rows on ONE and the honest trace. -/
 theorem base_of_model [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n : ℕ}
@@ -100,7 +100,7 @@ theorem complete_core [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n 
     r.Sat (fullWires (honestTrace circuit σ x.toArray) ∘ out.2.wire) ∧
       ∀ i : Fin n, (fullWires (honestTrace circuit σ x.toArray) ∘ out.2.wire) (i + 1) = x[i] := by
   obtain ⟨hlow, hpass, hr1cs⟩ := hl
-  have hreach := runRows_reached hr passes (lowerRows_wf hlow).1 hn rfl
+  have hreach := runRows_complete hr passes (lowerRows_wf hlow).1 hn rfl
   rw [hpass] at hreach
   have hout := hreach.complete _ ⟨x, hx, rfl⟩ (base_of_model hr hlow hx)
   have hW : out.1.numWires < UInt32.size := hreach.numWires_le.trans_lt (lowerRows_wf hlow).2
@@ -124,7 +124,7 @@ theorem witness_core [Fact p.Prime] {circuit : Circuit} {σ : HashConsSt p} {n n
     r.Sat (wireValue p wt) ∧ ∀ i < n, wireValue p wt (i + 1) = T[i]?.getD 0 := by
   obtain ⟨hlow, hpass, hr1cs⟩ := hl
   obtain ⟨hwf, h32⟩ := lowerRows_wf hlow
-  have hreach := runRows_reached hr passes hwf hn rfl
+  have hreach := runRows_complete hr passes hwf hn rfl
   rw [hpass] at hreach
   have hout := hreach.complete _ hhon hbase
   obtain ⟨-, -, -, -, -, -, hmap⟩ := rowsToR1CS_ok hr1cs

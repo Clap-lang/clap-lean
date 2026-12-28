@@ -717,4 +717,9 @@ theorem _root_.Clap.Opt.FreeRows.rows_size_le [Fact p.Prime] {rows : Opt.Rows p}
   obtain ⟨count, mark, h⟩ := Opt.FreeRows.drops_spec hwf
   exact (Opt.Rows.size_select_le rows _).trans (Opt.size_trueIndices_le.trans_eq h.alive_size)
 
+/-- Every input witness satisfies the rows kept by `freeRows` through the wire map. -/
+theorem _root_.Clap.Opt.FreeRows.complete [Fact p.Prime] {rows : Opt.Rows p} :
+    ∀ w, rows.Sat w → (Opt.FreeRows.run rows).1.Sat (w ∘ (Opt.FreeRows.run rows).2.wire) :=
+  fun _ ↦ Opt.Rows.select_sat
+
 end Clap.SoundComplete

@@ -1,5 +1,12 @@
 import Clap.Compiler.Compile
 import Clap.Test.R1CS.Pipeline
+import Clap.Lang.Core.F.conditionalSwap
+import Clap.Lang.Core.FB.assertBool
+import Clap.Lang.Core.FB.and
+import Clap.Lang.Core.FB.or
+import Clap.Lang.Core.FB.xor
+import Clap.Lang.Core.FB.not
+import Clap.Lang.Core.FB.conditionallyAssert
 
 /-!
 # Optimization passes
@@ -780,10 +787,223 @@ example : [(polyRowsProgram, (#[1, 2, 3] : Array (ZMod 7))), (freeProgram, #[1, 
         why (witnessError program inputs #[] {}) := by
   native_decide
 
+/-! ## Inline pass -/
+
+/-- Only `inline`. -/
+def onlyInline : Passes := { inline := true }
+
+/-- The rows passes with `inline` and compaction. -/
+def inlined : Passes := { compacted with inline := true }
+
+/-- Witness lift check including `Inline.back`. -/
+def inlineLiftsBack (program : ClapM 7 Unit) : Bool :=
+  let (circuit, σ, rows) := loweredOf program
+  let θ := UnionFind.build circuit σ rows
+  let (afterUf, _) := UnionFind.run circuit σ rows
+  let (afterInl, _) := Inline.runRows afterUf
+  let (beforeFree, _) := Duplicates.run afterInl
+  let (reduced, _) := FreeRows.run beforeFree
+  let (out, _) := Compact.run reduced
+  (assignments (out.numWires - 1)).all fun values ↦
+    let w := Compact.embed reduced (wires values)
+    let w := FreeRows.extend beforeFree w
+    let w := Inline.back afterUf w
+    let w := fun i ↦ evalCoeffs w (θ.apply i)
+    !holds out (wires values) || (holds rows w && (List.range 4).all fun i ↦ w i == wires values i)
+
+/-! ### Pre-lowering boolean reduction -/
+
+/-- Boolean multiplication `b * (b * x)` where `b` is asserted boolean. -/
+def boolMulAssertProgram : ClapM 7 Unit := do
+  let b ← input 0
+  let x ← input 1
+  let z ← input 2
+  Lang.FB.assertBool b
+  let bx ← b * x
+  let bbx ← b * bx
+  eq0 (← bbx - z)
+
+/-- Boolean multiplication `b * (b * y)` where `b` comes from `num2bits`. -/
+def boolMulBitsProgram : ClapM 7 Unit := do
+  let x ← input 0
+  let y ← input 1
+  let z ← input 2
+  let bits ← num2bits 2 x
+  let b := bits[0]
+  let by_ ← b * y
+  let bby ← b * by_
+  eq0 (← bby - z)
+
+/-- Boolean multiplication `b * (b * y)` where `b` comes from `isZero`. -/
+def boolMulIsZeroProgram : ClapM 7 Unit := do
+  let x ← input 0
+  let y ← input 1
+  let z ← input 2
+  let b ← isZero x
+  let by_ ← b * y
+  let bby ← b * by_
+  eq0 (← bby - z)
+
+/-- Chained multiplexer on the same boolean selector without shares. -/
+def chainedMuxProgram : ClapM 7 Unit := do
+  let s ← input 0
+  let x ← input 1
+  let y ← input 2
+  Lang.FB.assertBool s
+  let m1 ← Lang.conditionalSwap s x y
+  let m2 ← Lang.conditionalSwap s m1 (← lit 3)
+  eq0 (← m2 - y)
+
+/-- Boolean algebra chain `(a xor b) * (1 - b) = a * (1 - b)` without shares. -/
+def boolChainProgram : ClapM 7 Unit := do
+  let a ← input 0
+  let b ← input 1
+  Lang.FB.assertBool a
+  Lang.FB.assertBool b
+  let xab ← Lang.FB.xor a b
+  let nb ← Lang.not b
+  let prod ← xab * nb
+  let anb ← Lang.FB.and a nb
+  eq0 (← prod - anb)
+
+/-- Redundant `assertBool (a * b)` on already boolean inputs without shares. -/
+def boolAndRedundantProgram : ClapM 7 Unit := do
+  let a ← input 0
+  let b ← input 1
+  Lang.FB.assertBool a
+  Lang.FB.assertBool b
+  let ab ← Lang.FB.and a b
+  Lang.FB.assertBool ab
+
+-- Non-rank-1 boolean programs compile with `inline` and fail without it.
+example : [boolMulAssertProgram, boolMulBitsProgram, boolMulIsZeroProgram, chainedMuxProgram,
+    boolChainProgram, boolAndRedundantProgram].all fun program ↦
+    compiledMessage program {} != "ok" &&
+    compiledMessage program onlyCfold != "ok" &&
+    compiledMessage program onlyInline == "ok" &&
+    compiledMessage program Opt.all == "ok" := by
+  native_decide
+
+-- Valid witnesses pass and invalid witnesses fail for pre-lowering boolean rewrites.
+example : [outputOf boolMulAssertProgram #[1, 5, 5] Opt.all,
+    outputOf boolMulAssertProgram #[0, 5, 0] Opt.all,
+    outputOf boolMulBitsProgram #[3, 5, 5] Opt.all,
+    outputOf boolMulBitsProgram #[2, 5, 0] Opt.all,
+    outputOf boolMulIsZeroProgram #[0, 5, 5] Opt.all,
+    outputOf boolMulIsZeroProgram #[4, 5, 0] Opt.all,
+    outputOf chainedMuxProgram #[1, 4, 4] Opt.all,
+    outputOf chainedMuxProgram #[0, 5, 3] Opt.all].all Option.isSome &&
+    [witnessError boolMulAssertProgram #[1, 5, 4] #[] Opt.all,
+    witnessError boolMulAssertProgram #[2, 5, 0] #[] Opt.all,
+    witnessError boolMulBitsProgram #[3, 5, 4] #[] Opt.all,
+    witnessError boolMulIsZeroProgram #[0, 5, 4] #[] Opt.all,
+    witnessError chainedMuxProgram #[1, 4, 3] #[] Opt.all,
+    witnessError chainedMuxProgram #[0, 5, 4] #[] Opt.all].all (· != "ok") := by
+  native_decide
+
+-- Redundant boolean equations fold away under `Opt.all` leaving only the two bit anchors.
+example : [(outputOf boolChainProgram #[1, 0, 0] Opt.all).map (·.1),
+    (outputOf boolAndRedundantProgram #[1, 1, 0] Opt.all).map (·.1)] == [some 2, some 2] := by
+  native_decide
+
+/-! ### Post-lowering quadratic and boolean inlining -/
+
+/-- Shared product combined with a common factor in the next assertion. -/
+def commonFactorShareProgram : ClapM 7 Unit := do
+  let x ← input 0
+  let y ← input 1
+  let z ← input 2
+  let s ← share (← x * y)
+  eq0 (← (← (← x * z) - s) - (← lit 2))
+
+/-- Single-use quadratic share in a linear sum wider than the union-find cap. -/
+def wideLinearQuadShareProgram : ClapM 7 Unit := do
+  let x ← input 0
+  let y ← input 1
+  let z ← input 2
+  let mut terms : List (HashConsM.BoundRef 7) := []
+  for k in List.range 7 do
+    terms := (← isZero (← x + (← lit (k : ZMod 7)))) :: terms
+  for k in List.range 7 do
+    terms := (← isZero (← y + (← lit (k : ZMod 7)))) :: terms
+  for k in List.range 3 do
+    terms := (← isZero (← z + (← lit (k : ZMod 7)))) :: terms
+  let s ← share (← x * y)
+  let z0 ← lit 0
+  let acc ← terms.foldlM (· + ·) z0
+  eq0 (← acc - s)
+
+/-- Shared boolean `and`, `or`, `xor` and `conditionallyAssert` chain. -/
+def sharedBoolChainProgram : ClapM 7 Unit := do
+  let a ← input 0
+  let b ← input 1
+  Lang.FB.assertBool a
+  Lang.FB.assertBool b
+  let ab ← share (← Lang.FB.and a b)
+  let o ← share (← Lang.FB.or ab b)
+  let xr ← share (← Lang.FB.xor o a)
+  Lang.FB.conditionallyAssert b xr
+
+/-- Shared chained multiplexer on the same boolean selector. -/
+def sharedMuxChainProgram : ClapM 7 Unit := do
+  let s ← input 0
+  let x ← input 1
+  let y ← input 2
+  Lang.FB.assertBool s
+  let m1 ← share (← Lang.conditionalSwap s x y)
+  let m2 ← share (← Lang.conditionalSwap s m1 (← lit 3))
+  eq0 (← m2 - y)
+
+/-- Single boolean anchor constraint. -/
+def onlyAssertBoolProgram : ClapM 7 Unit := do
+  let x ← input 0
+  Lang.FB.assertBool x
+
+/-- Single two-bit range check. -/
+def onlyNum2BitsProgram : ClapM 7 Unit := do
+  let x ← input 0
+  let _ ← num2bits 2 x
+
+-- Common-factor quadratic share collapses from two rows to one row and drops its wire.
+example : let c := rowsWith commonFactorShareProgram compacted
+    let i := rowsWith commonFactorShareProgram inlined
+    (c.rows.size, c.numWires) == (2, 5) && (i.rows.size, i.numWires) == (1, 4) := by
+  native_decide
+
+-- Single-use quadratic share inlines into a wide linear row past the union-find cap.
+example : let c := rowsWith wideLinearQuadShareProgram compacted
+    let i := rowsWith wideLinearQuadShareProgram inlined
+    i.rows.size + 1 == c.rows.size && i.numWires + 1 == c.numWires &&
+    (outputOf wideLinearQuadShareProgram #[1, 3, 0] inlined).isSome := by
+  native_decide
+
+-- Shared boolean and multiplexer chains shrink both rows and wires under `inlined`.
+example : let bc := rowsWith sharedBoolChainProgram compacted
+    let bi := rowsWith sharedBoolChainProgram inlined
+    let mc := rowsWith sharedMuxChainProgram compacted
+    let mi := rowsWith sharedMuxChainProgram inlined
+    bi.rows.size < bc.rows.size && bi.numWires < bc.numWires &&
+    (mc.rows.size, mc.numWires) == (3, 5) && (mi.rows.size, mi.numWires) == (2, 4) := by
+  native_decide
+
+-- Boolean anchor rows are never dropped by self-reduction.
+example : [(rowsWith onlyAssertBoolProgram inlined).rows.size,
+    (rowsWith onlyNum2BitsProgram inlined).rows.size] == [1, 2] &&
+    [(outputOf onlyAssertBoolProgram #[1, 0, 0] Opt.all).map (·.1),
+    (outputOf onlyNum2BitsProgram #[2, 0, 0] Opt.all).map (·.1)] == [some 1, some 2] := by
+  native_decide
+
+-- Post-lowering inlining preserves accepted inputs and lifts every witness back.
+example : [commonFactorShareProgram, sharedBoolChainProgram, sharedMuxChainProgram,
+    onlyAssertBoolProgram, onlyNum2BitsProgram].all fun program ↦
+    sameInputs program inlined && inlineLiftsBack program := by
+  native_decide
+
 /-! ## Selecting passes -/
 
 example : (byNames ["cfold"]).toOption == some onlyCfold := by native_decide
-example : (byNames ["freeRows", "compact", "duplicates", "unionFind", "cfold"]).toOption ==
+example : (byNames ["inline"]).toOption == some onlyInline := by native_decide
+example : (byNames ["freeRows", "compact", "duplicates", "inline", "unionFind", "cfold"]).toOption ==
     some Opt.all := by native_decide
 example : (byNames ["unionFind", "unionFind"]).toOption == some { unionFind := true } := by
   native_decide
@@ -793,7 +1013,7 @@ example : [byNames ["unshare"], byNames ["unionFind:cap=8"], byNames [""]].map (
       | .ok _ => "ok"
       | .error e => e) ==
     ["unshare", "unionFind:cap=8", ""].map fun name ↦ s!"unknown pass {name}, the passes are \
-      cfold, unionFind, duplicates, freeRows and compact" := by
+      cfold, unionFind, inline, duplicates, freeRows and compact" := by
   native_decide
 
 end Clap.Test.R1CS.Opt

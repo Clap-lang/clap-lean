@@ -201,4 +201,9 @@ theorem _root_.Clap.Opt.Duplicates.rows_size_le [Fact p.Prime] (rows : Opt.Rows 
     · rw [Array.size_push]
       exact Nat.succ_le_succ h
 
+/-- Every input witness satisfies the rows kept by `duplicates` through the wire map. -/
+theorem _root_.Clap.Opt.Duplicates.complete [Fact p.Prime] {rows : Opt.Rows p} :
+    ∀ w, rows.Sat w → (Opt.Duplicates.run rows).1.Sat (w ∘ (Opt.Duplicates.run rows).2.wire) :=
+  fun _ ↦ Opt.Rows.select_sat
+
 end Clap.SoundComplete
