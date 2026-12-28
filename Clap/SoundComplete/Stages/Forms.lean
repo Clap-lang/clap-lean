@@ -501,4 +501,158 @@ theorem lt_of_mem_linearForm? [Fact p.Prime] {N : ℕ} {A B C L : Coefficients p
     obtain ⟨⟨i, c⟩, hs, rfl⟩ := List.mem_map.mp (List.mem_filter.mp ht).1
     exact hC (i, c) hs
 
+/-! ### Keys and homogeneous quadratic decomposition -/
+
+deriving instance ReflBEq, LawfulBEq for Opt.QuadKey
+
+/-- `L` with each number read as a coefficient in `ZMod p`. -/
+def unkey (L : List (ℕ × ℕ)) : Coefficients p := L.map fun t ↦ (t.1, (t.2 : ZMod p))
+
+/-- `unkey` undoes `key`. -/
+theorem unkey_key [Fact p.Prime] : ∀ a : Coefficients p, unkey (Opt.key a) = a
+  | [] => rfl
+  | (i, c) :: a => by
+    have ih := unkey_key a
+    unfold Opt.key unkey at ih ⊢
+    simp only [List.map_cons, ih, ZMod.natCast_zmod_val]
+
+/-- Every term of the tail of `splitConst a` is a term of `a`. -/
+theorem mem_splitConst_snd [Fact p.Prime] {a : Coefficients p} {t : ℕ × ZMod p}
+    (ht : t ∈ (Opt.splitConst a).2) : t ∈ a := by
+  unfold Opt.splitConst at ht
+  split at ht
+  · exact List.mem_cons_of_mem _ ht
+  · exact ht
+
+/-- When ONE is 1, `a` is worth its wire-0 constant plus its remaining terms. -/
+theorem termsValue_splitConst [Fact p.Prime] {w : ℕ → ZMod p} (h0 : w 0 = 1) (a : Coefficients p) :
+    termsValue w a = (Opt.splitConst a).1 + termsValue w (Opt.splitConst a).2 := by
+  unfold Opt.splitConst
+  split
+  · simp only [termsValue_cons, h0, mul_one]
+  · simp only [zero_add]
+
+/-- When ONE is 1, `quadRHS` is worth `C - a₀ * Bh - b₀ * Ah - a₀ * b₀`. -/
+theorem termsValue_quadRHS [Fact p.Prime] {w : ℕ → ZMod p} (h0 : w 0 = 1) (a₀ : ZMod p)
+    (Ah : Coefficients p) (b₀ : ZMod p) (Bh C : Coefficients p) :
+    termsValue w (Opt.quadRHS a₀ Ah b₀ Bh C) =
+      termsValue w C - a₀ * termsValue w Bh - b₀ * termsValue w Ah - a₀ * b₀ := by
+  unfold Opt.quadRHS
+  split
+  · rename_i h
+    simp only [Bool.and_eq_true, beq_iff_eq] at h
+    rw [(ZMod.val_eq_zero a₀).mp h.1, (ZMod.val_eq_zero b₀).mp h.2, termsValue_canonical]
+    ring
+  · dsimp only
+    rw [termsValue_canonical, termsValue_append, termsValue_append, termsValue_append]
+    have htA : termsValue w (if (b₀.val == 0) = true then [] else Opt.scaled (-b₀) Ah) =
+        -b₀ * termsValue w Ah := by
+      split
+      · rename_i hb
+        rw [(ZMod.val_eq_zero b₀).mp (beq_iff_eq.mp hb), neg_zero, zero_mul]
+        rfl
+      · rw [termsValue_scaled]
+    have htB : termsValue w (if (a₀.val == 0) = true then [] else Opt.scaled (-a₀) Bh) =
+        -a₀ * termsValue w Bh := by
+      split
+      · rename_i ha
+        rw [(ZMod.val_eq_zero a₀).mp (beq_iff_eq.mp ha), neg_zero, zero_mul]
+        rfl
+      · rw [termsValue_scaled]
+    have ht0 : termsValue w (if ((-(a₀ * b₀)).val == 0) = true then [] else [(0, -(a₀ * b₀))]) =
+        -(a₀ * b₀) := by
+      split
+      · rename_i hc
+        rw [(ZMod.val_eq_zero _).mp (beq_iff_eq.mp hc)]
+        rfl
+      · simp only [termsValue, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, h0,
+          mul_one, add_zero]
+    rw [htA, htB, ht0]
+    ring
+
+/-- When ONE is 1, the homogeneous product equals `quadRHS` exactly when `A * B = C`. -/
+theorem termsValue_mul_eq_iff_quadRHS [Fact p.Prime] {w : ℕ → ZMod p} (h0 : w 0 = 1)
+    (A B C : Coefficients p) :
+    termsValue w (Opt.splitConst A).2 * termsValue w (Opt.splitConst B).2 =
+      termsValue w (Opt.quadRHS (Opt.splitConst A).1 (Opt.splitConst A).2
+        (Opt.splitConst B).1 (Opt.splitConst B).2 C) ↔
+    termsValue w A * termsValue w B = termsValue w C := by
+  rw [termsValue_quadRHS h0, termsValue_splitConst h0 A, termsValue_splitConst h0 B]
+  have hid :
+      termsValue w (Opt.splitConst A).2 * termsValue w (Opt.splitConst B).2 -
+        (termsValue w C - (Opt.splitConst A).1 * termsValue w (Opt.splitConst B).2 -
+          (Opt.splitConst B).1 * termsValue w (Opt.splitConst A).2 -
+          (Opt.splitConst A).1 * (Opt.splitConst B).1) =
+      ((Opt.splitConst A).1 + termsValue w (Opt.splitConst A).2) *
+        ((Opt.splitConst B).1 + termsValue w (Opt.splitConst B).2) - termsValue w C := by
+    ring
+  rw [← sub_eq_zero, hid, sub_eq_zero]
+
+/-- When `a` is over wires below `N`, so is `negated a`. -/
+theorem lt_of_mem_negated [Fact p.Prime] {N : ℕ} {a : Coefficients p}
+    (ha : ∀ t ∈ a, t.1 < N) : ∀ t ∈ Opt.negated a, t.1 < N := by
+  intro t ht
+  unfold Opt.negated at ht
+  dsimp only at ht
+  obtain ⟨⟨i, c⟩, hs, rfl⟩ := List.mem_map.mp (List.mem_filter.mp ht).1
+  exact ha (i, c) hs
+
+/-- When `Ah`, `Bh` and `C` are over wires below `N` and `0 < N`, so is `quadRHS`. -/
+theorem lt_of_mem_quadRHS [Fact p.Prime] {N : ℕ} (h0 : 0 < N) {a₀ : ZMod p} {Ah : Coefficients p}
+    {b₀ : ZMod p} {Bh C : Coefficients p} (hAh : ∀ t ∈ Ah, t.1 < N) (hBh : ∀ t ∈ Bh, t.1 < N)
+    (hC : ∀ t ∈ C, t.1 < N) : ∀ t ∈ Opt.quadRHS a₀ Ah b₀ Bh C, t.1 < N := by
+  intro t ht
+  unfold Opt.quadRHS at ht
+  split at ht
+  · obtain ⟨s, hs, e⟩ := fst_mem_of_mem_canonical ht
+    exact e ▸ hC s hs
+  · dsimp only at ht
+    obtain ⟨s, hs, e⟩ := fst_mem_of_mem_canonical ht
+    rw [← e]
+    rcases List.mem_append.mp hs with hs | hs
+    · rcases List.mem_append.mp hs with hs | hs
+      · rcases List.mem_append.mp hs with hs | hs
+        · split at hs
+          · cases hs
+          · rw [List.mem_singleton] at hs
+            subst hs
+            exact h0
+        · exact hC s hs
+      · split at hs
+        · cases hs
+        · exact lt_of_mem_scaled hBh s hs
+    · split at hs
+      · cases hs
+      · exact lt_of_mem_scaled hAh s hs
+
+/-- When `A`, `B` and `C` are over wires below `N` and `0 < N`, so is the form of `quadEntry?`. -/
+theorem lt_of_mem_quadEntry? [Fact p.Prime] {N : ℕ} (h0 : 0 < N) {A B C : Coefficients p}
+    (hA : ∀ t ∈ A, t.1 < N) (hB : ∀ t ∈ B, t.1 < N) (hC : ∀ t ∈ C, t.1 < N)
+    {qk : Opt.QuadKey p} {Lm : Coefficients p} (h : Opt.quadEntry? A B C = some (qk, Lm)) :
+    ∀ t ∈ Lm, t.1 < N := by
+  have hL : ∀ t ∈ Opt.quadRHS (Opt.splitConst A).1 (Opt.splitConst A).2
+      (Opt.splitConst B).1 (Opt.splitConst B).2 C, t.1 < N :=
+    lt_of_mem_quadRHS h0 (fun t ht ↦ hA t (mem_splitConst_snd ht))
+      (fun t ht ↦ hB t (mem_splitConst_snd ht)) hC
+  have hsc : ∀ (u : ZMod p) (t : ℕ × ZMod p),
+      t ∈ (if (u.val == 1) = true then Opt.quadRHS (Opt.splitConst A).1 (Opt.splitConst A).2
+        (Opt.splitConst B).1 (Opt.splitConst B).2 C
+      else Opt.scaled u (Opt.quadRHS (Opt.splitConst A).1 (Opt.splitConst A).2
+        (Opt.splitConst B).1 (Opt.splitConst B).2 C)) → t.1 < N := by
+    intro u t ht
+    split at ht
+    · exact hL t ht
+    · exact lt_of_mem_scaled hL t ht
+  unfold Opt.quadEntry? at h
+  dsimp only at h
+  split at h
+  · cases h
+  · split at h
+    · split at h
+      · cases h
+      · obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj h)
+        exact hsc _
+    · obtain ⟨_, rfl⟩ := Prod.mk.inj (Option.some.inj h)
+      exact hsc _
+
 end Clap.SoundComplete

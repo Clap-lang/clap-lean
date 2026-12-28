@@ -294,6 +294,13 @@ def updateOccs (occs : Array ℕ) (v : ℕ) (d : Coefficients p) : Array ℕ :=
     if 0 < w && w != v then occs.modify w fun ow ↦ (ow + ov) - 2 else occs
   occs.setIfInBounds v 0
 
+/-- Updated side-occurrence counts after eliminating pivot `v` from a pairwise quadratic difference `d = 0`. -/
+def updateOccsQuad (occs : Array ℕ) (v : ℕ) (d : Coefficients p) : Array ℕ :=
+  let ov := occs[v]?.getD 0
+  let occs := d.foldl (init := occs) fun occs (w, _) ↦
+    if 0 < w && w != v then occs.modify w fun ow ↦ (ow + ov) - 1 else occs
+  occs.setIfInBounds v 0
+
 /-- The wires of `a` past the inputs, then `acc`. -/
 def wiresPast (numInputs : ℕ) (a : Coefficients p) (acc : List ℕ) : List ℕ :=
   a.foldl (fun ws (i, _) ↦ if numInputs < i then i :: ws else ws) acc
@@ -329,9 +336,48 @@ def sweep (rows : Rows p) (cap : ℕ) (occs : Array ℕ) (θ : Subst p)
       let (θ, occs, replaced, ws) := visit rows.numInputs cap occs θ q
       (θ, occs, seen.set! i (some ws), changed || replaced)
 
+/-- Row `q` matched against earlier monic quadratic keys in `seen` to solve an implied linear difference. -/
+def quadVisit (numInputs cap : ℕ) (occs : Array ℕ) (θ : Subst p)
+    (seen : Std.HashMap (QuadKey p) (Coefficients p)) (q : NormalQuadratic p) :
+    Subst p × Array ℕ × Std.HashMap (QuadKey p) (Coefficients p) × Bool :=
+  let (A, θ) := θ.resolveCoeffs q.A
+  let (B, θ) := θ.resolveCoeffs q.B
+  match linearForm? A B q.C with
+  | some _ => (θ, occs, seen, false)
+  | none =>
+    let (C, θ) := θ.resolveCoeffs q.C
+    match quadEntry? A B C with
+    | none => (θ, occs, seen, false)
+    | some (qk, Lm) =>
+      match seen[qk]? with
+      | none => (θ, occs, seen.insert qk Lm, false)
+      | some L₀ =>
+        let (d, θ) := θ.resolveCoeffs (Lm ++ negated L₀)
+        if d.isEmpty then (θ, occs, seen, false) else
+        let numWires := θ.forms.size
+        match θ.solve numInputs cap occs d with
+        | (θ, true) =>
+          let occs := match Subst.pivot? numInputs numWires cap occs d with
+            | some (v, _) => updateOccsQuad occs v d
+            | none => occs
+          (θ, occs, seen, true)
+        | (θ, false) => (θ, occs, seen, false)
+
+/-- `quadVisit` on each row in order while threading seen quadratic keys and occurrence counts. -/
+def quadSweep (rows : Rows p) (cap : ℕ) (occs : Array ℕ) (θ : Subst p) :
+    Subst p × Array ℕ × Bool :=
+  let (θ, occs, _, changed) :=
+    foldIdx rows.rows
+      (θ, occs, (Std.HashMap.emptyWithCapacity rows.rows.size :
+        Std.HashMap (QuadKey p) (Coefficients p)), false)
+      fun (θ, occs, seen, changed) q _ ↦
+        let (θ, occs, seen, replaced) := quadVisit rows.numInputs cap occs θ seen q
+        (θ, occs, seen, changed || replaced)
+  (θ, occs, changed)
+
 /-! ## Driver -/
 
-/-- Substitution built in rounds of gate equalities, row equalities and linear eliminations. -/
+/-- Substitution built in rounds of gate equalities, row equalities, linear eliminations and quadratic deductions. -/
 def build (circuit : Circuit) (σ : HashConsSt p) (rows : Rows p) : Subst p :=
   let occs := occsOf rows.numWires rows.rows
   go rounds occs ⟨.replicate rows.numWires none⟩ (.replicate rows.rows.size none)
@@ -343,7 +389,8 @@ where
       let (θ, c₀) := gateSweep circuit σ rows.numInputs θ
       let (θ, occs, equalities, c₁) := sweep rows 1 occs θ equalities
       let (θ, occs, eliminations, c₂) := sweep rows fillCap occs θ eliminations
-      if c₀ || c₁ || c₂ then go n occs θ equalities eliminations else θ.flatten
+      let (θ, occs, c₃) := quadSweep rows fillCap occs θ
+      if c₀ || c₁ || c₂ || c₃ then go n occs θ equalities eliminations else θ.flatten
 
 /-- The rows under the substitution. -/
 def run (circuit : Circuit) (σ : HashConsSt p) (rows : Rows p) : Rows p × RowsOrigin :=

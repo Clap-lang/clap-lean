@@ -63,4 +63,30 @@ def combinePoly (op : BinaryOp) (la lb : Option (Coefficients p)) (a b : Option 
     | .mul, none, none => none
   f.filter (·.length ≤ polyTerms)
 
+/-- Canonical monic key of a homogeneous degree-2 product. -/
+inductive QuadKey (p : ℕ) where
+  | poly (f : Poly p)
+  | quad (A B : List (ℕ × ℕ))
+  deriving BEq, Hashable
+
+/-- Monic quadratic key and matching scaled affine form of canonical `A * B = C`. -/
+def quadEntry? (A B C : Coefficients p) : Option (QuadKey p × Coefficients p) :=
+  let (a₀, Ah) := splitConst A
+  let (b₀, Bh) := splitConst B
+  if Ah.isEmpty || Bh.isEmpty then none else
+  let L := quadRHS a₀ Ah b₀ Bh C
+  if Ah.length * Bh.length ≤ polyTerms then
+    let (P, u) := monic (Poly.mul Ah Bh)
+    if P.isEmpty then none else
+    some (.poly P, if u.val == 1 then L else scaled u L)
+  else
+    let _ : Mul (ZMod p) := inferInstance
+    let (Ah', uA) := monic Ah
+    let (Bh', uB) := monic Bh
+    let u := uA * uB
+    let Lm := if u.val == 1 then L else scaled u L
+    let (kA, kB) := (key Ah', key Bh')
+    let qk := if kB.lex kA (fun x y ↦ decide (Prod.lexLt x y)) then .quad kB kA else .quad kA kB
+    some (qk, Lm)
+
 end Clap.Opt

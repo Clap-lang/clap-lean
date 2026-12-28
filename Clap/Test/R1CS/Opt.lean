@@ -1389,6 +1389,89 @@ example : [markowitzElimSmallProgram, markowitzTransferSmallProgram].all fun pro
     sameInputs program && liftsBack program := by
   native_decide
 
+/-! ### Pairwise quadratic deduction -/
+
+/-- DEMUX products `b * x` and `(1 - b) * x` both read in downstream quadratic rows. -/
+def demuxQuadProgram : ClapM 7 Unit := do
+  let b ← input 0
+  let x ← input 1
+  let z ← input 2
+  eq0 (← b * (← (← lit 1) - b))
+  let y1 ← share (← b * x)
+  let y2 ← share (← (← (← lit 1) - b) * x)
+  eq0 (← (← y1 * z) - (← x + (← lit 1)))
+  eq0 (← (← y2 * x) - (← z + (← lit 1)))
+
+/-- Two quadratic shares with commuted factors and distinct affine offsets. -/
+def shiftedCommutedQuadProgram : ClapM 7 Unit := do
+  let x ← input 0
+  let y ← input 1
+  let z ← input 2
+  let s1 ← share (← (← x + (← lit 1)) * (← y + (← lit 2)))
+  let s2 ← share (← (← y - (← lit 3)) * (← x + (← lit 5)))
+  eq0 (← (← s1 * z) - x)
+  eq0 (← (← s2 * z) - y)
+
+/-- Two shifted products feeding `isZero` gates that merge after round-1 quadratic deduction. -/
+def quadCascadeGateProgram : ClapM 7 Unit := do
+  let x ← input 0
+  let y ← input 1
+  let z ← input 2
+  let s1 ← share (← (← x + (← lit 1)) * y)
+  let s2 ← share (← x * y)
+  let _ ← isZero (← s1 - y)
+  let o2 ← isZero s2
+  eq0 (← (← s1 * z) - x)
+  eq0 (← (← s2 * z) - y)
+  eq0 (← (← o2 * z) - x)
+
+/-- Wide shifted and commuted quadratic products with 81 homogeneous product terms. -/
+def wideShiftedQuadProgram : ClapM 7 Unit := do
+  let aSum ← sumInputs7 9
+  let mut bSum ← input 1
+  for k in List.range 8 do
+    bSum ← bSum + (← input (k + 2))
+  let s1 ← share (← (← (← lit 1) + aSum) * (← (← lit 2) + bSum))
+  let s2 ← share (← (← (← lit 3) * bSum) * (← (← lit 2) * aSum))
+  eq0 (← (← s1 * (← input 0)) - (← input 1))
+  eq0 (← (← s2 * (← input 0)) - (← input 2))
+
+-- DEMUX complementary products deduce `y2 = x - y1`, drop the duplicate row and wire, and preserve semantics.
+example : let inlineNoUF : Passes := { inline := true, duplicates := true, freeRows := true, compact := true }
+    countsOf demuxQuadProgram inlineNoUF == (5, 6) &&
+    countsOf demuxQuadProgram compacted == (4, 5) &&
+    countsOf demuxQuadProgram inlined == (4, 5) &&
+    formsOf demuxQuadProgram [5] == [[(2, 1), (4, 6)]] &&
+    sameInputs demuxQuadProgram compacted &&
+    sameInputs demuxQuadProgram inlined &&
+    liftsBack demuxQuadProgram := by
+  native_decide
+
+-- Shifted and commuted products deduce `s2 = 4 + 2x + 4y + s1` over `ZMod 7` and reduce rows and wires by 1.
+example : countsOf shiftedCommutedQuadProgram {} == (4, 6) &&
+    countsOf shiftedCommutedQuadProgram compacted == (3, 5) &&
+    formsOf shiftedCommutedQuadProgram [5] == [[(0, 4), (1, 2), (2, 4), (4, 1)]] &&
+    sameInputs shiftedCommutedQuadProgram &&
+    liftsBack shiftedCommutedQuadProgram := by
+  native_decide
+
+-- Round-1 quadratic deduction cascades into round-2 `gateSweep` to merge the two `isZero` gates.
+example : gateForms quadCascadeGateProgram [8, 9] == [[(8, 1)], [(9, 1)]] &&
+    formsOf quadCascadeGateProgram [5, 8, 9] == [[(2, 6), (4, 1)], [(6, 1)], [(7, 1)]] &&
+    sameInputsFast quadCascadeGateProgram &&
+    inlineLiftsBackFast quadCascadeGateProgram := by
+  native_decide
+
+-- Wide shifted and commuted quadratic products deduce via `QuadKey.quad` and drop the duplicate row in `duplicates`.
+example : (compile wideShiftedQuadProgram 10 0 {}).toOption.map
+      (fun r ↦ (r.constraints.size, r.header.nWires.toNat)) == some (4, 13) &&
+    (compile wideShiftedQuadProgram 10 0 compacted).toOption.map
+      (fun r ↦ (r.constraints.size, r.header.nWires.toNat)) == some (3, 12) &&
+    (compile wideShiftedQuadProgram 10 0 Opt.all).toOption.map
+      (fun r ↦ (r.constraints.size, r.header.nWires.toNat)) == some (3, 12) &&
+    (checkedWith wideShiftedQuadProgram #[1, 1, 5, 1, 0, 0, 0, 0, 0, 2] #[] Opt.all).toOption.isSome := by
+  native_decide
+
 /-! ## Selecting passes -/
 
 example : (byNames ["cfold"]).toOption == some onlyCfold := by native_decide

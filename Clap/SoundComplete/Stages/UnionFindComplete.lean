@@ -149,6 +149,101 @@ theorem _root_.Clap.Opt.UnionFind.Fixes.sweep [Fact p.Prime] {w : ℕ → ZMod p
     Opt.UnionFind.Fixes w (Opt.UnionFind.sweep rows cap occs θ seen).1.forms :=
   Opt.UnionFind.sweep_inv (fun u _ q hq h' ↦ h'.visit h0 cap u (hrows q hq)) occs h seen
 
+/-- Value of a canonical homogeneous quadratic key under `w`. -/
+def _root_.Clap.Opt.QuadKey.eval (w : ℕ → ZMod p) : Opt.QuadKey p → ZMod p
+  | .poly P => termsValue (fun m ↦ w m.1 * w m.2) P
+  | .quad A B => termsValue w (unkey A) * termsValue w (unkey B)
+
+/-- When ONE is 1 and `A * B = C` holds, `quadEntry?` returns a form worth its quadratic key. -/
+theorem evalCoeffs_of_quadEntry? [Fact p.Prime] {w : ℕ → ZMod p} (h0 : w 0 = 1)
+    {A B C : Coefficients p} (hq : evalCoeffs w A * evalCoeffs w B = evalCoeffs w C)
+    {qk : Opt.QuadKey p} {Lm : Coefficients p} (h : Opt.quadEntry? A B C = some (qk, Lm)) :
+    evalCoeffs w Lm = qk.eval w := by
+  simp only [evalCoeffs_eq_termsValue] at hq ⊢
+  have hhom : termsValue w (Opt.splitConst A).2 * termsValue w (Opt.splitConst B).2 =
+      termsValue w (Opt.quadRHS (Opt.splitConst A).1 (Opt.splitConst A).2
+        (Opt.splitConst B).1 (Opt.splitConst B).2 C) :=
+    (termsValue_mul_eq_iff_quadRHS h0 A B C).mpr hq
+  have hsc : ∀ (u : ZMod p) (L : Coefficients p),
+      termsValue w (if (u.val == 1) = true then L else Opt.scaled u L) = u * termsValue w L := by
+    intro u L
+    split
+    · rename_i h1
+      have hu : u = 1 := ZMod.val_injective p (by rw [ZMod.val_one]; exact beq_iff_eq.mp h1)
+      rw [hu, one_mul]
+    · rw [termsValue_scaled]
+  unfold Opt.quadEntry? at h
+  dsimp only at h
+  split at h
+  · cases h
+  · split at h
+    · split at h
+      · cases h
+      · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
+        rw [Opt.QuadKey.eval, termsValue_monic, termsValue_poly_mul, hsc, hhom]
+    · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
+      rw [hsc, ← hhom]
+      split
+      · simp only [Opt.QuadKey.eval, unkey_key, termsValue_monic]
+        ring
+      · simp only [Opt.QuadKey.eval, unkey_key, termsValue_monic]
+        ring
+
+/-- `quadVisit` keeps `Fixes` and the value invariant on `seen` when ONE is 1 and `q` holds. -/
+theorem _root_.Clap.Opt.UnionFind.Fixes.quadVisit [Fact p.Prime] {w : ℕ → ZMod p} {k : ℕ}
+    {θ : Opt.UnionFind.Subst p} (h : Opt.UnionFind.Fixes w θ.forms) (h0 : w 0 = 1) (cap : ℕ)
+    (occs : Array ℕ) {seen : Std.HashMap (Opt.QuadKey p) (Coefficients p)}
+    (hseen : ∀ (qk : Opt.QuadKey p) (L₀ : Coefficients p), seen[qk]? = some L₀ → evalCoeffs w L₀ = qk.eval w)
+    {q : NormalQuadratic p} (hq : q.Holds w) :
+    let r := Opt.UnionFind.quadVisit k cap occs θ seen q
+    Opt.UnionFind.Fixes w r.1.forms ∧
+      ∀ (qk : Opt.QuadKey p) (L₀ : Coefficients p), r.2.2.1[qk]? = some L₀ → evalCoeffs w L₀ = qk.eval w := by
+  obtain ⟨h1, hA, -⟩ := h.resolveCoeffs q.A
+  obtain ⟨h2, hB, -⟩ := h1.resolveCoeffs q.B
+  unfold Opt.UnionFind.quadVisit
+  dsimp only
+  split
+  · exact ⟨h2, hseen⟩
+  · obtain ⟨h3, hC, -⟩ := h2.resolveCoeffs q.C
+    split
+    · exact ⟨h3, hseen⟩
+    · rename_i qk Lm hent
+      have hLm : evalCoeffs w Lm = qk.eval w :=
+        evalCoeffs_of_quadEntry? h0 (by unfold NormalQuadratic.Holds at hq; rw [hA, hB, hC, hq]) hent
+      split
+      · refine ⟨h3, fun qk' L' h' ↦ ?_⟩
+        rw [Std.HashMap.getElem?_insert] at h'
+        split at h'
+        · rename_i heq
+          obtain rfl := Option.some.inj h'
+          rw [← eq_of_beq heq]
+          exact hLm
+        · exact hseen qk' L' h'
+      · rename_i L₀ hL₀
+        have hL₀' : evalCoeffs w L₀ = qk.eval w := hseen qk L₀ hL₀
+        obtain ⟨h4, hd, hc⟩ := h3.resolveCoeffs (Lm ++ Opt.negated L₀)
+        split
+        · exact ⟨h4, hseen⟩
+        · have hdiff : evalCoeffs w (Lm ++ Opt.negated L₀) = 0 := by
+            simp only [evalCoeffs_eq_termsValue] at hLm hL₀' ⊢
+            rw [termsValue_append, termsValue_negated, hLm, hL₀', add_neg_cancel]
+          have hs := h4.solve k cap occs hc (hd.trans hdiff)
+          split
+          · rename_i θ' heq
+            rw [heq] at hs
+            exact ⟨hs, hseen⟩
+          · rename_i θ' heq
+            rw [heq] at hs
+            exact ⟨hs, hseen⟩
+
+/-- `quadSweep` keeps `Fixes` when ONE is 1 and every row holds. -/
+theorem _root_.Clap.Opt.UnionFind.Fixes.quadSweep [Fact p.Prime] {w : ℕ → ZMod p}
+    {rows : Opt.Rows p} {θ : Opt.UnionFind.Subst p} (h : Opt.UnionFind.Fixes w θ.forms)
+    (h0 : w 0 = 1) (hrows : ∀ q ∈ rows.rows, q.Holds w) (cap : ℕ) (occs : Array ℕ) :
+    Opt.UnionFind.Fixes w (Opt.UnionFind.quadSweep rows cap occs θ).1.forms :=
+  Opt.UnionFind.quadSweep_inv (fun qk L₀ ↦ evalCoeffs w L₀ = qk.eval w)
+    (fun u _ _ q hq h' hseen ↦ h'.quadVisit h0 cap u hseen (hrows q hq)) occs h
+
 /-- `flatten` keeps `Fixes`. -/
 theorem _root_.Clap.Opt.UnionFind.Fixes.flatten [Fact p.Prime] {w : ℕ → ZMod p}
     {θ : Opt.UnionFind.Subst p} (h : Opt.UnionFind.Fixes w θ.forms) :
@@ -167,7 +262,7 @@ theorem _root_.Clap.Opt.UnionFind.Fixes.build_go [Fact p.Prime] {w : ℕ → ZMo
       Opt.UnionFind.Fixes w θ.forms →
         Opt.UnionFind.Fixes w (Opt.UnionFind.build.go circuit σ rows n occs θ eqs elims).forms :=
   Opt.UnionFind.build_go_inv hg (fun cap u _ seen h ↦ h.sweep h0 hrows cap u seen)
-    (fun _ h ↦ h.flatten)
+    (fun cap u _ h ↦ h.quadSweep h0 hrows cap u) (fun _ h ↦ h.flatten)
 
 /-- `build` gives forms with `Fixes` when ONE is 1, every row holds and the gate sweep keeps it. -/
 theorem _root_.Clap.Opt.UnionFind.fixes_build [Fact p.Prime] {w : ℕ → ZMod p} {circuit : Circuit}

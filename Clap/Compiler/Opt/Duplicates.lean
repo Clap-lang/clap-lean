@@ -34,15 +34,19 @@ def keyOf (q : NormalQuadratic p) : Key p :=
   match linearForm? A B C with
   | some L => .lin (key (monic (canonical L)).1)
   | none =>
-    if A.length * B.length ≤ polyTerms then
+    let (a₀, Ah) := splitConst A
+    let (b₀, Bh) := splitConst B
+    if Ah.length * Bh.length ≤ polyTerms then
       .poly (monic (Poly.sub (Poly.mul A B) (Poly.ofCoeffs C))).1
     else
-      let (A, u) := monic A
-      let (B, v) := monic B
+      let _ : Mul (ZMod p) := inferInstance
+      let L := quadRHS a₀ Ah b₀ Bh C
+      let (Ah', u) := monic Ah
+      let (Bh', v) := monic Bh
       let uv := u * v
-      let C := key (if uv.val == 1 then C else scaled uv C)
-      let (A, B) := (key A, key B)
-      if B.lex A (fun x y ↦ decide (Prod.lexLt x y)) then .quad B A C else .quad A B C
+      let L' := key (if uv.val == 1 then L else scaled uv L)
+      let (kA, kB) := (key Ah', key Bh')
+      if kB.lex kA (fun x y ↦ decide (Prod.lexLt x y)) then .quad kB kA L' else .quad kA kB L'
 
 /-- The indices of the rows that are not `0 = 0` and repeat no earlier row. -/
 def keep (rows : Rows p) : Array ℕ :=

@@ -123,4 +123,21 @@ def wiresOf (mark : Array ℕ) (stamp : ℕ) (q : NormalQuadratic p) : List ℕ 
 def key (a : Coefficients p) : List (ℕ × ℕ) :=
   a.map fun (i, c) ↦ (i, c.val)
 
+/-- The wire-0 constant and remaining terms of a canonical form. -/
+def splitConst : Coefficients p → ZMod p × Coefficients p
+  | (0, k) :: rest => (k, rest)
+  | a => (0, a)
+
+/-- Canonical right-hand side `C - a₀ * Bh - b₀ * Ah - a₀ * b₀` of `(a₀ + Ah) * (b₀ + Bh) = C`. -/
+def quadRHS (a₀ : ZMod p) (Ah : Coefficients p) (b₀ : ZMod p) (Bh C : Coefficients p) :
+    Coefficients p :=
+  if a₀.val == 0 && b₀.val == 0 then canonical C else
+  let _ : Mul (ZMod p) := inferInstance
+  let _ : Neg (ZMod p) := inferInstance
+  let tA := if b₀.val == 0 then [] else scaled (-b₀) Ah
+  let tB := if a₀.val == 0 then [] else scaled (-a₀) Bh
+  let c₀ := -(a₀ * b₀)
+  let t₀ := if c₀.val == 0 then [] else [(0, c₀)]
+  canonical (t₀ ++ C ++ tB ++ tA)
+
 end Clap.Opt

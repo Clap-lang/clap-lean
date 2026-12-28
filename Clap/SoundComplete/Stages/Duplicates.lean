@@ -13,17 +13,6 @@ variable {p : ℕ}
 
 deriving instance ReflBEq, LawfulBEq for Opt.Duplicates.Key
 
-/-- `L` with each number read as a coefficient in `ZMod p`. -/
-def unkey (L : List (ℕ × ℕ)) : Coefficients p := L.map fun t ↦ (t.1, (t.2 : ZMod p))
-
-/-- `unkey` undoes `key`. -/
-theorem unkey_key [Fact p.Prime] : ∀ a : Coefficients p, unkey (Opt.key a) = a
-  | [] => rfl
-  | (i, c) :: a => by
-    have ih := unkey_key a
-    unfold Opt.key unkey at ih ⊢
-    simp only [List.map_cons, ih, ZMod.natCast_zmod_val]
-
 /-- The equation of a key holds under `w`. -/
 def _root_.Clap.Opt.Duplicates.Key.Holds :
     Opt.Duplicates.Key p → (ℕ → ZMod p) → Prop
@@ -61,43 +50,52 @@ theorem _root_.Clap.Opt.Duplicates.holds_keyOf [Fact p.Prime] {w : ℕ → ZMod 
     · simp only [Opt.Duplicates.Key.Holds, termsValue_monic]
       rw [mul_eq_zero_iff_left (monic_snd_ne_zero ne_zero_of_mem_poly_sub), termsValue_poly_sub,
         termsValue_poly_mul, termsValue_ofCoeffs h0, sub_eq_zero]
-    · rcases hA : Opt.monic (Opt.canonical q.A) with ⟨A', u⟩
-      rcases hB : Opt.monic (Opt.canonical q.B) with ⟨B', v⟩
+    · set Ah := (Opt.splitConst (Opt.canonical q.A)).2
+      set Bh := (Opt.splitConst (Opt.canonical q.B)).2
+      set L := Opt.quadRHS (Opt.splitConst (Opt.canonical q.A)).1 Ah
+        (Opt.splitConst (Opt.canonical q.B)).1 Bh (Opt.canonical q.C)
+      rcases hA : Opt.monic Ah with ⟨A', u⟩
+      rcases hB : Opt.monic Bh with ⟨B', v⟩
       dsimp only
       have hu : u ≠ 0 := by
-        have := monic_snd_ne_zero (ne_zero_of_mem_canonical (a := q.A))
+        have := monic_snd_ne_zero (a := Ah) fun t ht ↦
+          ne_zero_of_mem_canonical t (mem_splitConst_snd ht)
         rw [hA] at this
         exact this
       have hv : v ≠ 0 := by
-        have := monic_snd_ne_zero (ne_zero_of_mem_canonical (a := q.B))
+        have := monic_snd_ne_zero (a := Bh) fun t ht ↦
+          ne_zero_of_mem_canonical t (mem_splitConst_snd ht)
         rw [hB] at this
         exact this
-      have hA' : termsValue w A' = u * termsValue w (Opt.canonical q.A) := by
-        have := termsValue_monic w (Opt.canonical q.A)
+      have hA' : termsValue w A' = u * termsValue w Ah := by
+        have := termsValue_monic w Ah
         rw [hA] at this
         exact this
-      have hB' : termsValue w B' = v * termsValue w (Opt.canonical q.B) := by
-        have := termsValue_monic w (Opt.canonical q.B)
+      have hB' : termsValue w B' = v * termsValue w Bh := by
+        have := termsValue_monic w Bh
         rw [hB] at this
         exact this
-      have hC' : termsValue w (if (u * v).val == 1 then Opt.canonical q.C
-          else Opt.scaled (u * v) (Opt.canonical q.C)) =
-          (u * v) * termsValue w (Opt.canonical q.C) := by
+      have hL' : termsValue w (if (u * v).val == 1 then L else Opt.scaled (u * v) L) =
+          (u * v) * termsValue w L := by
         split
         · rename_i h
           have h1 : u * v = 1 :=
             ZMod.val_injective p (by rw [ZMod.val_one]; exact beq_iff_eq.mp h)
           rw [h1, one_mul]
         · rw [termsValue_scaled]
-      have key : termsValue w A' * termsValue w B' = (u * v) *
-          (termsValue w (Opt.canonical q.A) * termsValue w (Opt.canonical q.B)) := by
+      have key : termsValue w A' * termsValue w B' =
+          (u * v) * (termsValue w Ah * termsValue w Bh) := by
         rw [hA', hB']
         ring
       split
       · simp only [Opt.Duplicates.Key.Holds, unkey_key]
-        rw [hC', mul_comm (termsValue w B'), key, mul_right_inj' (mul_ne_zero hu hv)]
+        rw [hL', mul_comm (termsValue w B'), key, mul_right_inj' (mul_ne_zero hu hv)]
+        exact termsValue_mul_eq_iff_quadRHS h0 (Opt.canonical q.A) (Opt.canonical q.B)
+          (Opt.canonical q.C)
       · simp only [Opt.Duplicates.Key.Holds, unkey_key]
-        rw [hC', key, mul_right_inj' (mul_ne_zero hu hv)]
+        rw [hL', key, mul_right_inj' (mul_ne_zero hu hv)]
+        exact termsValue_mul_eq_iff_quadRHS h0 (Opt.canonical q.A) (Opt.canonical q.B)
+          (Opt.canonical q.C)
 
 /-! ### The kept rows -/
 
