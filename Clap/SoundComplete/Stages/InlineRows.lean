@@ -957,19 +957,905 @@ theorem applyWireInline_soundComplete [Fact p.Prime] {rows : Opt.Rows p} (hwf : 
     RowsPassEquiv rows out (fun w ↦ Function.update w y (Opt.Poly4.eval w P_y)) :=
   { applyWireInline_sound hwf h, applyWireInline_complete hwf h with }
 
+/-! ### Shared helpers for in-place rewrites and row droppers -/
+
+/-- Updating a wire not mentioned by `q` preserves `q.Holds`. -/
+private theorem holds_update_of_rowMentions_false [Fact p.Prime] {y : ℕ} {q : NormalQuadratic p}
+    (hm : Opt.Inline.rowMentions y q = false) (w : ℕ → ZMod p) (x : ZMod p) :
+    q.Holds (Function.update w y x) ↔ q.Holds w := by
+  have hnm := not_mem_of_rowMentions_false hm
+  have hA : evalCoeffs (Function.update w y x) q.A = evalCoeffs w q.A :=
+    evalCoeffs_congr fun t ht ↦ Function.update_of_ne (hnm t (by simp [ht])) _ _
+  have hB : evalCoeffs (Function.update w y x) q.B = evalCoeffs w q.B :=
+    evalCoeffs_congr fun t ht ↦ Function.update_of_ne (hnm t (by simp [ht])) _ _
+  have hC : evalCoeffs (Function.update w y x) q.C = evalCoeffs w q.C :=
+    evalCoeffs_congr fun t ht ↦ Function.update_of_ne (hnm t (by simp [ht])) _ _
+  simp only [NormalQuadratic.Holds, hA, hB, hC]
+
+/-- Replacing row `j` in place by a canonical equivalent row gives `RowsPassEquiv` with `id`. -/
+private theorem setIfInBounds_soundComplete [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF)
+    {j : ℕ} {qj q' : NormalQuadratic p} (hqj : rows.rows[j]? = some qj)
+    (hq'Can : CanonicalOver rows.numWires q'.A ∧ CanonicalOver rows.numWires q'.B ∧
+      CanonicalOver rows.numWires q'.C)
+    (heqv : ∀ w : ℕ → ZMod p, w 0 = 1 →
+      (∀ r q, r < rows.rows.size → r ≠ j → rows.rows[r]? = some q → q.Holds w) →
+      (q'.Holds w ↔ qj.Holds w)) :
+    RowsPassEquiv rows ({ rows with rows := rows.rows.setIfInBounds j q' }, .id) id := by
+  have hjlt : j < rows.rows.size := (Array.getElem?_eq_some_iff.mp hqj).1
+  have hwfOut : RowsPassWF rows ({ rows with rows := rows.rows.setIfInBounds j q' }, .id) := by
+    refine ⟨⟨hwf.1, fun q hq ↦ ?_⟩, rfl, fun _ _ ↦ rfl, fun _ h ↦ h, le_rfl,
+      by simp [Array.size_setIfInBounds]⟩
+    obtain ⟨r, hrget⟩ := Array.mem_iff_getElem?.mp hq
+    rw [Array.getElem?_setIfInBounds] at hrget
+    split at hrget
+    · obtain rfl := Option.some.inj hrget
+      exact hq'Can
+    · exact hwf.2 q (Array.mem_of_getElem? hrget)
+  refine ⟨⟨hwfOut, ?_, fun _ _ _ ↦ rfl⟩, ?_⟩
+  · intro w ⟨h0, hsat⟩
+    have hother : ∀ r q, r < rows.rows.size → r ≠ j → rows.rows[r]? = some q → q.Holds w := by
+      intro r q hr hne hget
+      have hget' : (rows.rows.setIfInBounds j q')[r]? = some q := by
+        rw [Array.getElem?_setIfInBounds, if_neg (Ne.symm hne)]
+        exact hget
+      exact hsat q (Array.mem_of_getElem? hget')
+    have hq'H : q'.Holds w := by
+      have hget' : (rows.rows.setIfInBounds j q')[j]? = some q' := by
+        rw [Array.getElem?_setIfInBounds, if_pos rfl, if_pos hjlt]
+      exact hsat q' (Array.mem_of_getElem? hget')
+    refine ⟨h0, fun q hq ↦ ?_⟩
+    obtain ⟨r, hrget⟩ := Array.mem_iff_getElem?.mp hq
+    have hrlt : r < rows.rows.size := (Array.getElem?_eq_some_iff.mp hrget).1
+    by_cases hrj : r = j
+    · subst hrj
+      rw [hqj, Option.some.injEq] at hrget
+      subst hrget
+      exact (heqv w h0 hother).mp hq'H
+    · exact hother r q hrlt hrj hrget
+  · intro w _ ⟨h0, hrows⟩
+    have hother : ∀ r q, r < rows.rows.size → r ≠ j → rows.rows[r]? = some q → q.Holds w :=
+      fun _ q _ _ hget ↦ hrows q (Array.mem_of_getElem? hget)
+    refine ⟨h0, fun q hq ↦ ?_⟩
+    obtain ⟨r, hrget⟩ := Array.mem_iff_getElem?.mp hq
+    rw [Array.getElem?_setIfInBounds] at hrget
+    split at hrget
+    · obtain rfl := Option.some.inj hrget
+      exact (heqv w h0 hother).mpr (hrows qj (Array.mem_of_getElem? hqj))
+    · exact hrows q (Array.mem_of_getElem? hrget)
+
+/-- Filtering indices `0 .. m` by `drop` produces at most `m` indices matching `drop i = false`. -/
+private theorem foldRange_filter_spec (m initCap : ℕ) (drop : ℕ → Bool) :
+    let kept := Opt.foldRange 0 m (Array.emptyWithCapacity initCap) fun out i ↦
+      if drop i then out else out.push i
+    kept.size ≤ m ∧ ∀ i, i ∈ kept ↔ i < m ∧ drop i = false := by
+  exact foldRange_induction (n := m) (init := Array.emptyWithCapacity initCap)
+    (f := fun out i ↦ if drop i then out else out.push i)
+    (P := fun k out ↦ out.size ≤ k ∧ ∀ i, i ∈ out ↔ i < k ∧ drop i = false)
+    ⟨by simp, fun i ↦ by simp⟩
+    (fun k out _ ⟨hsz, hmem⟩ ↦ by
+      split
+      · rename_i hdk
+        refine ⟨Nat.le_succ_of_le hsz, fun i ↦ ?_⟩
+        rw [hmem]
+        constructor
+        · intro ⟨hlt, hd⟩; exact ⟨Nat.lt_succ_of_lt hlt, hd⟩
+        · intro ⟨hlt, hd⟩
+          rcases Nat.lt_succ_iff_lt_or_eq.mp hlt with hlt' | rfl
+          · exact ⟨hlt', hd⟩
+          · rw [hdk] at hd; cases hd
+      · rename_i hdk
+        have hdk' : drop k = false := Bool.eq_false_iff.mpr hdk
+        refine ⟨by rw [Array.size_push]; omega, fun i ↦ ?_⟩
+        rw [Array.mem_push, hmem]
+        constructor
+        · rintro (⟨hlt, hd⟩ | rfl)
+          · exact ⟨Nat.lt_succ_of_lt hlt, hd⟩
+          · exact ⟨Nat.lt_succ_self i, hdk'⟩
+        · intro ⟨hlt, hd⟩
+          rcases Nat.lt_succ_iff_lt_or_eq.mp hlt with hlt' | rfl
+          · exact Or.inl ⟨hlt', hd⟩
+          · exact Or.inr rfl)
+
+/-- Selecting rows filtered by `drop` preserves `RowsPassWF` and `RowsPassComplete`. -/
+private theorem select_filter_wf_complete [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF)
+    (initCap : ℕ) (drop : ℕ → Bool) :
+    let kept := Opt.foldRange 0 rows.rows.size (Array.emptyWithCapacity initCap) fun out i ↦
+      if drop i then out else out.push i
+    RowsPassWF rows (Opt.Rows.select rows kept) ∧
+      RowsPassComplete (fun _ ↦ True) rows (Opt.Rows.select rows kept) := by
+  set kept := Opt.foldRange 0 rows.rows.size (Array.emptyWithCapacity initCap) fun out i ↦
+    if drop i then out else out.push i
+  have hkept := foldRange_filter_spec rows.rows.size initCap drop
+  have hwfOut : RowsPassWF rows (Opt.Rows.select rows kept) :=
+    ⟨Opt.Rows.select_wf hwf, rfl, fun _ _ ↦ rfl, fun _ hj ↦ hj, le_rfl,
+      (Opt.Rows.size_select_le _ _).trans hkept.1⟩
+  refine ⟨hwfOut, hwfOut, fun w _ ⟨h0, hrows⟩ ↦ ⟨h0, fun q hq ↦ ?_⟩⟩
+  rw [Opt.Rows.mem_select] at hq
+  obtain ⟨r, _, hrget⟩ := hq
+  exact hrows q (Array.mem_of_getElem? hrget)
+
+/-- `extractSingleWireFactor?` extracts a nonzero coefficient on `target` and matching product. -/
+private theorem extractSingleWireFactor?_spec [Fact p.Prime] {target : ℕ}
+    {cA cB E : Coefficients p} {k : ZMod p}
+    (h : Opt.Inline.extractSingleWireFactor? target cA cB = some (k, E)) :
+    k ≠ 0 ∧ ∀ w : ℕ → ZMod p, termsValue w cA * termsValue w cB = (k * w target) * termsValue w E := by
+  unfold Opt.Inline.extractSingleWireFactor? at h
+  cases cA with
+  | nil =>
+    dsimp only at h
+    cases cB with
+    | nil => cases h
+    | cons b restB =>
+      cases restB with
+      | nil =>
+        rcases b with ⟨w0, k0⟩
+        dsimp only at h
+        split at h
+        · rename_i hc
+          simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne] at hc
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
+          refine ⟨fun hz ↦ hc.2 (by rw [hz, ZMod.val_zero]), fun w ↦ ?_⟩
+          rw [hc.1]
+          simp [termsValue]
+        · cases h
+      | cons _ _ => cases h
+  | cons a restA =>
+    cases restA with
+    | nil =>
+      rcases a with ⟨w0, k0⟩
+      dsimp only at h
+      split at h
+      · rename_i hc
+        simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne] at hc
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
+        refine ⟨fun hz ↦ hc.2 (by rw [hz, ZMod.val_zero]), fun w ↦ ?_⟩
+        rw [hc.1]
+        simp [termsValue]
+      · cases cB with
+        | nil => cases h
+        | cons b restB =>
+          cases restB with
+          | nil =>
+            rcases b with ⟨w2, k2⟩
+            dsimp only at h
+            split at h
+            · rename_i hc
+              simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne] at hc
+              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
+              refine ⟨fun hz ↦ hc.2 (by rw [hz, ZMod.val_zero]), fun w ↦ ?_⟩
+              rw [hc.1, mul_comm]
+              simp [termsValue]
+            · cases h
+          | cons _ _ => cases h
+    | cons a2 restA2 =>
+      dsimp only at h
+      cases cB with
+      | nil => cases h
+      | cons b restB =>
+        cases restB with
+        | nil =>
+          rcases b with ⟨w0, k0⟩
+          dsimp only at h
+          split at h
+          · rename_i hc
+            simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne] at hc
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
+            refine ⟨fun hz ↦ hc.2 (by rw [hz, ZMod.val_zero]), fun w ↦ ?_⟩
+            rw [hc.1, mul_comm]
+            simp [termsValue]
+          · cases h
+        | cons _ _ => cases h
+
+/-- A nonempty list stays nonempty after `Opt.monic`. -/
+private theorem monic_fst_ne_nil [Fact p.Prime] {κ : Type} {a : List (κ × ZMod p)} (ha : a ≠ []) :
+    (Opt.monic a).1 ≠ [] := by
+  cases a with
+  | nil => exact absurd rfl ha
+  | cons hd tl =>
+    rcases hd with ⟨m, c⟩
+    unfold Opt.monic
+    dsimp only
+    split <;> simp
+
+/-- Matching a nonempty zero linear form's monic key forces `evalCoeffs w side = 0`. -/
+private theorem evalCoeffs_eq_zero_of_monic_key_eq [Fact p.Prime] {w : ℕ → ZMod p}
+    {Lc side : Coefficients p} (hne : Lc.isEmpty = false) (hLc : termsValue w Lc = 0)
+    (hkey : Opt.key (Opt.monic (Opt.canonical side)).1 = Opt.key (Opt.monic Lc).1) :
+    evalCoeffs w side = 0 := by
+  have hmeq : (Opt.monic (Opt.canonical side)).1 = (Opt.monic Lc).1 := by
+    rw [← unkey_key (Opt.monic (Opt.canonical side)).1, ← unkey_key (Opt.monic Lc).1, hkey]
+  have hLcNe : Lc ≠ [] := by
+    cases Lc with
+    | nil => simp at hne
+    | cons _ _ => simp
+  have hmNe : (Opt.monic (Opt.canonical side)).1 ≠ [] := by
+    rw [hmeq]
+    exact monic_fst_ne_nil hLcNe
+  have huNe : (Opt.monic (Opt.canonical side)).2 ≠ 0 :=
+    monic_snd_ne_zero fun t ht ↦ ne_zero_of_mem_canonical t ht
+  have hmul : (Opt.monic (Opt.canonical side)).2 * termsValue w (Opt.canonical side) = 0 := by
+    rw [← termsValue_monic, hmeq, termsValue_monic, hLc, mul_zero]
+  have htc : termsValue w (Opt.canonical side) = 0 :=
+    (mul_eq_zero.mp hmul).resolve_left huNe
+  rw [evalCoeffs_eq_termsValue, ← termsValue_canonical]
+  exact htc
+
+/-- The unit constant form `[(0, 1)]` is canonical over any positive wire count. -/
+private theorem canonicalOver_one [Fact p.Prime] {n : ℕ} (hn : 0 < n) :
+    CanonicalOver n [(0, (1 : ZMod p))] := by
+  refine ⟨List.pairwise_singleton _ _, fun t ht ↦ ?_⟩
+  simp only [List.mem_singleton] at ht
+  subst ht
+  exact ⟨hn, one_ne_zero⟩
+
+/-! ### Atomic step 3 (`applyZeroFactorRewrite`) -/
+
+/-- `applyZeroFactorRewrite` is sound and complete with the identity witness lift. -/
+theorem applyZeroFactorRewrite_soundComplete [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF)
+    {j r : ℕ} {out : Opt.Rows p × Opt.RowsOrigin}
+    (h : Opt.Inline.applyZeroFactorRewrite rows j r = some out) :
+    RowsPassEquiv rows out id := by
+  unfold Opt.Inline.applyZeroFactorRewrite at h
+  split at h
+  · cases h
+  · rename_i hcond
+    simp only [Bool.not_eq_true', Bool.and_eq_false_iff, decide_eq_false_iff_not,
+      bne_eq_false_iff_eq, not_or, not_not] at hcond
+    have hnwPos : 0 < rows.numWires := hcond.1
+    have hrj : r ≠ j := hcond.2
+    cases hqj : rows.rows[j]? with
+    | none => rw [hqj] at h; cases h
+    | some qj =>
+      cases hqr : rows.rows[r]? with
+      | none => rw [hqj, hqr] at h; cases h
+      | some qr =>
+        rw [hqj, hqr] at h
+        dsimp only at h
+        cases hlin : Opt.linearForm? (Opt.canonical qr.A) (Opt.canonical qr.B) qr.C with
+        | none => rw [hlin] at h; cases h
+        | some Lr =>
+          rw [hlin] at h
+          dsimp only at h
+          split at h
+          · cases h
+          · rename_i hne
+            have hne' : (Opt.canonical Lr).isEmpty = false := Bool.eq_false_iff.mpr hne
+            split at h
+            · rename_i hok
+              obtain rfl := Option.some.inj h
+              simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hok
+              have hq'Can : CanonicalOver rows.numWires (Opt.canonical qj.C) ∧
+                  CanonicalOver rows.numWires [(0, (1 : ZMod p))] ∧
+                  CanonicalOver rows.numWires ([] : Coefficients p) :=
+                ⟨isCanonicalOver_iff.mp hok.2, canonicalOver_one hnwPos,
+                  ⟨List.Pairwise.nil, fun _ hm ↦ by cases hm⟩⟩
+              refine setIfInBounds_soundComplete hwf hqj hq'Can fun w h0 hother ↦ ?_
+              have hrlt : r < rows.rows.size := (Array.getElem?_eq_some_iff.mp hqr).1
+              have hqrH : qr.Holds w := hother r qr hrlt hrj hqr
+              have hLc : termsValue w (Opt.canonical Lr) = 0 := by
+                rw [termsValue_canonical, termsValue_linearForm? h0 hlin,
+                  termsValue_canonical, termsValue_canonical,
+                  ← evalCoeffs_eq_termsValue, ← evalCoeffs_eq_termsValue,
+                  ← evalCoeffs_eq_termsValue, hqrH, sub_self]
+              have hprod0 : evalCoeffs w qj.A * evalCoeffs w qj.B = 0 := by
+                rcases hok.1 with hA | hB
+                · rw [evalCoeffs_eq_zero_of_monic_key_eq hne' hLc hA, zero_mul]
+                · rw [evalCoeffs_eq_zero_of_monic_key_eq hne' hLc hB, mul_zero]
+              have hcEval : evalCoeffs w (Opt.canonical qj.C) = evalCoeffs w qj.C := by
+                rw [evalCoeffs_eq_termsValue, termsValue_canonical, ← evalCoeffs_eq_termsValue]
+              simp only [NormalQuadratic.Holds, hprod0, evalCoeffs, h0, mul_one, add_zero, hcEval]
+              exact eq_comm
+            · cases h
+
+/-! ### Atomic step 4 (`applyModLinearRewrite`) -/
+
+/-- `applyModLinearRewrite` is sound and complete with the identity witness lift. -/
+theorem applyModLinearRewrite_soundComplete [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF)
+    {j r : ℕ} {M : Opt.Poly4 p} {q' : NormalQuadratic p} {out : Opt.Rows p × Opt.RowsOrigin}
+    (h : Opt.Inline.applyModLinearRewrite rows j r M q' = some out) :
+    RowsPassEquiv rows out id := by
+  unfold Opt.Inline.applyModLinearRewrite at h
+  split at h
+  · cases h
+  · rename_i hrj
+    have hrj' : r ≠ j := fun e ↦ hrj (beq_iff_eq.mpr e)
+    cases hqj : rows.rows[j]? with
+    | none => rw [hqj] at h; cases h
+    | some qj =>
+      cases hqr : rows.rows[r]? with
+      | none => rw [hqj, hqr] at h; cases h
+      | some qr =>
+        rw [hqj, hqr] at h
+        dsimp only at h
+        cases hlin : Opt.linearForm? (Opt.canonical qr.A) (Opt.canonical qr.B) qr.C with
+        | none => rw [hlin] at h; cases h
+        | some Lr =>
+          rw [hlin] at h
+          dsimp only at h
+          split at h
+          · rename_i hok
+            obtain rfl := Option.some.inj h
+            simp only [Bool.and_eq_true] at hok
+            have hq'Can : CanonicalOver rows.numWires q'.A ∧ CanonicalOver rows.numWires q'.B ∧
+                CanonicalOver rows.numWires q'.C :=
+              ⟨isCanonicalOver_iff.mp hok.1.1.1.2, isCanonicalOver_iff.mp hok.1.1.2,
+                isCanonicalOver_iff.mp hok.1.2⟩
+            refine setIfInBounds_soundComplete hwf hqj hq'Can fun w h0 hother ↦ ?_
+            have hrlt : r < rows.rows.size := (Array.getElem?_eq_some_iff.mp hqr).1
+            have hqrH : qr.Holds w := hother r qr hrlt hrj' hqr
+            have hfr : Opt.Poly4.eval w (Opt.Poly4.ofCoeffs (Opt.canonical Lr)) = 0 := by
+              rw [eval_poly4_ofCoeffs h0, evalCoeffs_eq_termsValue, termsValue_canonical,
+                termsValue_linearForm? h0 hlin, termsValue_canonical, termsValue_canonical,
+                ← evalCoeffs_eq_termsValue, ← evalCoeffs_eq_termsValue,
+                ← evalCoeffs_eq_termsValue, hqrH, sub_self]
+            have hdiff : Opt.Poly4.eval w (Opt.Poly4.sub (Opt.Poly4.ofQuadratic q')
+                (Opt.Poly4.sub (Opt.Poly4.ofQuadratic qj)
+                  (Opt.Poly4.mulRaw M (Opt.Poly4.ofCoeffs (Opt.canonical Lr))))) = 0 := by
+              rw [List.isEmpty_iff.mp hok.2]; rfl
+            rw [eval_poly4_sub, eval_poly4_sub, eval_poly4_mulRaw, hfr, mul_zero, sub_zero,
+              sub_eq_zero] at hdiff
+            rw [holds_iff_eval_ofQuadratic_eq_zero h0, holds_iff_eval_ofQuadratic_eq_zero h0, hdiff]
+          · cases h
+
+/-! ### Atomic step 5 (`applyDeadZeroFactor`) -/
+
+/-- `applyDeadZeroFactor` is sound and complete via `BackStep.zeroWire v`. -/
+theorem applyDeadZeroFactor_soundComplete [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF)
+    {d v : ℕ} {out : Opt.Rows p × Opt.RowsOrigin}
+    (h : Opt.Inline.applyDeadZeroFactor rows d v = some out) :
+    RowsPassEquiv rows out (Opt.Inline.BackStep.zeroWire v).apply := by
+  unfold Opt.Inline.applyDeadZeroFactor at h
+  split at h
+  · cases h
+  · rename_i hv
+    simp only [Bool.not_eq_true', Bool.and_eq_false_iff, decide_eq_false_iff_not, not_or,
+      not_not] at hv
+    obtain ⟨hvIn, hvW⟩ := hv
+    cases hqd : rows.rows[d]? with
+    | none => rw [hqd] at h; cases h
+    | some qd =>
+      rw [hqd] at h
+      dsimp only at h
+      split at h
+      · cases h
+      · rename_i hzC
+        have hzC' : Opt.isZeroForm (Opt.canonical qd.C) = true := by simpa using hzC
+        cases hex : Opt.Inline.extractSingleWireFactor? v (Opt.canonical qd.A) (Opt.canonical qd.B) with
+        | none => rw [hex] at h; cases h
+        | some pr =>
+          rcases pr with ⟨k, E⟩
+          rw [hex] at h
+          dsimp only at h
+          split at h
+          · cases h
+          · set m := rows.rows.size
+            set okUnused := Opt.foldRange 0 m true fun ok i ↦
+              if !ok || i == d then ok
+              else match rows.rows[i]? with
+                | some qi => !Opt.Inline.rowMentions v qi
+                | none => false
+            cases hokU : okUnused with
+            | false =>
+              change (if (!okUnused) = true then none else _) = some out at h
+              rw [hokU] at h
+              cases h
+            | true =>
+              change (if (!okUnused) = true then none else _) = some out at h
+              rw [hokU] at h
+              simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at h
+              subst h
+              have hunused : ∀ i < m, i ≠ d → ∀ qi, rows.rows[i]? = some qi →
+                  Opt.Inline.rowMentions v qi = false := by
+                have hf := foldRange_induction (n := m) (init := true)
+                  (f := fun ok i ↦
+                    if !ok || i == d then ok
+                    else match rows.rows[i]? with
+                      | some qi => !Opt.Inline.rowMentions v qi
+                      | none => false)
+                  (P := fun k acc ↦ acc = true → ∀ i < k, i ≠ d → ∀ qi, rows.rows[i]? = some qi →
+                    Opt.Inline.rowMentions v qi = false)
+                  (fun _ i hi ↦ absurd hi (Nat.not_lt_zero i))
+                  (fun k acc _ ih hnext i hi hid qi hqi ↦ by
+                    by_cases hacc : acc = true
+                    · subst hacc
+                      rcases Nat.lt_succ_iff_lt_or_eq.mp hi with hlt | rfl
+                      · exact ih rfl i hlt hid qi hqi
+                      · have hkd : (i == d) = false := beq_false_of_ne hid
+                        rw [Bool.not_true, Bool.false_or, hkd, if_neg (by decide), hqi] at hnext
+                        simpa using hnext
+                    · have hf : acc = false := Bool.eq_false_iff.mpr hacc
+                      subst hf
+                      rw [Bool.not_false, Bool.true_or, if_pos rfl] at hnext
+                      cases hnext)
+                exact hf hokU
+              set kept := Opt.foldRange 0 m (Array.emptyWithCapacity (m - 1)) fun out i ↦
+                if i == d then out else out.push i
+              obtain ⟨hwfOut, hcompOut⟩ := select_filter_wf_complete hwf (m - 1) (· == d)
+              have hkept := foldRange_filter_spec m (m - 1) (· == d)
+              refine ⟨⟨hwfOut, ?_, fun w i hi ↦ ?_⟩, hcompOut.complete⟩
+              · intro w ⟨h0, hsat⟩
+                have hv0 : 0 ≠ v := by omega
+                have hw'0 : (Opt.Inline.BackStep.zeroWire v).apply w 0 = 1 := by
+                  simp [Opt.Inline.BackStep.apply, Function.update_of_ne hv0, h0]
+                refine ⟨hw'0, fun q hq ↦ ?_⟩
+                obtain ⟨i, higet⟩ := Array.mem_iff_getElem?.mp hq
+                have him : i < m := (Array.getElem?_eq_some_iff.mp higet).1
+                by_cases hid : i = d
+                · subst hid
+                  rw [hqd, Option.some.injEq] at higet
+                  subst higet
+                  have ⟨_, hfac⟩ := extractSingleWireFactor?_spec hex
+                  have hC0 : evalCoeffs (Function.update w v 0) qd.C = 0 := by
+                    rw [evalCoeffs_eq_termsValue, ← termsValue_canonical]
+                    exact termsValue_of_isZeroForm _ hzC'
+                  show qd.Holds (Function.update w v 0)
+                  rw [NormalQuadratic.Holds, hC0, evalCoeffs_eq_termsValue, evalCoeffs_eq_termsValue,
+                    ← termsValue_canonical (a := qd.A), ← termsValue_canonical (a := qd.B),
+                    hfac, Function.update_self, mul_zero, zero_mul]
+                · have hmem : q ∈ (Opt.Rows.select rows kept).1.rows := by
+                    rw [Opt.Rows.mem_select]
+                    exact ⟨i, (hkept.2 i).mpr ⟨him, beq_false_of_ne hid⟩, higet⟩
+                  have hqiH : q.Holds w := hsat q hmem
+                  have hm := hunused i him hid q higet
+                  exact (holds_update_of_rowMentions_false hm w 0).mpr hqiH
+              · simp [Opt.Inline.BackStep.apply, Function.update_of_ne (show i ≠ v by omega)]
+
+/-! ### Atomic step 6 (`applyDeadFreeRow`) -/
+
+/-- `applyDeadFreeRow` is sound and complete via `BackStep.freeRow v qd`. -/
+theorem applyDeadFreeRow_soundComplete [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF)
+    {d v : ℕ} {out : Opt.Rows p × Opt.RowsOrigin} {qd : NormalQuadratic p}
+    (h : Opt.Inline.applyDeadFreeRow rows d v = some (out, qd)) :
+    RowsPassEquiv rows out (Opt.Inline.BackStep.freeRow v qd).apply := by
+  unfold Opt.Inline.applyDeadFreeRow at h
+  split at h
+  · cases h
+  · rename_i hv
+    simp only [Bool.not_eq_true', Bool.and_eq_false_iff, decide_eq_false_iff_not, not_or,
+      not_not] at hv
+    obtain ⟨hvIn, hvW⟩ := hv
+    cases hqd : rows.rows[d]? with
+    | none => rw [hqd] at h; cases h
+    | some qd0 =>
+      rw [hqd] at h
+      dsimp only at h
+      set cA := Opt.canonical qd0.A
+      set cB := Opt.canonical qd0.B
+      set okFree :=
+        match Opt.linearForm? cA cB qd0.C with
+        | some L => (Opt.canonical L).any fun (i, c) ↦ i == v && c.val != 0
+        | none =>
+          (Opt.canonical qd0.C).any (fun (i, c) ↦ i == v && c.val != 0) &&
+          !(cA.any (·.1 == v)) && !(cB.any (·.1 == v))
+      cases hokF : okFree with
+      | false =>
+        change (if (!okFree) = true then none else _) = some (out, qd) at h
+        rw [hokF] at h
+        cases h
+      | true =>
+        change (if (!okFree) = true then none else _) = some (out, qd) at h
+        rw [hokF] at h
+        simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+        set m := rows.rows.size
+        set okUnused := Opt.foldRange 0 m true fun ok i ↦
+          if !ok || i == d then ok
+          else match rows.rows[i]? with
+            | some qi => !Opt.Inline.rowMentions v qi
+            | none => false
+        cases hokU : okUnused with
+        | false =>
+          change (if (!okUnused) = true then none else _) = some (out, qd) at h
+          rw [hokU] at h
+          cases h
+        | true =>
+          change (if (!okUnused) = true then none else _) = some (out, qd) at h
+          rw [hokU] at h
+          simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte, Option.some.injEq,
+            Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          have hv0 : 0 ≠ v := by omega
+          have haff : ∃ s : ZMod p, s ≠ 0 ∧ ∀ w : ℕ → ZMod p, w 0 = 1 → ∀ x,
+              (evalCoeffs (Function.update w v x) qd0.A * evalCoeffs (Function.update w v x) qd0.B -
+                evalCoeffs (Function.update w v x) qd0.C) =
+              (evalCoeffs (Function.update w v 0) qd0.A * evalCoeffs (Function.update w v 0) qd0.B -
+                evalCoeffs (Function.update w v 0) qd0.C) + s * x := by
+            cases hlin : Opt.linearForm? cA cB qd0.C with
+            | some L =>
+              have hany : (Opt.canonical L).any (fun (i, c) ↦ i == v && c.val != 0) = true := by
+                simpa [okFree, hlin] using hokF
+              obtain ⟨⟨i, c⟩, hmem, hc⟩ := List.any_eq_true.mp hany
+              simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne] at hc
+              obtain ⟨rfl, hcNe⟩ := hc
+              refine ⟨c, fun hz ↦ hcNe (by rw [hz, ZMod.val_zero]), fun w h0 x ↦ ?_⟩
+              have key : ∀ y : ZMod p,
+                  evalCoeffs (Function.update w i y) qd0.A *
+                    evalCoeffs (Function.update w i y) qd0.B -
+                    evalCoeffs (Function.update w i y) qd0.C =
+                  termsValue (Function.update w i y) (Opt.canonical L) := by
+                intro y
+                have h0' : Function.update w i y 0 = 1 := by
+                  rw [Function.update_of_ne hv0, h0]
+                rw [termsValue_canonical, termsValue_linearForm? h0' hlin,
+                  termsValue_canonical, termsValue_canonical,
+                  evalCoeffs_eq_termsValue, evalCoeffs_eq_termsValue, evalCoeffs_eq_termsValue]
+              rw [key, key, termsValue_update _ _ (sortedCoeffs_canonical L) hmem]
+            | none =>
+              have hquad : ((Opt.canonical qd0.C).any (fun (i, c) ↦ i == v && c.val != 0) &&
+                  !(cA.any (·.1 == v)) && !(cB.any (·.1 == v))) = true := by
+                simpa [okFree, hlin] using hokF
+              simp only [Bool.and_eq_true, Bool.not_eq_true', List.any_eq_false, beq_iff_eq] at hquad
+              obtain ⟨⟨hany, hnotA⟩, hnotB⟩ := hquad
+              obtain ⟨⟨i, c⟩, hmem, hc⟩ := List.any_eq_true.mp hany
+              simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne] at hc
+              obtain ⟨rfl, hcNe⟩ := hc
+              refine ⟨-c, neg_ne_zero.mpr (fun hz ↦ hcNe (by rw [hz, ZMod.val_zero])), fun w _ x ↦ ?_⟩
+              have e : ∀ f : ℕ → ZMod p,
+                  evalCoeffs f qd0.A * evalCoeffs f qd0.B - evalCoeffs f qd0.C =
+                  termsValue f cA * termsValue f cB - termsValue f (Opt.canonical qd0.C) := by
+                intro f
+                simp only [cA, cB, evalCoeffs_eq_termsValue, termsValue_canonical]
+              rw [e, e, termsValue_update_of_not_mem _ _ hnotA, termsValue_update_of_not_mem _ _ hnotA,
+                termsValue_update_of_not_mem _ _ hnotB, termsValue_update_of_not_mem _ _ hnotB,
+                termsValue_update _ _ (sortedCoeffs_canonical qd0.C) hmem]
+              ring
+          have hunused : ∀ i < m, i ≠ d → ∀ qi, rows.rows[i]? = some qi →
+              Opt.Inline.rowMentions v qi = false := by
+            have hf := foldRange_induction (n := m) (init := true)
+              (f := fun ok i ↦
+                if !ok || i == d then ok
+                else match rows.rows[i]? with
+                  | some qi => !Opt.Inline.rowMentions v qi
+                  | none => false)
+              (P := fun k acc ↦ acc = true → ∀ i < k, i ≠ d → ∀ qi, rows.rows[i]? = some qi →
+                Opt.Inline.rowMentions v qi = false)
+              (fun _ i hi ↦ absurd hi (Nat.not_lt_zero i))
+              (fun k acc _ ih hnext i hi hid qi hqi ↦ by
+                by_cases hacc : acc = true
+                · subst hacc
+                  rcases Nat.lt_succ_iff_lt_or_eq.mp hi with hlt | rfl
+                  · exact ih rfl i hlt hid qi hqi
+                  · have hkd : (i == d) = false := beq_false_of_ne hid
+                    rw [Bool.not_true, Bool.false_or, hkd, if_neg (by decide), hqi] at hnext
+                    simpa using hnext
+                · have hf : acc = false := Bool.eq_false_iff.mpr hacc
+                  subst hf
+                  rw [Bool.not_false, Bool.true_or, if_pos rfl] at hnext
+                  cases hnext)
+            exact hf hokU
+          set kept := Opt.foldRange 0 m (Array.emptyWithCapacity (m - 1)) fun out i ↦
+            if i == d then out else out.push i
+          obtain ⟨hwfOut, hcompOut⟩ := select_filter_wf_complete hwf (m - 1) (· == d)
+          have hkept := foldRange_filter_spec m (m - 1) (· == d)
+          refine ⟨⟨hwfOut, ?_, fun w i hi ↦ ?_⟩, hcompOut.complete⟩
+          · intro w ⟨h0, hsat⟩
+            have hw'0 : (Opt.Inline.BackStep.freeRow v qd0).apply w 0 = 1 := by
+              simp [Opt.Inline.BackStep.apply, Function.update_of_ne hv0, h0]
+            refine ⟨hw'0, fun q hq ↦ ?_⟩
+            obtain ⟨i, higet⟩ := Array.mem_iff_getElem?.mp hq
+            have him : i < m := (Array.getElem?_eq_some_iff.mp higet).1
+            by_cases hid : i = d
+            · subst hid
+              rw [hqd, Option.some.injEq] at higet
+              subst higet
+              obtain ⟨s, hsNe, hsEq⟩ := haff
+              set valAt : ZMod p → ZMod p := fun x ↦
+                evalCoeffs (Function.update w v x) qd0.A * evalCoeffs (Function.update w v x) qd0.B -
+                  evalCoeffs (Function.update w v x) qd0.C
+              have hval1 : valAt 1 = valAt 0 + s := by
+                simpa [valAt, mul_one] using hsEq w h0 1
+              have hden : valAt 0 - valAt 1 = -s := by rw [hval1]; ring
+              have hdenNe : valAt 0 - valAt 1 ≠ 0 := by rw [hden]; exact neg_ne_zero.mpr hsNe
+              have hinv : Opt.inv (valAt 0 - valAt 1) * (valAt 0 - valAt 1) = 1 :=
+                inv_mul_self_of_ne_zero hdenNe
+              have hvalSol : valAt (valAt 0 * Opt.inv (valAt 0 - valAt 1)) = 0 := by
+                have hstep := hsEq w h0 (valAt 0 * Opt.inv (valAt 0 - valAt 1))
+                change valAt (valAt 0 * Opt.inv (valAt 0 - valAt 1)) =
+                  valAt 0 + s * (valAt 0 * Opt.inv (valAt 0 - valAt 1)) at hstep
+                rw [hstep, hden]
+                rw [hden] at hinv
+                linear_combination -valAt 0 * hinv
+              exact sub_eq_zero.mp hvalSol
+            · have hmem : q ∈ (Opt.Rows.select rows kept).1.rows := by
+                rw [Opt.Rows.mem_select]
+                exact ⟨i, (hkept.2 i).mpr ⟨him, beq_false_of_ne hid⟩, higet⟩
+              have hqiH : q.Holds w := hsat q hmem
+              have hm := hunused i him hid q higet
+              exact (holds_update_of_rowMentions_false hm w _).mpr hqiH
+          · simp [Opt.Inline.BackStep.apply, Function.update_of_ne (show i ≠ v by omega)]
+
+/-! ### Atomic step 7 (`applyDeadIsZero`) -/
+
+/-- `applyDeadIsZero` is sound and complete via its logged `BackStep.deadIsZero`. -/
+theorem applyDeadIsZero_soundComplete [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF)
+    {r₁ r₂ inv o : ℕ} {out : Opt.Rows p × Opt.RowsOrigin} {step : Opt.Inline.BackStep p}
+    (h : Opt.Inline.applyDeadIsZero rows r₁ r₂ inv o = some (out, step)) :
+    RowsPassEquiv rows out step.apply := by
+  unfold Opt.Inline.applyDeadIsZero at h
+  dsimp only at h
+  split at h
+  · cases h
+  · rename_i hcond
+    simp only [Bool.not_eq_true', Bool.and_eq_false_iff, bne_eq_false_iff_eq,
+      decide_eq_false_iff_not, not_or, not_not] at hcond
+    obtain ⟨⟨⟨⟨⟨hrNe, hinvIn⟩, hinvW⟩, hoIn⟩, hoW⟩, hioNe⟩ := hcond
+    cases hq1 : rows.rows[r₁]? with
+    | none => rw [hq1] at h; cases h
+    | some q₁ =>
+      cases hq2 : rows.rows[r₂]? with
+      | none => rw [hq1, hq2] at h; cases h
+      | some q₂ =>
+        rw [hq1, hq2] at h
+        dsimp only at h
+        split at h
+        · cases h
+        · rename_i hzC2
+          have hzC2' : Opt.isZeroForm (Opt.canonical q₂.C) = true := by simpa using hzC2
+          cases hex2 : Opt.Inline.extractSingleWireFactor? o
+              (Opt.canonical q₂.A) (Opt.canonical q₂.B) with
+          | none => rw [hex2] at h; cases h
+          | some pr2 =>
+            rcases pr2 with ⟨k₃, E⟩
+            cases hex1 : Opt.Inline.extractSingleWireFactor? inv
+                (Opt.canonical q₁.A) (Opt.canonical q₁.B) with
+            | none => rw [hex2, hex1] at h; cases h
+            | some pr1 =>
+              rcases pr1 with ⟨k₁, E₁⟩
+              rw [hex2, hex1] at h
+              dsimp only at h
+              split at h
+              · cases h
+              · rename_i hEok
+                have hEno : ∀ t ∈ E, t.1 ≠ inv ∧ t.1 ≠ o := by
+                  intro t ht
+                  have hfalse : (E.any (fun (u, _) ↦ u == inv || u == o)) = false := by
+                    cases h1 : E.any (fun (u, _) ↦ u == inv || u == o)
+                    · rfl
+                    · exact False.elim (hEok (by simp [h1]))
+                  have h1 := List.any_eq_false.mp hfalse t ht
+                  simpa [Bool.or_eq_true, beq_iff_eq] using h1
+                have hE1no : ∀ t ∈ E₁, t.1 ≠ inv ∧ t.1 ≠ o := by
+                  intro t ht
+                  have hfalse : (E₁.any (fun (u, _) ↦ u == inv || u == o)) = false := by
+                    cases h1 : E₁.any (fun (u, _) ↦ u == inv || u == o)
+                    · rfl
+                    · exact False.elim (hEok (by simp [h1]))
+                  have h1 := List.any_eq_false.mp hfalse t ht
+                  simpa [Bool.or_eq_true, beq_iff_eq] using h1
+                split at h
+                · cases h
+                · rename_i hmon
+                  simp only [Bool.not_eq_true', Bool.and_eq_false_iff, bne_eq_false_iff_eq,
+                    beq_eq_false_iff_ne, not_or, not_ne_iff] at hmon
+                  obtain ⟨⟨huE, huE1⟩, hkeyEq⟩ := hmon
+                  cases hC1 : Opt.canonical q₁.C with
+                  | nil => rw [hC1] at h; cases h
+                  | cons t0 restC1 =>
+                    cases restC1 with
+                    | nil => rw [hC1] at h; cases h
+                    | cons t1 restC2 =>
+                      cases restC2 with
+                      | cons _ _ => rw [hC1] at h; cases h
+                      | nil =>
+                        rcases t0 with ⟨w0, c0⟩
+                        rcases t1 with ⟨wo, k₂⟩
+                        rw [hC1] at h
+                        dsimp only at h
+                        split at h
+                        · cases h
+                        · rename_i hC1ok
+                          simp only [Bool.not_eq_true', Bool.and_eq_false_iff,
+                            beq_eq_false_iff_ne, bne_eq_false_iff_eq, not_or, not_ne_iff] at hC1ok
+                          obtain ⟨⟨⟨hw0, hwo⟩, hk2Val⟩, hc0k2Val⟩ := hC1ok
+                          subst hw0
+                          subst wo
+                          set m := rows.rows.size
+                          set okUnused := Opt.foldRange 0 m true fun ok i ↦
+                            if !ok || i == r₁ || i == r₂ then ok
+                            else match rows.rows[i]? with
+                              | some qi => !Opt.Inline.rowMentions inv qi && !Opt.Inline.rowMentions o qi
+                              | none => false
+                          cases hokU : okUnused with
+                          | false =>
+                            change (if (!okUnused) = true then none else _) = some (out, step) at h
+                            rw [hokU] at h
+                            cases h
+                          | true =>
+                            change (if (!okUnused) = true then none else _) = some (out, step) at h
+                            rw [hokU] at h
+                            simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+                              Option.some.injEq, Prod.mk.injEq] at h
+                            obtain ⟨rfl, rfl⟩ := h
+                            have hunused : ∀ i < m, i ≠ r₁ → i ≠ r₂ → ∀ qi, rows.rows[i]? = some qi →
+                                Opt.Inline.rowMentions inv qi = false ∧
+                                Opt.Inline.rowMentions o qi = false := by
+                              have hf := foldRange_induction (n := m) (init := true)
+                                (f := fun ok i ↦
+                                  if !ok || i == r₁ || i == r₂ then ok
+                                  else match rows.rows[i]? with
+                                    | some qi => !Opt.Inline.rowMentions inv qi && !Opt.Inline.rowMentions o qi
+                                    | none => false)
+                                (P := fun k acc ↦ acc = true → ∀ i < k, i ≠ r₁ → i ≠ r₂ →
+                                  ∀ qi, rows.rows[i]? = some qi →
+                                    Opt.Inline.rowMentions inv qi = false ∧
+                                    Opt.Inline.rowMentions o qi = false)
+                                (fun _ i hi ↦ absurd hi (Nat.not_lt_zero i))
+                                (fun k acc _ ih hnext i hi h1 h2 qi hqi ↦ by
+                                  by_cases hacc : acc = true
+                                  · subst hacc
+                                    rcases Nat.lt_succ_iff_lt_or_eq.mp hi with hlt | rfl
+                                    · exact ih rfl i hlt h1 h2 qi hqi
+                                    · have h1b : (i == r₁) = false := beq_false_of_ne h1
+                                      have h2b : (i == r₂) = false := beq_false_of_ne h2
+                                      rw [Bool.not_true, Bool.false_or, h1b, Bool.false_or, h2b,
+                                        if_neg (by decide), hqi] at hnext
+                                      simp only [Bool.and_eq_true, Bool.not_eq_true'] at hnext
+                                      exact hnext
+                                  · have hf : acc = false := Bool.eq_false_iff.mpr hacc
+                                    subst hf
+                                    rw [Bool.not_false, Bool.true_or, Bool.true_or, if_pos rfl] at hnext
+                                    cases hnext)
+                              exact hf hokU
+                            set kept := Opt.foldRange 0 m (Array.emptyWithCapacity (m - 2)) fun out i ↦
+                              if i == r₁ || i == r₂ then out else out.push i
+                            obtain ⟨hwfOut, hcompOut⟩ :=
+                              select_filter_wf_complete hwf (m - 2) (fun i ↦ i == r₁ || i == r₂)
+                            have hkept :=
+                              foldRange_filter_spec m (m - 2) (fun i ↦ i == r₁ || i == r₂)
+                            have huENe : (Opt.monic E).2 ≠ 0 := fun hz ↦ huE (by rw [hz, ZMod.val_zero])
+                            have huE1Ne : (Opt.monic E₁).2 ≠ 0 := fun hz ↦ huE1 (by rw [hz, ZMod.val_zero])
+                            have hc0Eq : c0 = -k₂ := eq_neg_of_add_eq_zero_left ((ZMod.val_eq_zero _).mp hc0k2Val)
+                            obtain ⟨hk1Ne, hfac1⟩ := extractSingleWireFactor?_spec hex1
+                            obtain ⟨_, hfac2⟩ := extractSingleWireFactor?_spec hex2
+                            have hEmEq : (Opt.monic E₁).1 = (Opt.monic E).1 := by
+                              rw [← unkey_key (Opt.monic E₁).1, ← unkey_key (Opt.monic E).1, hkeyEq]
+                            refine ⟨⟨hwfOut, ?_, fun w i hi ↦ ?_⟩, hcompOut.complete⟩
+                            · intro w ⟨h0, hsat⟩
+                              set k₁Eff := k₁ * (Opt.monic E).2 * Opt.inv (Opt.monic E₁).2
+                              have h0inv : 0 ≠ inv := by omega
+                              have h0o : 0 ≠ o := by omega
+                              have hw'0 : (Opt.Inline.BackStep.deadIsZero inv o E k₁Eff k₂).apply w 0 = 1 := by
+                                dsimp only [Opt.Inline.BackStep.apply]
+                                split <;> simp [Function.update_of_ne h0inv, Function.update_of_ne h0o, h0]
+                              have hEw' : termsValue ((Opt.Inline.BackStep.deadIsZero inv o E k₁Eff k₂).apply w) E =
+                                  evalCoeffs w E := by
+                                rw [evalCoeffs_eq_termsValue]
+                                refine termsValue_congr fun t ht ↦ ?_
+                                have htNe := hEno t ht
+                                dsimp only [Opt.Inline.BackStep.apply]
+                                split <;> simp [Function.update_of_ne htNe.1, Function.update_of_ne htNe.2]
+                              have hE1w' : termsValue ((Opt.Inline.BackStep.deadIsZero inv o E k₁Eff k₂).apply w) E₁ =
+                                  termsValue w E₁ := by
+                                refine termsValue_congr fun t ht ↦ ?_
+                                have htNe := hE1no t ht
+                                dsimp only [Opt.Inline.BackStep.apply]
+                                split <;> simp [Function.update_of_ne htNe.1, Function.update_of_ne htNe.2]
+                              have hE1Scale : termsValue w E₁ =
+                                  (Opt.monic E).2 * Opt.inv (Opt.monic E₁).2 * evalCoeffs w E := by
+                                have hrel : (Opt.monic E₁).2 * termsValue w E₁ =
+                                    (Opt.monic E).2 * evalCoeffs w E := by
+                                  rw [evalCoeffs_eq_termsValue, ← termsValue_monic, hEmEq, termsValue_monic]
+                                have hinvE1 : Opt.inv (Opt.monic E₁).2 * (Opt.monic E₁).2 = 1 :=
+                                  inv_mul_self_of_ne_zero huE1Ne
+                                linear_combination Opt.inv (Opt.monic E₁).2 * hrel -
+                                  termsValue w E₁ * hinvE1
+                              refine ⟨hw'0, fun q hq ↦ ?_⟩
+                              obtain ⟨i, higet⟩ := Array.mem_iff_getElem?.mp hq
+                              have him : i < m := (Array.getElem?_eq_some_iff.mp higet).1
+                              by_cases hi1 : i = r₁
+                              · subst hi1
+                                rw [hq1, Option.some.injEq] at higet
+                                subst higet
+                                have hC1eval : evalCoeffs
+                                    ((Opt.Inline.BackStep.deadIsZero inv o E k₁Eff k₂).apply w) q₁.C =
+                                    -k₂ + k₂ * (Opt.Inline.BackStep.deadIsZero inv o E k₁Eff k₂).apply w o := by
+                                  rw [evalCoeffs_eq_termsValue, ← termsValue_canonical, hC1]
+                                  simp [termsValue, hw'0, hc0Eq]
+                                rw [NormalQuadratic.Holds, hC1eval, evalCoeffs_eq_termsValue,
+                                  evalCoeffs_eq_termsValue, ← termsValue_canonical (a := q₁.A),
+                                  ← termsValue_canonical (a := q₁.B), hfac1, hE1w', hE1Scale]
+                                dsimp only [Opt.Inline.BackStep.apply]
+                                split
+                                · rename_i hze
+                                  have he0 : evalCoeffs w E = 0 := (ZMod.val_eq_zero _).mp (beq_iff_eq.mp hze)
+                                  simp [Function.update_self, Function.update_of_ne (Ne.symm hioNe), he0]
+                                · rename_i hze
+                                  have heNe : evalCoeffs w E ≠ 0 := fun hz ↦
+                                    hze (beq_iff_eq.mpr (by rw [hz, ZMod.val_zero]))
+                                  have hkEffNe : k₁Eff ≠ 0 :=
+                                    mul_ne_zero (mul_ne_zero hk1Ne huENe) (inv_ne_zero_of_ne_zero huE1Ne)
+                                  have hkeNe : k₁Eff * evalCoeffs w E ≠ 0 := mul_ne_zero hkEffNe heNe
+                                  have hinvKe : Opt.inv (k₁Eff * evalCoeffs w E) *
+                                      (k₁Eff * evalCoeffs w E) = 1 :=
+                                    inv_mul_self_of_ne_zero hkeNe
+                                  simp only [Function.update_self,
+                                    Function.update_of_ne (Ne.symm hioNe), mul_zero, add_zero]
+                                  linear_combination (-k₂) * hinvKe
+                              · by_cases hi2 : i = r₂
+                                · subst hi2
+                                  rw [hq2, Option.some.injEq] at higet
+                                  subst higet
+                                  have hC20 : evalCoeffs
+                                      ((Opt.Inline.BackStep.deadIsZero inv o E k₁Eff k₂).apply w) q₂.C = 0 := by
+                                    rw [evalCoeffs_eq_termsValue, ← termsValue_canonical]
+                                    exact termsValue_of_isZeroForm _ hzC2'
+                                  rw [NormalQuadratic.Holds, hC20, evalCoeffs_eq_termsValue,
+                                    evalCoeffs_eq_termsValue, ← termsValue_canonical (a := q₂.A),
+                                    ← termsValue_canonical (a := q₂.B), hfac2, hEw']
+                                  dsimp only [Opt.Inline.BackStep.apply]
+                                  split
+                                  · rename_i hze
+                                    have he0 : evalCoeffs w E = 0 :=
+                                      (ZMod.val_eq_zero _).mp (beq_iff_eq.mp hze)
+                                    rw [he0, mul_zero]
+                                  · simp [Function.update_of_ne (Ne.symm hioNe)]
+                                · have hdropFalse : (i == r₁ || i == r₂) = false := by
+                                    simp [beq_false_of_ne hi1, beq_false_of_ne hi2]
+                                  have hmem : q ∈ (Opt.Rows.select rows kept).1.rows := by
+                                    rw [Opt.Rows.mem_select]
+                                    exact ⟨i, (hkept.2 i).mpr ⟨him, hdropFalse⟩, higet⟩
+                                  have hqiH : q.Holds w := hsat q hmem
+                                  obtain ⟨hminv, hmo⟩ := hunused i him hi1 hi2 q higet
+                                  dsimp only [Opt.Inline.BackStep.apply]
+                                  split
+                                  · exact (holds_update_of_rowMentions_false hminv _ _).mpr
+                                      ((holds_update_of_rowMentions_false hmo _ _).mpr hqiH)
+                                  · exact (holds_update_of_rowMentions_false hminv _ _).mpr
+                                      ((holds_update_of_rowMentions_false hmo _ _).mpr hqiH)
+                            · dsimp only [Opt.Inline.BackStep.apply]
+                              have hiInv : i ≠ inv := by omega
+                              have hiO : i ≠ o := by omega
+                              split <;> simp [Function.update_of_ne hiInv, Function.update_of_ne hiO]
+
 /-! ### Composing steps along `runWithLog` -/
+
+/-- Prepending `(y, val)` to `ov` updates wire `y` in `lookupOverride`. -/
+private theorem lookupOverride_cons (y : ℕ) (val : ZMod p) (ov : List (ℕ × ZMod p))
+    (w : ℕ → ZMod p) :
+    Opt.Inline.lookupOverride ((y, val) :: ov) w =
+      Function.update (Opt.Inline.lookupOverride ov w) y val := by
+  funext i
+  unfold Opt.Inline.lookupOverride
+  simp only [List.find?_cons]
+  by_cases h : (y == i) = true
+  · rw [h]
+    have hyi : i = y := (beq_iff_eq.mp h).symm
+    subst hyi
+    simp [Function.update_self]
+  · have hf : (y == i) = false := Bool.eq_false_iff.mpr h
+    rw [hf]
+    have hne : i ≠ y := fun e ↦ h (beq_iff_eq.mpr e.symm)
+    rw [Function.update_of_ne hne]
+
+/-- `stepOverrides` matches `BackStep.apply` under `lookupOverride`. -/
+private theorem lookupOverride_stepOverrides [Fact p.Prime] (step : Opt.Inline.BackStep p)
+    (w : ℕ → ZMod p) (ov : List (ℕ × ZMod p)) :
+    Opt.Inline.lookupOverride (step.stepOverrides w ov) w =
+      step.apply (Opt.Inline.lookupOverride ov w) := by
+  cases step with
+  | wirePoly y P =>
+    simp only [Opt.Inline.BackStep.stepOverrides, Opt.Inline.BackStep.apply, lookupOverride_cons]
+  | freeRow v q =>
+    simp only [Opt.Inline.BackStep.stepOverrides, Opt.Inline.BackStep.apply, lookupOverride_cons]
+  | zeroWire v =>
+    simp only [Opt.Inline.BackStep.stepOverrides, Opt.Inline.BackStep.apply, lookupOverride_cons]
+  | deadIsZero inv o E k₁ k₂ =>
+    unfold Opt.Inline.BackStep.stepOverrides Opt.Inline.BackStep.apply
+    dsimp only
+    split <;> simp only [lookupOverride_cons]
 
 /-- Empty inline log keeps the witness unchanged. -/
 theorem applyBack_empty [Fact p.Prime] (w : ℕ → ZMod p) :
     Opt.Inline.applyBack #[] w = w := by
-  simp [Opt.Inline.applyBack, Opt.foldRange_eq]
+  funext i
+  simp [Opt.Inline.applyBack, Opt.Inline.evalOverrides, Opt.foldRange_eq,
+    Opt.Inline.lookupOverride]
 
-/-- Appending `(y, P)` to the inline log applies `Function.update _ y (eval _ P)` first in `applyBack`. -/
-theorem applyBack_push [Fact p.Prime] (log : Opt.Inline.InlineLog p) (y : ℕ) (P : Opt.Poly4 p)
+/-- Appending `step` to the inline log applies `step.apply` first in `applyBack`. -/
+theorem applyBack_push [Fact p.Prime] (log : Opt.Inline.InlineLog p) (step : Opt.Inline.BackStep p)
     (w : ℕ → ZMod p) :
-    Opt.Inline.applyBack (log.push (y, P)) w =
-      Opt.Inline.applyBack log (Function.update w y (Opt.Poly4.eval w P)) := by
-  unfold Opt.Inline.applyBack
+    Opt.Inline.applyBack (log.push step) w =
+      Opt.Inline.applyBack log (step.apply w) := by
+  unfold Opt.Inline.applyBack Opt.Inline.evalOverrides
   rw [Array.size_push, Opt.foldRange_eq, Opt.foldRange_eq]
   simp only [Nat.sub_zero, List.range'_succ, List.foldl_cons, Nat.add_sub_cancel,
     Array.getElem?_push_size]
@@ -981,26 +1867,38 @@ theorem applyBack_push [Fact p.Prime] (log : Opt.Inline.InlineLog p) (y : ℕ) (
       intro s
       simp only [List.range'_succ, List.map_cons, ih (s + 1)]
   rw [hmap log.size 0, List.foldl_map]
-  have hcongr : ∀ (l : List ℕ), (∀ k ∈ l, k < log.size) →
-      ∀ cur : ℕ → ZMod p,
-        l.foldl (fun cur k ↦ match (log.push (y, P))[log.size - (k + 1)]? with
-          | some (y, P) => Function.update cur y (Opt.Poly4.eval cur P)
-          | none => cur) cur =
-        l.foldl (fun cur k ↦ match log[log.size - 1 - k]? with
-          | some (y, P) => Function.update cur y (Opt.Poly4.eval cur P)
-          | none => cur) cur := by
+  have hrel : ∀ (l : List ℕ), (∀ k ∈ l, k < log.size) →
+      ∀ (ov₁ ov₂ : List (ℕ × ZMod p)),
+        Opt.Inline.lookupOverride ov₁ w = Opt.Inline.lookupOverride ov₂ (step.apply w) →
+        Opt.Inline.lookupOverride
+          (l.foldl (fun ov k ↦ match (log.push step)[log.size - (k + 1)]? with
+            | some s => s.stepOverrides w ov
+            | none => ov) ov₁) w =
+        Opt.Inline.lookupOverride
+          (l.foldl (fun ov k ↦ match log[log.size - 1 - k]? with
+            | some s => s.stepOverrides (step.apply w) ov
+            | none => ov) ov₂) (step.apply w) := by
     intro l
     induction l with
-    | nil => intro _ _; rfl
+    | nil => intro _ _ _ heq; exact heq
     | cons k rest ih =>
-      intro hlt cur
+      intro hlt ov₁ ov₂ heq
       have hk : k < log.size := hlt k List.mem_cons_self
       have hidx : log.size - (k + 1) = log.size - 1 - k := by omega
       have hlt' : log.size - 1 - k < log.size := by omega
       simp only [List.foldl_cons, hidx, Array.getElem?_push_lt hlt',
         ← Array.getElem?_eq_getElem hlt']
-      exact ih (fun x hx ↦ hlt x (List.mem_cons_of_mem _ hx)) _
-  exact hcongr (List.range' 0 log.size) (fun k hk ↦ by simpa [List.mem_range'] using hk) _
+      refine ih (fun x hx ↦ hlt x (List.mem_cons_of_mem _ hx)) _ _ ?_
+      cases hget : log[log.size - 1 - k]? with
+      | none => exact heq
+      | some s =>
+        rw [lookupOverride_stepOverrides, lookupOverride_stepOverrides, heq]
+  have hinit : Opt.Inline.lookupOverride (step.stepOverrides w []) w =
+      Opt.Inline.lookupOverride [] (step.apply w) := by
+    rw [lookupOverride_stepOverrides]
+    rfl
+  exact hrel (List.range' 0 log.size) (fun k hk ↦ by simpa [List.mem_range'] using hk)
+    (step.stepOverrides w []) [] hinit
 
 /-- Initial state satisfies `RowsPassEquiv` on well-formed rows. -/
 private theorem init_equiv [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF) :
@@ -1024,6 +1922,34 @@ private theorem stepRowRewrite_equiv [Fact p.Prime] {rows : Opt.Rows p}
   | some out =>
     exact h.trans (applyRowRewrite_soundComplete h.wf hr) (fun _ _ ↦ trivial)
 
+/-- `stepZeroFactorRewrite` preserves `RowsPassEquiv`. -/
+private theorem stepZeroFactorRewrite_equiv [Fact p.Prime] {rows : Opt.Rows p}
+    {st : Opt.Inline.InlineState p} (h : RowsPassEquiv rows st.1 (Opt.Inline.applyBack st.2))
+    (j r : ℕ) :
+    RowsPassEquiv rows (Opt.Inline.stepZeroFactorRewrite st j r).1.1
+      (Opt.Inline.applyBack (Opt.Inline.stepZeroFactorRewrite st j r).1.2) := by
+  obtain ⟨⟨cur, orig⟩, log⟩ := st
+  unfold Opt.Inline.stepZeroFactorRewrite
+  dsimp only
+  cases hr : Opt.Inline.applyZeroFactorRewrite cur j r with
+  | none => exact h
+  | some out =>
+    exact h.trans (applyZeroFactorRewrite_soundComplete h.wf hr) (fun _ _ ↦ trivial)
+
+/-- `stepModLinearRewrite` preserves `RowsPassEquiv`. -/
+private theorem stepModLinearRewrite_equiv [Fact p.Prime] {rows : Opt.Rows p}
+    {st : Opt.Inline.InlineState p} (h : RowsPassEquiv rows st.1 (Opt.Inline.applyBack st.2))
+    (j r : ℕ) (M : Opt.Poly4 p) (q' : NormalQuadratic p) :
+    RowsPassEquiv rows (Opt.Inline.stepModLinearRewrite st j r M q').1.1
+      (Opt.Inline.applyBack (Opt.Inline.stepModLinearRewrite st j r M q').1.2) := by
+  obtain ⟨⟨cur, orig⟩, log⟩ := st
+  unfold Opt.Inline.stepModLinearRewrite
+  dsimp only
+  cases hr : Opt.Inline.applyModLinearRewrite cur j r M q' with
+  | none => exact h
+  | some out =>
+    exact h.trans (applyModLinearRewrite_soundComplete h.wf hr) (fun _ _ ↦ trivial)
+
 /-- `stepWireInline` preserves `RowsPassEquiv`. -/
 private theorem stepWireInline_equiv [Fact p.Prime] {rows : Opt.Rows p}
     {st : Opt.Inline.InlineState p} (h : RowsPassEquiv rows st.1 (Opt.Inline.applyBack st.2))
@@ -1037,11 +1963,277 @@ private theorem stepWireInline_equiv [Fact p.Prime] {rows : Opt.Rows p}
   cases hr : Opt.Inline.applyWireInline cur y d P_y cert repls with
   | none => exact h
   | some out =>
-    have hback : Opt.Inline.applyBack (log.push (y, P_y)) =
+    have hback : Opt.Inline.applyBack (log.push (.wirePoly y P_y)) =
         fun w ↦ Opt.Inline.applyBack log (Function.update w y (Opt.Poly4.eval w P_y)) :=
-      funext (applyBack_push log y P_y)
+      funext fun w ↦ applyBack_push log (.wirePoly y P_y) w
     rw [hback]
     exact h.trans (applyWireInline_soundComplete h.wf hr) (fun _ _ ↦ trivial)
+
+/-- `stepDeadZeroFactor` preserves `RowsPassEquiv`. -/
+private theorem stepDeadZeroFactor_equiv [Fact p.Prime] {rows : Opt.Rows p}
+    {st : Opt.Inline.InlineState p} (h : RowsPassEquiv rows st.1 (Opt.Inline.applyBack st.2))
+    (d v : ℕ) :
+    RowsPassEquiv rows (Opt.Inline.stepDeadZeroFactor st d v).1.1
+      (Opt.Inline.applyBack (Opt.Inline.stepDeadZeroFactor st d v).1.2) := by
+  obtain ⟨⟨cur, orig⟩, log⟩ := st
+  unfold Opt.Inline.stepDeadZeroFactor
+  dsimp only
+  cases hr : Opt.Inline.applyDeadZeroFactor cur d v with
+  | none => exact h
+  | some out =>
+    have hback : Opt.Inline.applyBack (log.push (.zeroWire v)) =
+        fun w ↦ Opt.Inline.applyBack log ((Opt.Inline.BackStep.zeroWire v).apply w) :=
+      funext (applyBack_push log (.zeroWire v))
+    rw [hback]
+    exact h.trans (applyDeadZeroFactor_soundComplete h.wf hr) (fun _ _ ↦ trivial)
+
+/-- `stepDeadFreeRow` preserves `RowsPassEquiv`. -/
+private theorem stepDeadFreeRow_equiv [Fact p.Prime] {rows : Opt.Rows p}
+    {st : Opt.Inline.InlineState p} (h : RowsPassEquiv rows st.1 (Opt.Inline.applyBack st.2))
+    (d v : ℕ) :
+    RowsPassEquiv rows (Opt.Inline.stepDeadFreeRow st d v).1.1
+      (Opt.Inline.applyBack (Opt.Inline.stepDeadFreeRow st d v).1.2) := by
+  obtain ⟨⟨cur, orig⟩, log⟩ := st
+  unfold Opt.Inline.stepDeadFreeRow
+  dsimp only
+  cases hr : Opt.Inline.applyDeadFreeRow cur d v with
+  | none => exact h
+  | some res =>
+    obtain ⟨out, qd⟩ := res
+    have hback : Opt.Inline.applyBack (log.push (.freeRow v qd)) =
+        fun w ↦ Opt.Inline.applyBack log ((Opt.Inline.BackStep.freeRow v qd).apply w) :=
+      funext (applyBack_push log (.freeRow v qd))
+    rw [hback]
+    exact h.trans (applyDeadFreeRow_soundComplete h.wf hr) (fun _ _ ↦ trivial)
+
+/-- `stepDeadIsZero` preserves `RowsPassEquiv`. -/
+private theorem stepDeadIsZero_equiv [Fact p.Prime] {rows : Opt.Rows p}
+    {st : Opt.Inline.InlineState p} (h : RowsPassEquiv rows st.1 (Opt.Inline.applyBack st.2))
+    (r₁ r₂ inv o : ℕ) :
+    RowsPassEquiv rows (Opt.Inline.stepDeadIsZero st r₁ r₂ inv o).1.1
+      (Opt.Inline.applyBack (Opt.Inline.stepDeadIsZero st r₁ r₂ inv o).1.2) := by
+  obtain ⟨⟨cur, orig⟩, log⟩ := st
+  unfold Opt.Inline.stepDeadIsZero
+  dsimp only
+  cases hr : Opt.Inline.applyDeadIsZero cur r₁ r₂ inv o with
+  | none => exact h
+  | some res =>
+    obtain ⟨out, step⟩ := res
+    have hback : Opt.Inline.applyBack (log.push step) =
+        fun w ↦ Opt.Inline.applyBack log (step.apply w) :=
+      funext (applyBack_push log step)
+    rw [hback]
+    exact h.trans (applyDeadIsZero_soundComplete h.wf hr) (fun _ _ ↦ trivial)
+
+/-- `tryModLinearWire` preserves `RowsPassEquiv`. -/
+private theorem tryModLinearWire_equiv [Fact p.Prime] {rows : Opt.Rows p}
+    (twoTermMap : Std.HashMap ℕ (ℕ × Coefficients p × ZMod p)) (j : ℕ)
+    (acc : Opt.Inline.InlineState p × Bool) (w : ℕ)
+    (hacc : RowsPassEquiv rows acc.1.1 (Opt.Inline.applyBack acc.1.2)) :
+    RowsPassEquiv rows (Opt.Inline.tryModLinearWire twoTermMap j acc w).1.1
+      (Opt.Inline.applyBack (Opt.Inline.tryModLinearWire twoTermMap j acc w).1.2) := by
+  obtain ⟨st', changed⟩ := acc
+  unfold Opt.Inline.tryModLinearWire
+  dsimp only at hacc ⊢
+  cases st'.1.1.rows[j]? with
+  | none => exact hacc
+  | some qj =>
+    cases twoTermMap[w]? with
+    | none => exact hacc
+    | some entry =>
+      rcases entry with ⟨r, L_w, invCw⟩
+      dsimp only
+      split
+      · exact hacc
+      · split
+        · exact hacc
+        · split
+          · exact hacc
+          · split
+            · exact stepModLinearRewrite_equiv hacc j r _ _
+            · exact hacc
+
+/-- `simplifyImpliedZeroRowStep` preserves `RowsPassEquiv`. -/
+private theorem simplifyImpliedZeroRowStep_equiv [Fact p.Prime] {rows : Opt.Rows p}
+    (zeroMap : Std.HashMap (List (ℕ × ℕ)) ℕ)
+    (twoTermMap : Std.HashMap ℕ (ℕ × Coefficients p × ZMod p))
+    (acc : Opt.Inline.InlineState p × Bool) (j : ℕ)
+    (hacc : RowsPassEquiv rows acc.1.1 (Opt.Inline.applyBack acc.1.2)) :
+    RowsPassEquiv rows (Opt.Inline.simplifyImpliedZeroRowStep zeroMap twoTermMap acc j).1.1
+      (Opt.Inline.applyBack (Opt.Inline.simplifyImpliedZeroRowStep zeroMap twoTermMap acc j).1.2) := by
+  obtain ⟨st', changed⟩ := acc
+  unfold Opt.Inline.simplifyImpliedZeroRowStep
+  dsimp only at hacc ⊢
+  cases st'.1.1.rows[j]? with
+  | none => exact hacc
+  | some qj =>
+    dsimp only
+    split
+    · exact hacc
+    · split
+      · exact stepZeroFactorRewrite_equiv hacc j _
+      · split
+        · exact hacc
+        · set ws := (((Opt.canonical qj.A).map (·.1) ++ (Opt.canonical qj.B).map (·.1)).filter
+            fun w ↦ w > 0 && twoTermMap.contains w).eraseDups
+          have hfold : ∀ (l : List ℕ) (a : Opt.Inline.InlineState p × Bool),
+              RowsPassEquiv rows a.1.1 (Opt.Inline.applyBack a.1.2) →
+              RowsPassEquiv rows
+                (l.foldl (Opt.Inline.tryModLinearWire twoTermMap j) a).1.1
+                (Opt.Inline.applyBack
+                  (l.foldl (Opt.Inline.tryModLinearWire twoTermMap j) a).1.2) := by
+            intro l
+            induction l with
+            | nil => intro a ha; exact ha
+            | cons w rest ih =>
+              intro a ha
+              rw [List.foldl_cons]
+              exact ih _ (tryModLinearWire_equiv twoTermMap j a w ha)
+          have hmid := hfold ws (st', changed) hacc
+          set mid := List.foldl (Opt.Inline.tryModLinearWire twoTermMap j) (st', changed) ws
+          cases mid.1.1.1.rows[j]? with
+          | none => exact hmid
+          | some qj' =>
+            dsimp only
+            split
+            · exact hmid
+            · split
+              · exact stepZeroFactorRewrite_equiv hmid j _
+              · exact hmid
+
+/-- `simplifyImpliedZeroRows` preserves `RowsPassEquiv`. -/
+private theorem simplifyImpliedZeroRows_equiv [Fact p.Prime] {rows : Opt.Rows p}
+    {st : Opt.Inline.InlineState p} (h : RowsPassEquiv rows st.1 (Opt.Inline.applyBack st.2)) :
+    RowsPassEquiv rows (Opt.Inline.simplifyImpliedZeroRows st).1.1
+      (Opt.Inline.applyBack (Opt.Inline.simplifyImpliedZeroRows st).1.2) := by
+  unfold Opt.Inline.simplifyImpliedZeroRows
+  dsimp only
+  split
+  · exact h
+  · exact foldRange_inv
+      (fun acc : Opt.Inline.InlineState p × Bool ↦
+        RowsPassEquiv rows acc.1.1 (Opt.Inline.applyBack acc.1.2)) h
+      fun j acc _ hacc ↦ simplifyImpliedZeroRowStep_equiv _ _ acc j hacc
+
+/-- `dropDeadWireStep` preserves `RowsPassEquiv`. -/
+private theorem dropDeadWireStep_equiv [Fact p.Prime] {rows : Opt.Rows p}
+    (startRows : Opt.Rows p) (useRows : Array (Array ℕ))
+    (acc : Opt.Inline.InlineState p × Array (Option ℕ) × Array Bool × Bool) (idx : ℕ)
+    (hacc : RowsPassEquiv rows acc.1.1 (Opt.Inline.applyBack acc.1.2)) :
+    RowsPassEquiv rows (Opt.Inline.dropDeadWireStep startRows useRows acc idx).1.1
+      (Opt.Inline.applyBack (Opt.Inline.dropDeadWireStep startRows useRows acc idx).1.2) := by
+  obtain ⟨st', o2c, rt, ch⟩ := acc
+  unfold Opt.Inline.dropDeadWireStep
+  dsimp only at hacc ⊢
+  set v := startRows.numWires - 1 - idx
+  by_cases hv : v ≤ startRows.numInputs
+  · rw [if_pos hv]; exact hacc
+  · rw [if_neg hv]
+    set rs := useRows[v]?.getD #[]
+    by_cases hrs : (rs.size != 1) = true
+    · rw [if_pos hrs]; exact hacc
+    · rw [if_neg hrs]
+      cases h0 : rs[0]? with
+      | none => exact hacc
+      | some d0 =>
+        dsimp only
+        by_cases hrt : rt[d0]?.getD true = true
+        · rw [if_pos hrt]; exact hacc
+        · rw [if_neg hrt]
+          cases hcur : (o2c[d0]?).join with
+          | none => exact hacc
+          | some dCur =>
+            dsimp only
+            have hfree := stepDeadFreeRow_equiv hacc dCur v
+            rcases hfr : Opt.Inline.stepDeadFreeRow st' dCur v with ⟨st1, okFree⟩
+            rw [hfr] at hfree
+            dsimp only at hfree ⊢
+            cases okFree with
+            | true => simp only [↓reduceIte]; exact hfree
+            | false =>
+              simp only [Bool.false_eq_true, ↓reduceIte]
+              have hzero := stepDeadZeroFactor_equiv hfree dCur v
+              rcases hzr : Opt.Inline.stepDeadZeroFactor st1 dCur v with ⟨st2, okZero⟩
+              rw [hzr] at hzero
+              dsimp only at hzero ⊢
+              cases okZero with
+              | true => simp only [↓reduceIte]; exact hzero
+              | false =>
+                simp only [Bool.false_eq_true, ↓reduceIte]
+                cases startRows.rows[d0]? with
+                | none => exact hzero
+                | some q1 =>
+                  dsimp only
+                  cases Opt.canonical q1.C with
+                  | nil => exact hzero
+                  | cons t0 rest1 =>
+                    cases rest1 with
+                    | nil => exact hzero
+                    | cons t1 rest2 =>
+                      cases rest2 with
+                      | cons _ _ => exact hzero
+                      | nil =>
+                        rcases t0 with ⟨w0, _⟩
+                        rcases t1 with ⟨o, _⟩
+                        dsimp only
+                        by_cases ho : (w0 == 0 && startRows.numInputs < o && o < startRows.numWires && o != v) = true
+                        · rw [if_pos ho]
+                          split
+                          · exact hzero
+                          · rename_i r20 _
+                            by_cases hrt2 : rt[r20]?.getD true = true
+                            · rw [if_pos hrt2]; exact hzero
+                            · rw [if_neg hrt2]
+                              cases (o2c[r20]?).join with
+                              | none => exact hzero
+                              | some r2Cur =>
+                                dsimp only
+                                have hiz := stepDeadIsZero_equiv hzero dCur r2Cur v o
+                                rcases hizr : Opt.Inline.stepDeadIsZero st2 dCur r2Cur v o with ⟨st3, okIz⟩
+                                rw [hizr] at hiz
+                                dsimp only at hiz ⊢
+                                cases okIz <;>
+                                  simp only [Bool.not_true, Bool.not_false, Bool.false_eq_true,
+                                    ↓reduceIte] <;>
+                                  exact hiz
+                        · rw [if_neg ho]; exact hzero
+
+/-- `dropDeadUnits` preserves `RowsPassEquiv`. -/
+private theorem dropDeadUnits_equiv [Fact p.Prime] {rows : Opt.Rows p}
+    {st : Opt.Inline.InlineState p} (h : RowsPassEquiv rows st.1 (Opt.Inline.applyBack st.2)) :
+    RowsPassEquiv rows (Opt.Inline.dropDeadUnits st).1.1
+      (Opt.Inline.applyBack (Opt.Inline.dropDeadUnits st).1.2) := by
+  unfold Opt.Inline.dropDeadUnits
+  have hgo : ∀ (fuel : ℕ) (st' : Opt.Inline.InlineState p) (any : Bool),
+      RowsPassEquiv rows st'.1 (Opt.Inline.applyBack st'.2) →
+      RowsPassEquiv rows (Opt.Inline.dropDeadUnits.go fuel st' any).1.1
+        (Opt.Inline.applyBack (Opt.Inline.dropDeadUnits.go fuel st' any).1.2) := by
+    intro fuel
+    induction fuel with
+    | zero => intro st' any hst; exact hst
+    | succ fuel ih =>
+      intro st' any hst
+      unfold Opt.Inline.dropDeadUnits.go
+      dsimp only
+      have hsweep : ∀ (useRows : Array (Array ℕ)),
+          RowsPassEquiv rows
+            (Opt.foldRange 0 (st'.1.1.numWires - (st'.1.1.numInputs + 1))
+              (st', Array.ofFn (fun i : Fin st'.1.1.rows.size ↦ some i.val),
+                Array.replicate st'.1.1.rows.size false, false)
+              (Opt.Inline.dropDeadWireStep st'.1.1 useRows)).1.1
+            (Opt.Inline.applyBack
+              (Opt.foldRange 0 (st'.1.1.numWires - (st'.1.1.numInputs + 1))
+                (st', Array.ofFn (fun i : Fin st'.1.1.rows.size ↦ some i.val),
+                  Array.replicate st'.1.1.rows.size false, false)
+                (Opt.Inline.dropDeadWireStep st'.1.1 useRows)).1.2) :=
+        fun useRows ↦ foldRange_inv
+          (fun acc : Opt.Inline.InlineState p × Array (Option ℕ) × Array Bool × Bool ↦
+            RowsPassEquiv rows acc.1.1 (Opt.Inline.applyBack acc.1.2)) hst
+          fun idx acc _ hacc ↦ dropDeadWireStep_equiv _ useRows acc idx hacc
+      split
+      · exact ih _ true (hsweep _)
+      · exact hsweep _
+  exact hgo _ st false h
 
 /-- `simplifyBoolRowStep` preserves `RowsPassEquiv`. -/
 private theorem simplifyBoolRowStep_equiv [Fact p.Prime] {rows : Opt.Rows p}
@@ -1141,7 +2333,8 @@ private theorem runRound_equiv [Fact p.Prime] {rows : Opt.Rows p}
       (Opt.Inline.applyBack (Opt.Inline.runRound st).1.2) := by
   unfold Opt.Inline.runRound
   dsimp only
-  exact inlineWiresRound_equiv (simplifyBoolRows_equiv h _) _ _ _
+  exact dropDeadUnits_equiv (inlineWiresRound_equiv
+    (simplifyBoolRows_equiv (simplifyImpliedZeroRows_equiv h) _) _ _ _)
 
 /-- `runWithLog` satisfies `RowsPassEquiv` on well-formed rows. -/
 private theorem runWithLog_equiv [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF) :

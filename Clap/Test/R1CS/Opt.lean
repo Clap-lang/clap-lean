@@ -1274,18 +1274,18 @@ example : countsOf sharedOneHotXorScanProgram compacted == (12, 15) &&
     inlineLiftsBackFast sharedOneHotXorScanProgram := by
   native_decide
 
--- Disjoint `eq` products collapse to zero and one-hot sum boolean checks drop.
+-- Disjoint `eq` products collapse to zero and dead tautological `isZero` pairs drop.
 example : countsOf disjointEqZeroProgram compacted == (5, 8) &&
-    countsOf disjointEqZeroProgram inlined == (4, 8) &&
-    (outputOf disjointEqZeroProgram #[1, 0, 0] Opt.all).map (·.1) == some 4 &&
+    countsOf disjointEqZeroProgram inlined == (0, 4) &&
+    (outputOf disjointEqZeroProgram #[1, 0, 0] Opt.all).map (·.1) == some 0 &&
     (outputOf disjointEqProdProgram #[1, 0, 0] Opt.all).isSome &&
     (outputOf disjointEqProdProgram #[2, 0, 0] Opt.all).isSome &&
     witnessError disjointEqProdProgram #[1, 1, 0] #[] Opt.all != "ok" &&
     countsOf oneHotBoolSumProgram compacted == (7, 10) &&
-    countsOf oneHotBoolSumProgram inlined == (6, 10) &&
-    (outputOf oneHotBoolSumProgram #[1, 0, 0] Opt.all).map (·.1) == some 6 &&
-    countsOf sharedOneHotBoolSumProgram inlined == (6, 10) &&
-    (outputOf sharedOneHotBoolSumProgram #[1, 0, 0] Opt.all).map (·.1) == some 6 &&
+    countsOf oneHotBoolSumProgram inlined == (0, 4) &&
+    (outputOf oneHotBoolSumProgram #[1, 0, 0] Opt.all).map (·.1) == some 0 &&
+    countsOf sharedOneHotBoolSumProgram inlined == (0, 4) &&
+    (outputOf sharedOneHotBoolSumProgram #[1, 0, 0] Opt.all).map (·.1) == some 0 &&
     [disjointEqProdProgram, disjointEqZeroProgram, oneHotBoolSumProgram,
       sharedOneHotBoolSumProgram].all fun program ↦
       sameInputsFast program inlined && inlineLiftsBackFast program := by
@@ -1470,6 +1470,91 @@ example : (compile wideShiftedQuadProgram 10 0 {}).toOption.map
     (compile wideShiftedQuadProgram 10 0 Opt.all).toOption.map
       (fun r ↦ (r.constraints.size, r.header.nWires.toNat)) == some (3, 12) &&
     (checkedWith wideShiftedQuadProgram #[1, 1, 5, 1, 0, 0, 0, 0, 0, 2] #[] Opt.all).toOption.isSome := by
+  native_decide
+
+/-! ### Implied-zero factor simplification and cascading dead-unit elimination -/
+
+/-- Implied-zero factor `(x - y)` in a shared product with nonzero `C`. -/
+def impliedZeroNonzeroCProgram : ClapM 7 Unit := do
+  let x ← input 0
+  let y ← input 1
+  let z ← input 2
+  eq0 (← x - y)
+  let s ← share (← (← x - y) * z)
+  eq0 (← s - z)
+
+/-- Input equality `x - y = 0` reducing a quadratic factor `(x - y + z) * z = x`. -/
+def modLinearInputEqProgram : ClapM 7 Unit := do
+  let x ← input 0
+  let y ← input 1
+  let z ← input 2
+  eq0 (← x - y)
+  eq0 (← (← (← (← x - y) + z) * z) - x)
+
+/-- Unread `share` and `isZero` chain collapsing completely when dead units cascade. -/
+def deadShareIsZeroChainProgram : ClapM 7 Unit := do
+  let x ← input 0
+  let y ← input 1
+  let z ← input 2
+  let s1 ← share (← x * y)
+  let o ← isZero s1
+  let _ ← share (← o * z)
+
+-- `isZeroProgram` drops its dangling inverse row and wire under `inline` with or without `unionFind`.
+example : let inlineNoUF : Passes := { inline := true, duplicates := true, freeRows := true, compact := true }
+    countsOf isZeroProgram compacted == (2, 5) &&
+    countsOf isZeroProgram inlined == (1, 4) &&
+    countsOf isZeroProgram inlineNoUF == (1, 4) &&
+    (outputOf isZeroProgram #[2, 2, 0] Opt.all).map (fun (r, w, _, _) ↦ (r, w)) == some (1, 4) &&
+    sameInputs isZeroProgram inlined &&
+    sameInputs isZeroProgram inlineNoUF &&
+    inlineLiftsBack isZeroProgram := by
+  native_decide
+
+-- Implied-zero factor with nonzero `C` collapses the quadratic row to `z = 0`.
+example : let inlineNoUF : Passes := { inline := true, duplicates := true, freeRows := true, compact := true }
+    let rInl := rowsWith impliedZeroNonzeroCProgram inlined
+    let rNoUF := rowsWith impliedZeroNonzeroCProgram inlineNoUF
+    countsOf impliedZeroNonzeroCProgram inlined == (2, 4) &&
+    countsOf impliedZeroNonzeroCProgram inlineNoUF == (2, 4) &&
+    rInl.rows.all (fun q ↦ (Opt.linearForm? q.A q.B q.C).isSome) &&
+    rNoUF.rows.all (fun q ↦ (Opt.linearForm? q.A q.B q.C).isSome) &&
+    (outputOf impliedZeroNonzeroCProgram #[3, 3, 0] Opt.all).map (fun (r, w, _, _) ↦ (r, w)) ==
+      some (2, 4) &&
+    sameInputs impliedZeroNonzeroCProgram inlined &&
+    sameInputs impliedZeroNonzeroCProgram inlineNoUF &&
+    inlineLiftsBack impliedZeroNonzeroCProgram := by
+  native_decide
+
+-- Modulo-linear factor reduction simplifies `(x - y + z) * z = x` to `z * z = x`.
+example : let inlineNoUF : Passes := { inline := true, duplicates := true, freeRows := true, compact := true }
+    let termsOf (passes : Passes) :=
+      (rowsWith modLinearInputEqProgram passes).rows.foldl (fun acc q ↦ acc + Poly4.rowTerms q) 0
+    countsOf modLinearInputEqProgram compacted == (2, 4) &&
+    countsOf modLinearInputEqProgram inlined == (2, 4) &&
+    countsOf modLinearInputEqProgram inlineNoUF == (2, 4) &&
+    termsOf inlined < termsOf compacted &&
+    termsOf inlineNoUF < termsOf compacted &&
+    (outputOf modLinearInputEqProgram #[4, 4, 2] Opt.all).map (fun (r, w, _, _) ↦ (r, w)) ==
+      some (2, 4) &&
+    sameInputs modLinearInputEqProgram inlined &&
+    sameInputs modLinearInputEqProgram inlineNoUF &&
+    inlineLiftsBack modLinearInputEqProgram := by
+  native_decide
+
+-- Dead `isZero` pairs and cascading `share` chains collapse under `inline` while `compacted` stays intact.
+example : let inlineNoUF : Passes := { inline := true, duplicates := true, freeRows := true, compact := true }
+    rowsAfter keptProgram Opt.all == 2 &&
+    rowsAfter elimProgram Opt.all == 0 &&
+    countsOf deadShareIsZeroChainProgram compacted == (3, 7) &&
+    countsOf deadShareIsZeroChainProgram inlined == (0, 4) &&
+    countsOf deadShareIsZeroChainProgram inlineNoUF == (0, 4) &&
+    (outputOf deadShareIsZeroChainProgram #[2, 3, 4] Opt.all).map (fun (r, w, _, _) ↦ (r, w)) ==
+      some (0, 4) &&
+    [keptProgram, elimProgram, deadShareIsZeroChainProgram].all fun program ↦
+      sameInputsFast program inlined &&
+      sameInputsFast program inlineNoUF &&
+      inlineLiftsBackFast program := by
   native_decide
 
 /-! ## Selecting passes -/

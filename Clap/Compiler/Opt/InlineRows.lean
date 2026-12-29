@@ -359,8 +359,190 @@ def applyWireInline (rows : Rows p) (y d : ℕ) (P_y : Poly4 p) (cert : FactCert
               if i == d then out else out.push i
             some (Rows.select { rows with rows := updated } kept)
 
-/-- Log of committed wire inlines for witness reconstruction. -/
-abbrev InlineLog (p : ℕ) := Array (ℕ × Poly4 p)
+/-- Extract nonzero coefficient `k` on `target` and the opposite factor from `(cA, cB)`. -/
+def extractSingleWireFactor? (target : ℕ) (cA cB : Coefficients p) :
+    Option (ZMod p × Coefficients p) :=
+  match cA with
+  | [(w, k)] =>
+    if w == target && k.val != 0 then some (k, cB)
+    else match cB with
+      | [(w2, k2)] => if w2 == target && k2.val != 0 then some (k2, cA) else none
+      | _ => none
+  | _ =>
+    match cB with
+    | [(w, k)] => if w == target && k.val != 0 then some (k, cA) else none
+    | _ => none
+
+/-- Verified in-place rewrite of row `j` when linear row `r` forces a factor of `j` to zero. -/
+def applyZeroFactorRewrite (rows : Rows p) (j r : ℕ) : Option (Rows p × RowsOrigin) :=
+  if !(0 < rows.numWires && r != j) then none
+  else
+    match rows.rows[j]?, rows.rows[r]? with
+    | some qj, some qr =>
+      match Opt.linearForm? (Opt.canonical qr.A) (Opt.canonical qr.B) qr.C with
+      | none => none
+      | some Lr =>
+        let Lc := Opt.canonical Lr
+        if Lc.isEmpty then none
+        else
+          let kLm := Opt.key (Opt.monic Lc).1
+          let hitA := Opt.key (Opt.monic (Opt.canonical qj.A)).1 == kLm
+          let hitB := Opt.key (Opt.monic (Opt.canonical qj.B)).1 == kLm
+          let cCan := Opt.canonical qj.C
+          if (hitA || hitB) && Poly4.isCanonicalOver rows.numWires cCan then
+            let q' : NormalQuadratic p := ⟨cCan, [(0, 1)], []⟩
+            some ({ rows with rows := rows.rows.setIfInBounds j q' }, .id)
+          else none
+    | _, _ => none
+
+/-- Verified in-place rewrite of row `j` modulo linear row `r` with linear multiplier `M`. -/
+def applyModLinearRewrite (rows : Rows p) (j r : ℕ) (M : Poly4 p) (q' : NormalQuadratic p) :
+    Option (Rows p × RowsOrigin) :=
+  if r == j then none
+  else
+    match rows.rows[j]?, rows.rows[r]? with
+    | some qj, some qr =>
+      match Opt.linearForm? (Opt.canonical qr.A) (Opt.canonical qr.B) qr.C with
+      | none => none
+      | some Lr =>
+        let fr := Poly4.ofCoeffs (Opt.canonical Lr)
+        if !fr.isEmpty && Poly4.maxDeg M ≤ 1 &&
+            Poly4.isCanonicalOver rows.numWires q'.A &&
+            Poly4.isCanonicalOver rows.numWires q'.B &&
+            Poly4.isCanonicalOver rows.numWires q'.C &&
+            (Poly4.sub (Poly4.ofQuadratic q')
+              (Poly4.sub (Poly4.ofQuadratic qj) (Poly4.mulRaw M fr))).isEmpty then
+          some ({ rows with rows := rows.rows.setIfInBounds j q' }, .id)
+        else none
+    | _, _ => none
+
+/-- Verified drop of row `d` when single-use wire `v` multiplies a factor with zero `C`. -/
+def applyDeadZeroFactor (rows : Rows p) (d v : ℕ) : Option (Rows p × RowsOrigin) :=
+  if !(rows.numInputs < v && v < rows.numWires) then none
+  else
+    match rows.rows[d]? with
+    | none => none
+    | some qd =>
+      if !Opt.isZeroForm (Opt.canonical qd.C) then none
+      else
+        match extractSingleWireFactor? v (Opt.canonical qd.A) (Opt.canonical qd.B) with
+        | none => none
+        | some (_, E) =>
+          if E.any (·.1 == v) then none
+          else
+            let m := rows.rows.size
+            let okUnused := foldRange 0 m true fun ok i ↦
+              if !ok || i == d then ok
+              else match rows.rows[i]? with
+                | some qi => !rowMentions v qi
+                | none => false
+            if !okUnused then none
+            else
+              let kept := foldRange 0 m (.emptyWithCapacity (m - 1)) fun out i ↦
+                if i == d then out else out.push i
+              some (Rows.select rows kept)
+
+/-- Verified drop of row `d` when single-use wire `v` appears only in its linear part. -/
+def applyDeadFreeRow (rows : Rows p) (d v : ℕ) :
+    Option ((Rows p × RowsOrigin) × NormalQuadratic p) :=
+  if !(rows.numInputs < v && v < rows.numWires) then none
+  else
+    match rows.rows[d]? with
+    | none => none
+    | some qd =>
+      let cA := Opt.canonical qd.A
+      let cB := Opt.canonical qd.B
+      let okFree :=
+        match Opt.linearForm? cA cB qd.C with
+        | some L => (Opt.canonical L).any fun (i, c) ↦ i == v && c.val != 0
+        | none =>
+          (Opt.canonical qd.C).any (fun (i, c) ↦ i == v && c.val != 0) &&
+          !(cA.any (·.1 == v)) && !(cB.any (·.1 == v))
+      if !okFree then none
+      else
+        let m := rows.rows.size
+        let okUnused := foldRange 0 m true fun ok i ↦
+          if !ok || i == d then ok
+          else match rows.rows[i]? with
+            | some qi => !rowMentions v qi
+            | none => false
+        if !okUnused then none
+        else
+          let kept := foldRange 0 m (.emptyWithCapacity (m - 1)) fun out i ↦
+            if i == d then out else out.push i
+          some (Rows.select rows kept, qd)
+
+/-- One logged witness reconstruction step for a dropped row or pair of rows. -/
+inductive BackStep (p : ℕ) where
+  | wirePoly (wire : ℕ) (rhs : Poly4 p)
+  | freeRow (wire : ℕ) (row : NormalQuadratic p)
+  | zeroWire (wire : ℕ)
+  | deadIsZero (inv flag : ℕ) (expr : Coefficients p) (kInv kFlag : ZMod p)
+
+/-- Reconstruct wire values for one logged elimination step. -/
+def BackStep.apply (step : BackStep p) (w : ℕ → ZMod p) : ℕ → ZMod p :=
+  let _ : Mul (ZMod p) := inferInstance
+  let _ : Sub (ZMod p) := inferInstance
+  let _ : Neg (ZMod p) := inferInstance
+  match step with
+  | .wirePoly y P => Function.update w y (Poly4.eval w P)
+  | .freeRow v q =>
+    let valAt (x : ZMod p) : ZMod p :=
+      let w' := Function.update w v x
+      evalCoeffs w' q.A * evalCoeffs w' q.B - evalCoeffs w' q.C
+    let f0 := valAt 0
+    Function.update w v (f0 * Opt.inv (f0 - valAt 1))
+  | .zeroWire v => Function.update w v 0
+  | .deadIsZero inv o E k₁ k₂ =>
+    let e := evalCoeffs w E
+    if e.val == 0 then Function.update (Function.update w o 1) inv 0
+    else Function.update (Function.update w o 0) inv ((-k₂) * Opt.inv (k₁ * e))
+
+/-- Verified drop of an unused `isZero` row pair `(r₁, r₂)` on wires `(inv, o)`. -/
+def applyDeadIsZero (rows : Rows p) (r₁ r₂ inv o : ℕ) :
+    Option ((Rows p × RowsOrigin) × BackStep p) :=
+  let _ : Add (ZMod p) := inferInstance
+  let _ : Mul (ZMod p) := inferInstance
+  if !(r₁ != r₂ && rows.numInputs < inv && inv < rows.numWires &&
+      rows.numInputs < o && o < rows.numWires && inv != o) then none
+  else
+    match rows.rows[r₁]?, rows.rows[r₂]? with
+    | some q₁, some q₂ =>
+      if !Opt.isZeroForm (Opt.canonical q₂.C) then none
+      else
+        match extractSingleWireFactor? o (Opt.canonical q₂.A) (Opt.canonical q₂.B),
+              extractSingleWireFactor? inv (Opt.canonical q₁.A) (Opt.canonical q₁.B) with
+        | some (_, E), some (k₁, E₁) =>
+          if E.isEmpty ||
+              E.any (fun (u, _) ↦ u == inv || u == o) ||
+              E₁.any (fun (u, _) ↦ u == inv || u == o) then none
+          else
+            let (Em, uE) := Opt.monic E
+            let (E₁m, uE₁) := Opt.monic E₁
+            if !(uE.val != 0 && uE₁.val != 0 && Opt.key E₁m == Opt.key Em) then none
+            else
+              match Opt.canonical q₁.C with
+              | [(w0, c0), (wo, k₂)] =>
+                if !(w0 == 0 && wo == o && k₂.val != 0 && (c0 + k₂).val == 0) then none
+                else
+                  let m := rows.rows.size
+                  let okUnused := foldRange 0 m true fun ok i ↦
+                    if !ok || i == r₁ || i == r₂ then ok
+                    else match rows.rows[i]? with
+                      | some qi => !rowMentions inv qi && !rowMentions o qi
+                      | none => false
+                  if !okUnused then none
+                  else
+                    let kept := foldRange 0 m (.emptyWithCapacity (m - 2)) fun out i ↦
+                      if i == r₁ || i == r₂ then out else out.push i
+                    let k₁Eff := k₁ * uE * Opt.inv uE₁
+                    some (Rows.select rows kept, .deadIsZero inv o E k₁Eff k₂)
+              | _ => none
+        | _, _ => none
+    | _, _ => none
+
+/-- Log of committed witness reconstruction steps. -/
+abbrev InlineLog (p : ℕ) := Array (BackStep p)
 
 /-- Running state of the post-lowering inline pass. -/
 abbrev InlineState (p : ℕ) := (Rows p × RowsOrigin) × InlineLog p
@@ -373,20 +555,88 @@ def stepRowRewrite (st : InlineState p) (j : ℕ) (cert : FactCert p) (q' : Norm
   | some (next, origStep) => (((next, orig.andThen origStep), log), true)
   | none => (((cur, orig), log), false)
 
-/-- Apply a verified wire inline to `st`, logging `(y, P_y)` on commit. -/
+/-- Apply a verified zero-factor rewrite to `st`, reporting whether it committed. -/
+def stepZeroFactorRewrite (st : InlineState p) (j r : ℕ) : InlineState p × Bool :=
+  let ((cur, orig), log) := st
+  match applyZeroFactorRewrite cur j r with
+  | some (next, origStep) => (((next, orig.andThen origStep), log), true)
+  | none => (((cur, orig), log), false)
+
+/-- Apply a verified modulo-linear rewrite to `st`, reporting whether it committed. -/
+def stepModLinearRewrite (st : InlineState p) (j r : ℕ) (M : Poly4 p) (q' : NormalQuadratic p) :
+    InlineState p × Bool :=
+  let ((cur, orig), log) := st
+  match applyModLinearRewrite cur j r M q' with
+  | some (next, origStep) => (((next, orig.andThen origStep), log), true)
+  | none => (((cur, orig), log), false)
+
+/-- Apply a verified wire inline to `st`, logging `.wirePoly y P_y` on commit. -/
 def stepWireInline (st : InlineState p) (y d : ℕ) (P_y : Poly4 p) (cert : FactCert p)
     (repls : Array (ℕ × NormalQuadratic p)) : InlineState p × Bool :=
   let ((cur, orig), log) := st
   match applyWireInline cur y d P_y cert repls with
-  | some (next, origStep) => (((next, orig.andThen origStep), log.push (y, P_y)), true)
+  | some (next, origStep) => (((next, orig.andThen origStep), log.push (.wirePoly y P_y)), true)
   | none => (((cur, orig), log), false)
 
-/-- Replay logged wire definitions in reverse order to reconstruct a witness. -/
-def applyBack (log : InlineLog p) (w : ℕ → ZMod p) : ℕ → ZMod p :=
-  foldRange 0 log.size w fun cur k ↦
+/-- Apply a verified dead zero-factor row drop to `st`, logging `.zeroWire v` on commit. -/
+def stepDeadZeroFactor (st : InlineState p) (d v : ℕ) : InlineState p × Bool :=
+  let ((cur, orig), log) := st
+  match applyDeadZeroFactor cur d v with
+  | some (next, origStep) => (((next, orig.andThen origStep), log.push (.zeroWire v)), true)
+  | none => (((cur, orig), log), false)
+
+/-- Apply a verified dead affine row drop to `st`, logging `.freeRow v qd` on commit. -/
+def stepDeadFreeRow (st : InlineState p) (d v : ℕ) : InlineState p × Bool :=
+  let ((cur, orig), log) := st
+  match applyDeadFreeRow cur d v with
+  | some ((next, origStep), qd) => (((next, orig.andThen origStep), log.push (.freeRow v qd)), true)
+  | none => (((cur, orig), log), false)
+
+/-- Apply a verified dead `isZero` pair drop to `st`, logging its reconstruction step on commit. -/
+def stepDeadIsZero (st : InlineState p) (r₁ r₂ inv o : ℕ) : InlineState p × Bool :=
+  let ((cur, orig), log) := st
+  match applyDeadIsZero cur r₁ r₂ inv o with
+  | some ((next, origStep), step) => (((next, orig.andThen origStep), log.push step), true)
+  | none => (((cur, orig), log), false)
+
+/-- Look up wire `i` in `overrides`, falling back to `w i`. -/
+def lookupOverride (overrides : List (ℕ × ZMod p)) (w : ℕ → ZMod p) (i : ℕ) : ZMod p :=
+  match overrides.find? (·.1 == i) with
+  | some (_, val) => val
+  | none => w i
+
+/-- Prepend wire updates for `step` onto `overrides` evaluated on the current assignment. -/
+def BackStep.stepOverrides (step : BackStep p) (w : ℕ → ZMod p)
+    (overrides : List (ℕ × ZMod p)) : List (ℕ × ZMod p) :=
+  let _ : Mul (ZMod p) := inferInstance
+  let _ : Sub (ZMod p) := inferInstance
+  let _ : Neg (ZMod p) := inferInstance
+  let cur := lookupOverride overrides w
+  match step with
+  | .wirePoly y P => (y, Poly4.eval cur P) :: overrides
+  | .freeRow v q =>
+    let w0 := lookupOverride ((v, 0) :: overrides) w
+    let f0 := evalCoeffs w0 q.A * evalCoeffs w0 q.B - evalCoeffs w0 q.C
+    let w1 := lookupOverride ((v, 1) :: overrides) w
+    let f1 := evalCoeffs w1 q.A * evalCoeffs w1 q.B - evalCoeffs w1 q.C
+    (v, f0 * Opt.inv (f0 - f1)) :: overrides
+  | .zeroWire v => (v, 0) :: overrides
+  | .deadIsZero inv o E k₁ k₂ =>
+    let e := evalCoeffs cur E
+    if e.val == 0 then (inv, 0) :: (o, 1) :: overrides
+    else (inv, (-k₂) * Opt.inv (k₁ * e)) :: (o, 0) :: overrides
+
+/-- Accumulate reversed log wire overrides in a strict list accumulator. -/
+def evalOverrides (log : InlineLog p) (w : ℕ → ZMod p) : List (ℕ × ZMod p) :=
+  foldRange 0 log.size [] fun ov k ↦
     match log[log.size - 1 - k]? with
-    | some (y, P) => Function.update cur y (Poly4.eval cur P)
-    | none => cur
+    | some step => step.stepOverrides w ov
+    | none => ov
+
+/-- Replay logged elimination steps in reverse order to reconstruct a witness. -/
+@[inline] def applyBack (log : InlineLog p) (w : ℕ → ZMod p) : ℕ → ZMod p :=
+  let ov := evalOverrides log w
+  fun i ↦ lookupOverride ov w i
 
 /-! ## Heuristic driver -/
 
@@ -1044,15 +1294,229 @@ def inlineWiresRound (st : InlineState p) (idx : FactIndex p)
     sorted.foldl (inlineCandStep idx useRows) (st, origToCur, rowTouched, false)
   (st, changed)
 
-/-- Run one full round of fact discovery, row simplification and wire inlining. -/
+/-- Coefficient of wire `w` in linear form `a`, or zero when absent. -/
+private def coeffOfWire (a : Coefficients p) (w : ℕ) : ZMod p :=
+  match a.find? (·.1 == w) with
+  | some (_, c) => c
+  | none => 0
+
+/-- Last term of a linear form, which carries the largest wire index when canonical. -/
+private def lastTerm? : Coefficients p → Option (ℕ × ZMod p)
+  | [] => none
+  | [t] => some t
+  | _ :: rest => lastTerm? rest
+
+/-- Reduce quadratic row `j` modulo the two-term linear equation for wire `w` when smaller. -/
+def tryModLinearWire (twoTermMap : Std.HashMap ℕ (ℕ × Coefficients p × ZMod p)) (j : ℕ)
+    (acc : InlineState p × Bool) (w : ℕ) : InlineState p × Bool :=
+  let (st, changed) := acc
+  let cur := st.1.1
+  match cur.rows[j]?, twoTermMap[w]? with
+  | some qj, some (r, L_w, invCw) =>
+    let cA := Opt.canonical qj.A
+    let cB := Opt.canonical qj.B
+    if (Opt.linearForm? cA cB qj.C).isSome || qj.A.length * qj.B.length > maxPoly4Terms then
+      (st, changed)
+    else
+      let α := coeffOfWire cA w
+      let β := coeffOfWire cB w
+      if α.val == 0 && β.val == 0 then (st, changed)
+      else
+        let _ : Mul (ZMod p) := inferInstance
+        let _ : Neg (ZMod p) := inferInstance
+        let A' := if α.val == 0 then cA else Opt.canonical (cA ++ Opt.scaled (-α) L_w)
+        let B' := if β.val == 0 then cB else Opt.canonical (cB ++ Opt.scaled (-β) L_w)
+        let cC := Opt.canonical qj.C
+        let mA := if α.val == 0 then [] else Poly4.scale (α * invCw) (Poly4.ofCoeffs cB)
+        let mB := if β.val == 0 then [] else Poly4.scale (β * invCw) (Poly4.ofCoeffs A')
+        let M := Poly4.add mA mB
+        let f' := Poly4.sub (Poly4.mulRaw (Poly4.ofCoeffs A') (Poly4.ofCoeffs B'))
+          (Poly4.ofCoeffs cC)
+        match Poly4.toRow? cur.numWires f' with
+        | none => (st, changed)
+        | some q' =>
+          let becameLin :=
+            (Opt.linearForm? (Opt.canonical q'.A) (Opt.canonical q'.B) q'.C).isSome
+          if becameLin || Poly4.rowTerms q' < Poly4.rowTerms qj then
+            let (st, ok) := stepModLinearRewrite st j r M q'
+            (st, changed || ok)
+          else (st, changed)
+  | _, _ => (st, changed)
+
+/-- Simplify quadratic row `j` using indexed implied-zero and two-term linear rows. -/
+def simplifyImpliedZeroRowStep (zeroMap : Std.HashMap (List (ℕ × ℕ)) ℕ)
+    (twoTermMap : Std.HashMap ℕ (ℕ × Coefficients p × ZMod p))
+    (acc : InlineState p × Bool) (j : ℕ) : InlineState p × Bool :=
+  let (st, changed) := acc
+  match st.1.1.rows[j]? with
+  | none => (st, changed)
+  | some qj =>
+    let cA := Opt.canonical qj.A
+    let cB := Opt.canonical qj.B
+    if (Opt.linearForm? cA cB qj.C).isSome then (st, changed)
+    else
+      let hit? :=
+        zeroMap[Opt.key (Opt.monic cA).1]? <|> zeroMap[Opt.key (Opt.monic cB).1]?
+      match hit? with
+      | some r =>
+        let (st, ok) := stepZeroFactorRewrite st j r
+        (st, changed || ok)
+      | none =>
+        if twoTermMap.isEmpty || qj.A.length * qj.B.length > maxPoly4Terms then (st, changed)
+        else
+          let ws :=
+            ((cA.map (·.1) ++ cB.map (·.1)).filter fun w ↦
+              w > 0 && twoTermMap.contains w).eraseDups
+          let (st, changed) := ws.foldl (tryModLinearWire twoTermMap j) (st, changed)
+          match st.1.1.rows[j]? with
+          | none => (st, changed)
+          | some qj' =>
+            let cA' := Opt.canonical qj'.A
+            let cB' := Opt.canonical qj'.B
+            if (Opt.linearForm? cA' cB' qj'.C).isSome then (st, changed)
+            else
+              match zeroMap[Opt.key (Opt.monic cA').1]? <|>
+                    zeroMap[Opt.key (Opt.monic cB').1]? with
+              | some r =>
+                let (st, ok) := stepZeroFactorRewrite st j r
+                (st, changed || ok)
+              | none => (st, changed)
+
+/-- Simplify quadratic rows whose factors vanish or reduce modulo alive linear rows. -/
+def simplifyImpliedZeroRows (st : InlineState p) : InlineState p × Bool :=
+  let cur := st.1.1
+  let (zeroMap, twoTermMap) :=
+    foldIdx cur.rows
+      ((Std.HashMap.emptyWithCapacity 16 : Std.HashMap (List (ℕ × ℕ)) ℕ),
+        (Std.HashMap.emptyWithCapacity 16 : Std.HashMap ℕ (ℕ × Coefficients p × ZMod p)))
+      fun (zm, tm) qr r ↦
+        match Opt.linearForm? (Opt.canonical qr.A) (Opt.canonical qr.B) qr.C with
+        | none => (zm, tm)
+        | some Lr =>
+          let Lc := Opt.canonical Lr
+          if Lc.isEmpty then (zm, tm)
+          else
+            let kL := Opt.key (Opt.monic Lc).1
+            let zm := if zm.contains kL then zm else zm.insert kL r
+            let tm :=
+              if Lc.length ≤ 2 then
+                match lastTerm? Lc with
+                | some (w, cw) =>
+                  if w > 0 && cw.val != 0 && !tm.contains w then
+                    let invCw := Opt.inv cw
+                    tm.insert w (r, Opt.scaled invCw Lc, invCw)
+                  else tm
+                | none => tm
+              else tm
+            (zm, tm)
+  if zeroMap.isEmpty then (st, false)
+  else foldRange 0 cur.rows.size (st, false) (simplifyImpliedZeroRowStep zeroMap twoTermMap)
+
+/-- Drop one dead unit anchored on an auxiliary wire during a cleanup sweep. -/
+def dropDeadWireStep (startRows : Rows p) (useRows : Array (Array ℕ))
+    (acc : InlineState p × Array (Option ℕ) × Array Bool × Bool) (idx : ℕ) :
+    InlineState p × Array (Option ℕ) × Array Bool × Bool :=
+  let (st, origToCur, rowTaken, changed) := acc
+  let v := startRows.numWires - 1 - idx
+  if v ≤ startRows.numInputs then (st, origToCur, rowTaken, changed)
+  else
+    let rs := useRows[v]?.getD #[]
+    if rs.size != 1 then (st, origToCur, rowTaken, changed)
+    else
+      match rs[0]? with
+      | none => (st, origToCur, rowTaken, changed)
+      | some d0 =>
+        if rowTaken[d0]?.getD true then (st, origToCur, rowTaken, changed)
+        else
+          match origToCur[d0]?.join with
+          | none => (st, origToCur, rowTaken, changed)
+          | some dCur =>
+            let (st, okFree) := stepDeadFreeRow st dCur v
+            if okFree then
+              let rowTaken := rowTaken.setIfInBounds d0 true
+              let origToCur := mapLoop origToCur fun opt ↦
+                match opt with
+                | none => none
+                | some r => if r == dCur then none else if r < dCur then some r else some (r - 1)
+              (st, origToCur, rowTaken, true)
+            else
+              let (st, okZero) := stepDeadZeroFactor st dCur v
+              if okZero then
+                let rowTaken := rowTaken.setIfInBounds d0 true
+                let origToCur := mapLoop origToCur fun opt ↦
+                  match opt with
+                  | none => none
+                  | some r => if r == dCur then none else if r < dCur then some r else some (r - 1)
+                (st, origToCur, rowTaken, true)
+              else
+                match startRows.rows[d0]? with
+                | none => (st, origToCur, rowTaken, changed)
+                | some q1 =>
+                  match Opt.canonical q1.C with
+                  | [(w0, _), (o, _)] =>
+                    if w0 == 0 && startRows.numInputs < o && o < startRows.numWires && o != v then
+                      let oRows := useRows[o]?.getD #[]
+                      let r20? : Option ℕ :=
+                        if oRows.size == 2 then
+                          match oRows[0]?, oRows[1]? with
+                          | some a, some b =>
+                            if a == d0 then some b else if b == d0 then some a else none
+                          | _, _ => none
+                        else none
+                      match r20? with
+                      | none => (st, origToCur, rowTaken, changed)
+                      | some r20 =>
+                        if rowTaken[r20]?.getD true then (st, origToCur, rowTaken, changed)
+                        else
+                          match origToCur[r20]?.join with
+                          | none => (st, origToCur, rowTaken, changed)
+                          | some r2Cur =>
+                            let (st, okIz) := stepDeadIsZero st dCur r2Cur v o
+                            if !okIz then (st, origToCur, rowTaken, changed)
+                            else
+                              let rowTaken :=
+                                (rowTaken.setIfInBounds d0 true).setIfInBounds r20 true
+                              let origToCur := mapLoop origToCur fun opt ↦
+                                match opt with
+                                | none => none
+                                | some r =>
+                                  if r == dCur || r == r2Cur then none
+                                  else
+                                    let s1 := if r > dCur then 1 else 0
+                                    let s2 := if r > r2Cur then 1 else 0
+                                    some (r - s1 - s2)
+                              (st, origToCur, rowTaken, true)
+                    else (st, origToCur, rowTaken, changed)
+                  | _ => (st, origToCur, rowTaken, changed)
+
+/-- Drop dead affine rows, zero-factor rows and unused `isZero` pairs in cascade. -/
+def dropDeadUnits (st : InlineState p) : InlineState p × Bool :=
+  go (st.1.1.rows.size + 1) st false
+where
+  go : ℕ → InlineState p → Bool → InlineState p × Bool
+    | 0, st, anyChanged => (st, anyChanged)
+    | fuel + 1, st, anyChanged =>
+      let startRows := st.1.1
+      let m := startRows.rows.size
+      let (useRows, _) := buildWireStats startRows
+      let origToCur : Array (Option ℕ) := Array.ofFn fun i : Fin m ↦ some i.val
+      let rowTaken : Array Bool := Array.replicate m false
+      let nAux := startRows.numWires - (startRows.numInputs + 1)
+      let (st, _, _, sweepChanged) :=
+        foldRange 0 nAux (st, origToCur, rowTaken, false) (dropDeadWireStep startRows useRows)
+      if sweepChanged then go fuel st true else (st, anyChanged)
+
+/-- Run one full round of implied-zero simplification, fact reduction, wire inlining and dead-unit cleanup. -/
 def runRound (st : InlineState p) : InlineState p × Bool :=
+  let (st, c0) := simplifyImpliedZeroRows st
   let (useRows, mulUses) := buildWireStats st.1.1
   let idx := discoverFacts st.1.1 useRows
   let (st, c1) := simplifyBoolRows st idx
   let (useRows, mulUses) := if c1 then buildWireStats st.1.1 else (useRows, mulUses)
   let idx := if c1 then discoverFacts st.1.1 useRows else idx
   let (st, c2) := inlineWiresRound st idx useRows mulUses
-  (st, c1 || c2)
+  let (st, c3) := dropDeadUnits st
+  (st, c0 || c1 || c2 || c3)
 
 /-- Run up to `rounds` post-lowering inline rounds, returning rows, origin and inline log. -/
 def runWithLog (rows : Rows p) : InlineState p :=

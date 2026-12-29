@@ -60,9 +60,10 @@ example : passSets.all fun passes ↦ [survivors sharedProgram #[2, 3, 4] #[] pa
     survivors productProgram #[2, 3, 6] #[] passes].all (· == []) := by
   native_decide
 
--- isZero of 0 leaves its inverse, wire 4, free.
-example : passSets.all fun passes ↦ survivors isZeroProgram #[2, 2, 0] #[] passes ==
-    [(4, 6), (4, 5), (4, 4), (4, 3), (4, 2), (4, 1)] := by
+-- isZero of 0 leaves its inverse, wire 4, free until inline drops the implied-zero row.
+example : survivors isZeroProgram #[2, 2, 0] #[] {} ==
+      [(4, 6), (4, 5), (4, 4), (4, 3), (4, 2), (4, 1)] &&
+    survivors isZeroProgram #[2, 2, 0] #[] Opt.all == [] := by
   native_decide
 
 -- With the passes the second bit is the form `4x + 3b₀`, so `x = 1` with `b₀ = 1` is the
