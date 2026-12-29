@@ -1,4 +1,4 @@
-import Clap.Compiler.Opt.Poly4
+import Clap.Compiler.Opt.Interval
 
 /-!
 # Post-lowering boolean and mutual-exclusion reduction and wire inlining
@@ -51,71 +51,6 @@ def inlineCap : ℕ := 16
 
 /-- Maximum post-lowering optimization rounds. -/
 def rounds : ℕ := 64
-
-/-- Fetch row `r` when it is in bounds and not marked excluded. -/
-def rowAllowed (rows : Array (NormalQuadratic p)) (excluded : Array Bool) (r : ℕ) :
-    Option (NormalQuadratic p) :=
-  if r < rows.size && !(excluded[r]?.getD false) then rows[r]? else none
-
-/-- Solve linear `A` such that `A * E = rem` for linear `E` and quadratic `rem`. -/
-private def solveLinQuot? (rem E : Poly4 p) : Option (Poly4 p) :=
-  let _ : Sub (ZMod p) := inferInstance
-  let _ : Mul (ZMod p) := inferInstance
-  match Poly4.vars E with
-  | [] =>
-    let e0 := Poly4.coeffOf [] E
-    if e0.val == 0 then none else some (Poly4.scale (Opt.inv e0) rem)
-  | u :: _ =>
-    let eu := Poly4.coeffOf [u] E
-    if eu.val == 0 then none else
-    let invEu := Opt.inv eu
-    let au := Poly4.coeffOf [u, u] rem * invEu
-    let e0 := Poly4.coeffOf [] E
-    let a0 := (Poly4.coeffOf [u] rem - au * e0) * invEu
-    let rVars := Poly4.vars rem
-    let varTerms := rVars.filterMap fun v ↦
-      let av :=
-        if v == u then au
-        else
-          let key := if v ≤ u then [v, u] else [u, v]
-          (Poly4.coeffOf key rem - au * Poly4.coeffOf [v] E) * invEu
-      if av.val == 0 then none else some ([v], av)
-    let allTerms := if a0.val == 0 then varTerms else ([], a0) :: varTerms
-    some (Poly4.canonical allTerms)
-
-/-- Extract candidate `(A, E, k₁, k₂)` witnessing that `q1` and `q2` force `o` boolean. -/
-def extractIsZeroWitness (q1 q2 : NormalQuadratic p) (o : ℕ) :
-    Option (Poly4 p × Poly4 p × ZMod p × ZMod p) :=
-  let (E?, k2) : Option (Poly4 p) × ZMod p :=
-    if q2.C.isEmpty then
-      match q2.A, q2.B with
-      | [(w, c)], b => if w == o && c.val != 0 then (some (Poly4.ofCoeffs b), c) else (none, 0)
-      | a, [(w, c)] => if w == o && c.val != 0 then (some (Poly4.ofCoeffs a), c) else (none, 0)
-      | _, _ => (none, 0)
-    else (none, 0)
-  let (E?, k2) :=
-    match E? with
-    | some E => (some E, k2)
-    | none =>
-      if q2.A.length * q2.B.length > maxPoly4Terms then (none, 0)
-      else
-        let f2 := Poly4.ofQuadratic q2
-        if !f2.isEmpty && f2.all (fun (m, _) ↦ m.contains o) then
-          (some (Poly4.canonical (f2.map fun (m, c) ↦ (m.erase o, c))), 1)
-        else (none, 0)
-  match E? with
-  | none => none
-  | some E =>
-    if q1.A.length * q1.B.length > maxPoly4Terms then none
-    else
-      let f1 := Poly4.ofQuadratic q1
-      let k1 := -(Poly4.coeffOf [o] f1)
-      if k1.val == 0 then none
-      else
-        let rem := Poly4.sub f1 (Poly4.scale k1 (Poly4.sub (Poly4.const 1) (Poly4.var o)))
-        match solveLinQuot? rem E with
-        | some A => some (A, E, k1, k2)
-        | none => none
 
 /-- Extract normalized offset factor `(E_norm, δ, k)` for `o` dividing row `q`. -/
 def extractOffsetFactor (q : NormalQuadratic p) (o : ℕ) :
@@ -472,12 +407,20 @@ def applyDeadFreeRow (rows : Rows p) (d v : ℕ) :
             if i == d then out else out.push i
           some (Rows.select rows kept, qd)
 
+/-- Update witness wire values for reconstructed binary decomposition bit slots. -/
+def applyBitSlots (v : ℕ) (w : ℕ → ZMod p) : List (ℕ × ℕ) → (ℕ → ZMod p)
+  | [] => w
+  | (wire, t) :: rest =>
+    Function.update (applyBitSlots v w rest) wire (((v / 2 ^ t % 2 : ℕ)) : ZMod p)
+
 /-- One logged witness reconstruction step for a dropped row or pair of rows. -/
 inductive BackStep (p : ℕ) where
   | wirePoly (wire : ℕ) (rhs : Poly4 p)
   | freeRow (wire : ℕ) (row : NormalQuadratic p)
   | zeroWire (wire : ℕ)
   | deadIsZero (inv flag : ℕ) (expr : Coefficients p) (kInv kFlag : ZMod p)
+  | nonzeroInv (inv : ℕ) (expr rhs : Coefficients p) (kInv : ZMod p)
+  | deadNum2bits (bitSlots : Array (ℕ × ℕ)) (expr : Coefficients p)
 
 /-- Reconstruct wire values for one logged elimination step. -/
 def BackStep.apply (step : BackStep p) (w : ℕ → ZMod p) : ℕ → ZMod p :=
@@ -497,6 +440,10 @@ def BackStep.apply (step : BackStep p) (w : ℕ → ZMod p) : ℕ → ZMod p :=
     let e := evalCoeffs w E
     if e.val == 0 then Function.update (Function.update w o 1) inv 0
     else Function.update (Function.update w o 0) inv ((-k₂) * Opt.inv (k₁ * e))
+  | .nonzeroInv inv E C k₁ =>
+    Function.update w inv (evalCoeffs w C * Opt.inv (k₁ * evalCoeffs w E))
+  | .deadNum2bits bitSlots E =>
+    applyBitSlots (evalCoeffs w E).val w bitSlots.toList
 
 /-- Verified drop of an unused `isZero` row pair `(r₁, r₂)` on wires `(inv, o)`. -/
 def applyDeadIsZero (rows : Rows p) (r₁ r₂ inv o : ℕ) :
@@ -599,11 +546,240 @@ def stepDeadIsZero (st : InlineState p) (r₁ r₂ inv o : ℕ) : InlineState p 
   | some ((next, origStep), step) => (((next, orig.andThen origStep), log.push step), true)
   | none => (((cur, orig), log), false)
 
+/-- Check whether `E` or its negation has a strictly positive verified lower bound. -/
+def hasNonzeroBound (bounds : BoundsMap) (E : Coefficients p) : Bool :=
+  let Ec := Opt.canonical E
+  let pos := match bounds[Opt.key Ec]? with | some (lo, _) => 0 < lo | none => false
+  pos || match bounds[Opt.key (Opt.negated Ec)]? with | some (lo, _) => 0 < lo | none => false
+
+/-- Check whether `D` equals some canonical digit at index at least `w'`. -/
+def hasHighDigit (D : Coefficients p) (w' : ℕ) : ℕ → List (Coefficients p) → Bool
+  | _, [] => false
+  | t, dt :: rest =>
+    (w' ≤ t && coeffsEq D (Opt.canonical dt)) || hasHighDigit D w' (t + 1) rest
+
+/-- Verified in-place strengthening of a bit-form row whose linear form vanishes. -/
+def applyBitFormZero (rows : Rows p) (j : ℕ) (D : Coefficients p) (cert : IntervalCert p)
+    (decomp? : Option (BinDecomp p × ℕ)) : Option (Rows p × RowsOrigin) :=
+  if !(0 < rows.numWires && !D.isEmpty && Poly4.isCanonicalOver rows.numWires D) then none
+  else
+    match rows.rows[j]? with
+    | none => none
+    | some qj =>
+      if !isBitFormRow qj D then none
+      else
+        let emptyExcl := Array.replicate rows.rows.size false
+        let bounds := evalIntervalCert rows.rows emptyExcl cert
+        let directZero :=
+          match bounds[Opt.key D]? with
+          | some (0, 0) => true
+          | _ => false
+        let decompZero :=
+          match decomp? with
+          | none => false
+          | some (decomp, w') =>
+            checkBinDecomp rows.rows emptyExcl bounds decomp &&
+            (match bounds[Opt.key (Opt.canonical decomp.expr)]? with
+              | some (_, hi) => hi < 2 ^ w'
+              | none => false) &&
+            hasHighDigit D w' 0 decomp.digits.toList
+        if directZero || decompZero then
+          let q' : NormalQuadratic p := ⟨D, [(0, 1)], []⟩
+          some ({ rows with rows := rows.rows.setIfInBounds j q' }, .id)
+        else none
+
+/-- Verified in-place strengthening of a zero-product row when one factor is provably nonzero. -/
+def applyNonzeroFactorZero (rows : Rows p) (j : ℕ) (cert : IntervalCert p) :
+    Option (Rows p × RowsOrigin) :=
+  if !(0 < rows.numWires) then none
+  else
+    match rows.rows[j]? with
+    | none => none
+    | some qj =>
+      if !Opt.isZeroForm (Opt.canonical qj.C) then none
+      else
+        let cA := Opt.canonical qj.A
+        let cB := Opt.canonical qj.B
+        let bounds := evalIntervalCert rows.rows (Array.replicate rows.rows.size false) cert
+        if !cA.isEmpty && Poly4.isCanonicalOver rows.numWires cA && hasNonzeroBound bounds cB then
+          some ({ rows with rows := rows.rows.setIfInBounds j ⟨cA, [(0, 1)], []⟩ }, .id)
+        else if !cB.isEmpty && Poly4.isCanonicalOver rows.numWires cB &&
+            hasNonzeroBound bounds cA then
+          some ({ rows with rows := rows.rows.setIfInBounds j ⟨cB, [(0, 1)], []⟩ }, .id)
+        else none
+
+/-- Verified drop of a single-use inverse row whose opposite factor is provably nonzero. -/
+def applyDeadNonzeroInv (rows : Rows p) (d inv : ℕ) (cert : IntervalCert p) :
+    Option ((Rows p × RowsOrigin) × BackStep p) :=
+  if !(rows.numInputs < inv && inv < rows.numWires) then none
+  else
+    match rows.rows[d]? with
+    | none => none
+    | some qd =>
+      let C := Opt.canonical qd.C
+      if C.any (·.1 == inv) then none
+      else
+        match extractSingleWireFactor? inv (Opt.canonical qd.A) (Opt.canonical qd.B) with
+        | none => none
+        | some (k₁, E) =>
+          if E.any (·.1 == inv) then none
+          else
+            let m := rows.rows.size
+            let okUnused := foldRange 0 m true fun ok i ↦
+              if !ok || i == d then ok
+              else match rows.rows[i]? with
+                | some qi => !rowMentions inv qi
+                | none => false
+            if !okUnused then none
+            else
+              let excluded := (Array.replicate m false).setIfInBounds d true
+              let bounds := evalIntervalCert rows.rows excluded cert
+              if !hasNonzeroBound bounds E then none
+              else
+                let kept := foldRange 0 m (.emptyWithCapacity (m - 1)) fun out i ↦
+                  if i == d then out else out.push i
+                some (Rows.select rows kept, .nonzeroInv inv E C k₁)
+
+/-- Build an exclusion mask from pairwise distinct in-bounds dropped row indices. -/
+def buildExcludedMask (m : ℕ) (droppedRows : Array ℕ) : Option (Array Bool) :=
+  let (ok, ex) :=
+    foldIdx droppedRows (true, Array.replicate m false) fun (ok, ex) r _ ↦
+      if !ok then (false, ex)
+      else if r < m && !(ex[r]?.getD true) then (true, ex.setIfInBounds r true)
+      else (false, ex)
+  if ok then some ex else none
+
+/-- Check that bit slots are auxiliary, pairwise distinct, in width range and absent from `exprC`. -/
+def checkBitSlots (numInputs numWires width : ℕ) (exprC : Coefficients p) (seen : List ℕ) :
+    List (ℕ × ℕ) → Bool
+  | [] => true
+  | (wire, t) :: rest =>
+    numInputs < wire && wire < numWires && t < width && !seen.contains wire &&
+    !(exprC.any (·.1 == wire)) && checkBitSlots numInputs numWires width exprC (wire :: seen) rest
+
+/-- Check that bit slots match single-wire binary digits starting at index `t`. -/
+def checkForm1Slots : ℕ → List (ℕ × ℕ) → List (Coefficients p) → Bool
+  | _, [], [] => true
+  | t, (wire, ts) :: bs, D :: ds =>
+    ts == t && coeffsEq (Opt.canonical D) [(wire, (1 : ZMod p))] && checkForm1Slots (t + 1) bs ds
+  | _, _, _ => false
+
+/-- Check Form 2 bit slots around eliminated digit `k` and return its canonical digit form. -/
+def checkForm2Slots : ℕ → ℕ → List (ℕ × ℕ) → List (Coefficients p) → Option (Coefficients p)
+  | _, _, _, [] => none
+  | t, k, bs, D :: ds =>
+    if t == k then
+      if checkForm1Slots (t + 1) bs ds then some (Opt.canonical D) else none
+    else
+      match bs with
+      | (wire, ts) :: bs' =>
+        if ts == t && coeffsEq (Opt.canonical D) [(wire, (1 : ZMod p))] then
+          checkForm2Slots (t + 1) k bs' ds
+        else none
+      | [] => none
+
+/-- Verified drop of a redundant Form 1 or Form 2 `num2bits` gate. -/
+def applyDeadNum2bits (rows : Rows p) (droppedRows : Array ℕ) (bitSlots : Array (ℕ × ℕ))
+    (decomp : BinDecomp p) (elimIdx? : Option ℕ) (cert : IntervalCert p) :
+    Option ((Rows p × RowsOrigin) × BackStep p) :=
+  let m := rows.rows.size
+  let exprC := Opt.canonical decomp.expr
+  let sumD := decompSum decomp
+  if !(2 ^ decomp.width ≤ p && decomp.digits.size == decomp.width) then none
+  else if !checkBitSlots rows.numInputs rows.numWires decomp.width exprC [] bitSlots.toList then
+    none
+  else
+    match buildExcludedMask m droppedRows with
+    | none => none
+    | some excluded =>
+      let okKept := foldRange 0 m true fun ok i ↦
+        if !ok || excluded[i]?.getD false then ok
+        else match rows.rows[i]? with
+          | some qi => !(bitSlots.toList.any fun (w, _) ↦ rowMentions w qi)
+          | none => false
+      if !okKept then none
+      else
+        let okShape : Bool :=
+          match elimIdx? with
+          | none =>
+            checkForm1Slots 0 bitSlots.toList decomp.digits.toList &&
+            foldIdx droppedRows true fun ok r _ ↦
+              if !ok then false
+              else match rows.rows[r]? with
+                | none => false
+                | some qr =>
+                  (bitSlots.toList.any fun (w, _) ↦ isBitFormRow qr [(w, (1 : ZMod p))]) ||
+                  match Opt.linearForm? (Opt.canonical qr.A) (Opt.canonical qr.B) qr.C with
+                  | some Lr =>
+                    coeffsProportional (Opt.canonical Lr) (Opt.canonical (sumD ++ Opt.negated exprC))
+                  | none => false
+          | some k =>
+            match checkForm2Slots 0 k bitSlots.toList decomp.digits.toList with
+            | none => false
+            | some Dk =>
+              k < decomp.width && coeffsEq exprC sumD &&
+              foldIdx droppedRows true fun ok r _ ↦
+                if !ok then false
+                else match rows.rows[r]? with
+                  | none => false
+                  | some qr =>
+                    (bitSlots.toList.any fun (w, _) ↦ isBitFormRow qr [(w, (1 : ZMod p))]) ||
+                    isBitFormRow qr Dk
+        if !okShape then none
+        else
+          let bounds := evalIntervalCert rows.rows excluded cert
+          match bounds[Opt.key exprC]? with
+          | some (_, hi) =>
+            if hi < 2 ^ decomp.width then
+              let kept := foldRange 0 m (.emptyWithCapacity m) fun out i ↦
+                if excluded[i]?.getD false then out else out.push i
+              some (Rows.select rows kept, .deadNum2bits bitSlots exprC)
+            else none
+          | none => none
+
+/-- Apply a verified bit-form zero strengthening to `st`, reporting whether it committed. -/
+def stepBitFormZero (st : InlineState p) (j : ℕ) (D : Coefficients p) (cert : IntervalCert p)
+    (decomp? : Option (BinDecomp p × ℕ)) : InlineState p × Bool :=
+  let ((cur, orig), log) := st
+  match applyBitFormZero cur j D cert decomp? with
+  | some (next, origStep) => (((next, orig.andThen origStep), log), true)
+  | none => (((cur, orig), log), false)
+
+/-- Apply a verified nonzero-factor strengthening to `st`, reporting whether it committed. -/
+def stepNonzeroFactorZero (st : InlineState p) (j : ℕ) (cert : IntervalCert p) :
+    InlineState p × Bool :=
+  let ((cur, orig), log) := st
+  match applyNonzeroFactorZero cur j cert with
+  | some (next, origStep) => (((next, orig.andThen origStep), log), true)
+  | none => (((cur, orig), log), false)
+
+/-- Apply a verified dead nonzero-inverse drop to `st`, logging its reconstruction step on commit. -/
+def stepDeadNonzeroInv (st : InlineState p) (d inv : ℕ) (cert : IntervalCert p) :
+    InlineState p × Bool :=
+  let ((cur, orig), log) := st
+  match applyDeadNonzeroInv cur d inv cert with
+  | some ((next, origStep), step) => (((next, orig.andThen origStep), log.push step), true)
+  | none => (((cur, orig), log), false)
+
+/-- Apply a verified dead `num2bits` drop to `st`, logging its reconstruction step on commit. -/
+def stepDeadNum2bits (st : InlineState p) (droppedRows : Array ℕ) (bitSlots : Array (ℕ × ℕ))
+    (decomp : BinDecomp p) (elimIdx? : Option ℕ) (cert : IntervalCert p) : InlineState p × Bool :=
+  let ((cur, orig), log) := st
+  match applyDeadNum2bits cur droppedRows bitSlots decomp elimIdx? cert with
+  | some ((next, origStep), step) => (((next, orig.andThen origStep), log.push step), true)
+  | none => (((cur, orig), log), false)
+
 /-- Look up wire `i` in `overrides`, falling back to `w i`. -/
 def lookupOverride (overrides : List (ℕ × ZMod p)) (w : ℕ → ZMod p) (i : ℕ) : ZMod p :=
   match overrides.find? (·.1 == i) with
   | some (_, val) => val
   | none => w i
+
+/-- Prepend reconstructed bit slot wire overrides matching `applyBitSlots`. -/
+def prependBitSlotOverrides (v : ℕ) : List (ℕ × ℕ) → List (ℕ × ZMod p) → List (ℕ × ZMod p)
+  | [], ov => ov
+  | (wire, t) :: rest, ov =>
+    (wire, (((v / 2 ^ t % 2 : ℕ)) : ZMod p)) :: prependBitSlotOverrides v rest ov
 
 /-- Prepend wire updates for `step` onto `overrides` evaluated on the current assignment. -/
 def BackStep.stepOverrides (step : BackStep p) (w : ℕ → ZMod p)
@@ -625,6 +801,10 @@ def BackStep.stepOverrides (step : BackStep p) (w : ℕ → ZMod p)
     let e := evalCoeffs cur E
     if e.val == 0 then (inv, 0) :: (o, 1) :: overrides
     else (inv, (-k₂) * Opt.inv (k₁ * e)) :: (o, 0) :: overrides
+  | .nonzeroInv inv E C k₁ =>
+    (inv, evalCoeffs cur C * Opt.inv (k₁ * evalCoeffs cur E)) :: overrides
+  | .deadNum2bits bitSlots E =>
+    prependBitSlotOverrides (evalCoeffs cur E).val bitSlots.toList overrides
 
 /-- Accumulate reversed log wire overrides in a strict list accumulator. -/
 def evalOverrides (log : InlineLog p) (w : ℕ → ZMod p) : List (ℕ × ZMod p) :=
@@ -635,8 +815,7 @@ def evalOverrides (log : InlineLog p) (w : ℕ → ZMod p) : List (ℕ × ZMod p
 
 /-- Replay logged elimination steps in reverse order to reconstruct a witness. -/
 @[inline] def applyBack (log : InlineLog p) (w : ℕ → ZMod p) : ℕ → ZMod p :=
-  let ov := evalOverrides log w
-  fun i ↦ lookupOverride ov w i
+  lookupOverride (evalOverrides log w) w
 
 /-! ## Heuristic driver -/
 
@@ -1412,6 +1591,86 @@ def simplifyImpliedZeroRows (st : InlineState p) : InlineState p × Bool :=
   if zeroMap.isEmpty then (st, false)
   else foldRange 0 cur.rows.size (st, false) (simplifyImpliedZeroRowStep zeroMap twoTermMap)
 
+/-- Narrow one binary decomposition when its expression fits in fewer than `width` bits. -/
+def narrowDecompStep (idx : IntervalIndex p) (acc : InlineState p × Bool)
+    (disc : DiscoveredDecomp p) (_ : ℕ) : InlineState p × Bool :=
+  let (st, changed) := acc
+  let dec := disc.decomp
+  match idx.evalLinearBound dec.expr with
+  | none => (st, changed)
+  | some ((_, hi), exprCert) =>
+    let w' := if hi == 0 then 0 else Nat.log2 hi + 1
+    if !(w' < dec.width && hi < 2 ^ w') then (st, changed)
+    else
+      let digitRoots := dec.digits.toList.filterMap fun d ↦ idx.keyStep[Opt.key (Opt.canonical d)]?
+      let initCert := (sliceIntervalCert idx.steps digitRoots) ++ exprCert
+      let (st, _, ch) :=
+        foldRange w' dec.width (st, initCert, changed) fun (st, cert, ch) t ↦
+          match disc.digitRows[t]?, dec.digits[t]? with
+          | some j, some dt =>
+            let Dc := Opt.canonical dt
+            let (st, ok) := stepBitFormZero st j Dc cert (some (dec, w'))
+            let cert := if ok then cert.push (.linearComb (some j) Dc []) else cert
+            (st, cert, ch || ok)
+          | _, _ => (st, cert, ch)
+      (st, ch)
+
+/-- Simplify one bit-form row when its linear form or complement is bounded to zero. -/
+def zeroBitFormStep (idx : IntervalIndex p) (acc : InlineState p × Bool)
+    (entry : ℕ × Coefficients p) (_ : ℕ) : InlineState p × Bool :=
+  let (st, changed) := acc
+  let (r, D) := entry
+  let Dc := Opt.canonical D
+  let (st, ok1) :=
+    match idx.evalLinearBound Dc with
+    | some ((0, 0), cert) => stepBitFormZero st r Dc cert none
+    | _ => (st, false)
+  if ok1 then (st, true)
+  else
+    let comp := Opt.canonical ((0, 1) :: Opt.negated Dc)
+    if comp.isEmpty then (st, changed)
+    else
+      match idx.evalLinearBound comp with
+      | some ((0, 0), cert) =>
+        let (st, ok2) := stepBitFormZero st r comp cert none
+        (st, changed || ok2)
+      | _ => (st, changed)
+
+/-- Simplify one zero-product row when either factor is provably nonzero. -/
+def nonzeroFactorStep (idx : IntervalIndex p) (acc : InlineState p × Bool) (j : ℕ) :
+    InlineState p × Bool :=
+  let (st, changed) := acc
+  match st.1.1.rows[j]? with
+  | none => (st, changed)
+  | some qj =>
+    let cA := Opt.canonical qj.A
+    let cB := Opt.canonical qj.B
+    if !Opt.isZeroForm (Opt.canonical qj.C) || (Opt.linearForm? cA cB qj.C).isSome then
+      (st, changed)
+    else
+      let tryFactor (E : Coefficients p) : Option (IntervalCert p) :=
+        match idx.evalLinearBound E with
+        | some ((lo, _), cert) => if 0 < lo then some cert else none
+        | none =>
+          match idx.evalLinearBound (Opt.negated E) with
+          | some ((lo, _), cert) => if 0 < lo then some cert else none
+          | none => none
+      let cert? := tryFactor cB <|> tryFactor cA
+      match cert? with
+      | none => (st, changed)
+      | some cert =>
+        let (st, ok) := stepNonzeroFactorZero st j cert
+        (st, changed || ok)
+
+/-- Narrow over-wide binary decompositions and resolve zero bit forms and nonzero products. -/
+def simplifyIntervalRows (st : InlineState p) : InlineState p × Bool :=
+  let startRows := st.1.1
+  let m := startRows.rows.size
+  let idx := discoverIntervals startRows (Array.replicate m false)
+  let (st, c1) := foldIdx idx.decomps (st, false) (narrowDecompStep idx)
+  let (st, c2) := foldIdx idx.bitFormRows (st, c1) (zeroBitFormStep idx)
+  foldRange 0 m (st, c2) (nonzeroFactorStep idx)
+
 /-- Drop one dead unit anchored on an auxiliary wire during a cleanup sweep. -/
 def dropDeadWireStep (startRows : Rows p) (useRows : Array (Array ℕ))
     (acc : InlineState p × Array (Option ℕ) × Array Bool × Bool) (idx : ℕ) :
@@ -1489,7 +1748,102 @@ def dropDeadWireStep (startRows : Rows p) (useRows : Array (Array ℕ))
                     else (st, origToCur, rowTaken, changed)
                   | _ => (st, origToCur, rowTaken, changed)
 
-/-- Drop dead affine rows, zero-factor rows and unused `isZero` pairs in cascade. -/
+/-- Check whether `idx` proves `E` or `-E` strictly positive. -/
+private def hasGlobalNonzero (idx : IntervalIndex p) (E : Coefficients p) : Bool :=
+  match idx.evalLinearBound E with
+  | some ((lo, _), _) => 0 < lo
+  | none =>
+    match idx.evalLinearBound (Opt.negated E) with
+    | some ((lo, _), _) => 0 < lo
+    | none => false
+
+/-- Try dropping one single-use nonzero-inverse row pre-filtered by `idx0`. -/
+def dropDeadNonzeroInvStep (useRows : Array (Array ℕ)) (idx0 : IntervalIndex p)
+    (acc : InlineState p × Bool) (idx : ℕ) : InlineState p × Bool :=
+  let (st, dropped) := acc
+  if dropped then (st, true)
+  else
+    let cur := st.1.1
+    let v := cur.numWires - 1 - idx
+    if v ≤ cur.numInputs then (st, false)
+    else
+      let rs := useRows[v]?.getD #[]
+      if rs.size != 1 then (st, false)
+      else
+        match rs[0]? with
+        | none => (st, false)
+        | some d =>
+          match cur.rows[d]? with
+          | none => (st, false)
+          | some qd =>
+            if (Opt.canonical qd.C).any (·.1 == v) then (st, false)
+            else
+              match extractSingleWireFactor? v (Opt.canonical qd.A) (Opt.canonical qd.B) with
+              | none => (st, false)
+              | some (_, E) =>
+                if E.any (·.1 == v) || !hasGlobalNonzero idx0 E then (st, false)
+                else
+                  let ex := (Array.replicate cur.rows.size false).setIfInBounds d true
+                  let iIdx := discoverIntervals cur ex
+                  let cert? :=
+                    match iIdx.evalLinearBound E with
+                    | some ((lo, _), cert) => if 0 < lo then some cert else none
+                    | none =>
+                      match iIdx.evalLinearBound (Opt.negated E) with
+                      | some ((lo, _), cert) => if 0 < lo then some cert else none
+                      | none => none
+                  match cert? with
+                  | none => (st, false)
+                  | some cert => stepDeadNonzeroInv st d v cert
+
+/-- Try dropping one dead redundant `num2bits` gate pre-filtered by `idx0`. -/
+def dropDeadNum2bitsStep (useRows : Array (Array ℕ)) (idx0 : IntervalIndex p)
+    (acc : InlineState p × Bool) (disc : DiscoveredDecomp p) (_ : ℕ) : InlineState p × Bool :=
+  let (st, dropped) := acc
+  if dropped then (st, true)
+  else
+    let cur := st.1.1
+    match disc.bitSlots? with
+    | none => (st, false)
+    | some slots =>
+      let exprC := Opt.canonical disc.decomp.expr
+      if !(2 ^ disc.decomp.width ≤ p &&
+          checkBitSlots cur.numInputs cur.numWires disc.decomp.width exprC [] slots.toList) then
+        (st, false)
+      else
+        match buildExcludedMask cur.rows.size disc.droppedRows with
+        | none => (st, false)
+        | some excluded =>
+          let allLocal := slots.toList.all fun (w, _) ↦
+            let rs := useRows[w]?.getD #[]
+            foldIdx rs true fun ok r _ ↦ ok && excluded[r]?.getD false
+          if !allLocal then (st, false)
+          else
+            let okGlobal :=
+              match idx0.evalLinearBound exprC with
+              | some ((_, hi), _) => hi < 2 ^ disc.decomp.width
+              | none => false
+            if !okGlobal then (st, false)
+            else
+              let iIdx := discoverIntervals cur excluded
+              match iIdx.evalLinearBound exprC with
+              | some ((_, hi), cert) =>
+                if hi < 2 ^ disc.decomp.width then
+                  stepDeadNum2bits st disc.droppedRows slots disc.decomp disc.elimIdx? cert
+                else (st, false)
+              | none => (st, false)
+
+/-- Drop one interval-justified dead nonzero inverse or redundant `num2bits` gate. -/
+def dropDeadIntervalSweep (st : InlineState p) : InlineState p × Bool :=
+  let cur := st.1.1
+  let (useRows, _) := buildWireStats cur
+  let idx0 := discoverIntervals cur (Array.replicate cur.rows.size false)
+  let nAux := cur.numWires - (cur.numInputs + 1)
+  let (st, invChanged) := foldRange 0 nAux (st, false) (dropDeadNonzeroInvStep useRows idx0)
+  if invChanged then (st, true)
+  else foldIdx idx0.decomps (st, false) (dropDeadNum2bitsStep useRows idx0)
+
+/-- Drop dead affine rows, zero-factor rows, `isZero` pairs, nonzero inverses and redundant `num2bits` gates in cascade. -/
 def dropDeadUnits (st : InlineState p) : InlineState p × Bool :=
   go (st.1.1.rows.size + 1) st false
 where
@@ -1504,19 +1858,23 @@ where
       let nAux := startRows.numWires - (startRows.numInputs + 1)
       let (st, _, _, sweepChanged) :=
         foldRange 0 nAux (st, origToCur, rowTaken, false) (dropDeadWireStep startRows useRows)
-      if sweepChanged then go fuel st true else (st, anyChanged)
+      if sweepChanged then go fuel st true
+      else
+        let (st, intChanged) := dropDeadIntervalSweep st
+        if intChanged then go fuel st true else (st, anyChanged)
 
-/-- Run one full round of implied-zero simplification, fact reduction, wire inlining and dead-unit cleanup. -/
+/-- Run one full round of implied-zero, boolean, interval, wire-inlining and dead-unit steps. -/
 def runRound (st : InlineState p) : InlineState p × Bool :=
   let (st, c0) := simplifyImpliedZeroRows st
   let (useRows, mulUses) := buildWireStats st.1.1
   let idx := discoverFacts st.1.1 useRows
   let (st, c1) := simplifyBoolRows st idx
-  let (useRows, mulUses) := if c1 then buildWireStats st.1.1 else (useRows, mulUses)
-  let idx := if c1 then discoverFacts st.1.1 useRows else idx
+  let (st, ci) := simplifyIntervalRows st
+  let (useRows, mulUses) := if c1 || ci then buildWireStats st.1.1 else (useRows, mulUses)
+  let idx := if c1 || ci then discoverFacts st.1.1 useRows else idx
   let (st, c2) := inlineWiresRound st idx useRows mulUses
   let (st, c3) := dropDeadUnits st
-  (st, c0 || c1 || c2 || c3)
+  (st, c0 || c1 || ci || c2 || c3)
 
 /-- Run up to `rounds` post-lowering inline rounds, returning rows, origin and inline log. -/
 def runWithLog (rows : Rows p) : InlineState p :=

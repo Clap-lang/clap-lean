@@ -1,5 +1,6 @@
 import Clap.SoundComplete.Stages.RowsPass
 import Clap.SoundComplete.Stages.Poly4
+import Clap.SoundComplete.Stages.Interval
 import Clap.Compiler.Opt.InlineRows
 
 /-! Post-lowering `inline` soundness, completeness and well-formedness on rows. -/
@@ -1808,6 +1809,690 @@ theorem applyDeadIsZero_soundComplete [Fact p.Prime] {rows : Opt.Rows p} (hwf : 
 
 /-! ### Composing steps along `runWithLog` -/
 
+/-! ### Interval narrowing and redundant gate elimination soundness and completeness -/
+
+/-- Passing a negated guard returning `none` gives the true guard and the continuation equation. -/
+private theorem ite_not_none_eq_some {α : Type} {c : Bool} {t : Option α} {y : α}
+    (h : (if (!c) = true then none else t) = some y) : c = true ∧ t = some y := by
+  cases c <;> simp_all
+
+/-- Extracting a `some` result from a boolean `if` yields both the true guard and value equality. -/
+private theorem ite_some_eq_some {α : Type} {c : Bool} {x y : α}
+    (h : (if c = true then some x else none) = some y) : c = true ∧ x = y := by
+  cases c <;> simp_all
+
+/-- Double negation of a boolean condition equals `true`. -/
+private theorem not_not_eq_true {c : Bool} (h : ¬(!c) = true) : c = true := by
+  cases c <;> simp_all
+
+/-- `applyBitFormZero` is unconditionally sound and complete with `id`. -/
+theorem applyBitFormZero_soundComplete [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF)
+    {j : ℕ} {D : Coefficients p} {cert : Opt.Inline.IntervalCert p}
+    {decomp? : Option (Opt.Inline.BinDecomp p × ℕ)} {out : Opt.Rows p × Opt.RowsOrigin}
+    (h : Opt.Inline.applyBitFormZero rows j D cert decomp? = some out) :
+    RowsPassEquiv rows out id := by
+  unfold Opt.Inline.applyBitFormZero at h
+  split at h
+  · cases h
+  · rename_i hpre
+    simp only [Bool.not_eq_true', Bool.and_eq_false_iff, decide_eq_false_iff_not,
+      Bool.not_eq_false', not_or, not_lt] at hpre
+    have hnumW : 0 < rows.numWires := by omega
+    have hDCan : CanonicalOver rows.numWires D :=
+      isCanonicalOver_iff.mp (Bool.eq_true_of_not_eq_false hpre.2)
+    cases hqj : rows.rows[j]? with
+    | none => rw [hqj] at h; cases h
+    | some qj =>
+      rw [hqj] at h
+      dsimp only at h
+      split at h
+      · cases h
+      · rename_i hnotBit
+        have hbit : Opt.Inline.isBitFormRow qj D = true :=
+          Bool.eq_true_of_not_eq_false (by simpa using hnotBit)
+        set emptyExcl := Array.replicate rows.rows.size false
+        set bounds := Opt.Inline.evalIntervalCert rows.rows emptyExcl cert
+        obtain ⟨hok, rfl⟩ := ite_some_eq_some h
+        have hq'Can : CanonicalOver rows.numWires D ∧
+            CanonicalOver rows.numWires ([(0, (1 : ZMod p))] : Coefficients p) ∧
+            CanonicalOver rows.numWires ([] : Coefficients p) :=
+          ⟨hDCan, canonicalOver_one hnumW, ⟨List.Pairwise.nil, fun _ hm ↦ absurd hm List.not_mem_nil⟩⟩
+        refine setIfInBounds_soundComplete hwf hqj hq'Can fun w h0 hother ↦ ?_
+        have hq'Holds : (⟨D, [(0, 1)], []⟩ : NormalQuadratic p).Holds w ↔ evalCoeffs w D = 0 := by
+          simp [NormalQuadratic.Holds, evalCoeffs_eq_termsValue, termsValue, h0]
+        rw [hq'Holds]
+        constructor
+        · intro hD0
+          exact isBitFormRow_holds_of_bool h0 hbit (Or.inl hD0)
+        · intro hqjH
+          have hallRows : ∀ r q, r < rows.rows.size →
+              emptyExcl[r]?.getD false = false →
+              rows.rows[r]? = some q → q.Holds w := by
+            intro r q hrlt _ hrget
+            by_cases hrj : r = j
+            · subst hrj
+              rw [hqj, Option.some.injEq] at hrget
+              subst hrget
+              exact hqjH
+            · exact hother r q hrlt hrj hrget
+          have hb : BoundsSound w bounds := evalIntervalCert_sound h0 hallRows cert
+          rcases Bool.or_eq_true_iff.mp hok with hdir | hdec
+          · cases hget : bounds[Opt.key D]? with
+            | none => rw [hget] at hdir; cases hdir
+            | some pr =>
+              obtain ⟨lo, hi⟩ := pr
+              rw [hget] at hdir
+              cases lo with
+              | succ _ => cases hdir
+              | zero =>
+                cases hi with
+                | succ _ => cases hdir
+                | zero =>
+                  have hI := boundsSound_lookup hb hget
+                  have hv0 : (evalCoeffs w D).val = 0 := by
+                    have := hI.2.2.2
+                    omega
+                  exact (ZMod.val_eq_zero _).mp hv0
+          · cases hdp : decomp? with
+            | none => rw [hdp] at hdec; cases hdec
+            | some pr =>
+              obtain ⟨decomp, w'⟩ := pr
+              rw [hdp] at hdec
+              simp only [Bool.and_eq_true] at hdec
+              obtain ⟨⟨hchk, hexprB⟩, hhigh⟩ := hdec
+              cases hget : bounds[Opt.key (Opt.canonical decomp.expr)]? with
+              | none => rw [hget] at hexprB; cases hexprB
+              | some prE =>
+                obtain ⟨loE, hiE⟩ := prE
+                rw [hget] at hexprB
+                have hhiLt : hiE < 2 ^ w' := decide_eq_true_eq.mp hexprB
+                have hIE := boundsSound_lookup hb hget
+                have hvalLt : (evalCoeffs w (Opt.canonical decomp.expr)).val < 2 ^ w' :=
+                  lt_of_le_of_lt hIE.2.2.2 hhiLt
+                exact binDecomp_high_zero h0 hallRows hb hchk hvalLt hhigh
+
+/-- `applyNonzeroFactorZero` is unconditionally sound and complete with `id`. -/
+theorem applyNonzeroFactorZero_soundComplete [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF)
+    {j : ℕ} {cert : Opt.Inline.IntervalCert p} {out : Opt.Rows p × Opt.RowsOrigin}
+    (h : Opt.Inline.applyNonzeroFactorZero rows j cert = some out) :
+    RowsPassEquiv rows out id := by
+  unfold Opt.Inline.applyNonzeroFactorZero at h
+  split at h
+  · cases h
+  · rename_i hnumW0
+    have hnumW : 0 < rows.numWires := by
+      simp only [Bool.not_eq_true', decide_eq_false_iff_not, not_lt, not_le] at hnumW0
+      exact hnumW0
+    cases hqj : rows.rows[j]? with
+    | none => rw [hqj] at h; cases h
+    | some qj =>
+      rw [hqj] at h
+      dsimp only at h
+      split at h
+      · cases h
+      · rename_i hnotC
+        have hCzero : Opt.isZeroForm (Opt.canonical qj.C) = true :=
+          Bool.eq_true_of_not_eq_false (by simpa using hnotC)
+        have hCeval : ∀ w : ℕ → ZMod p, evalCoeffs w qj.C = 0 := fun w ↦ by
+          rw [evalCoeffs_eq_termsValue, ← termsValue_canonical, termsValue_of_isZeroForm w hCzero]
+        split at h
+        · rename_i hcA
+          obtain rfl := Option.some.inj h
+          simp only [Bool.and_eq_true] at hcA
+          have hcanA : CanonicalOver rows.numWires (Opt.canonical qj.A) :=
+            isCanonicalOver_iff.mp hcA.1.2
+          have hq'Can : CanonicalOver rows.numWires (Opt.canonical qj.A) ∧
+              CanonicalOver rows.numWires ([(0, (1 : ZMod p))] : Coefficients p) ∧
+              CanonicalOver rows.numWires ([] : Coefficients p) :=
+            ⟨hcanA, canonicalOver_one hnumW, ⟨List.Pairwise.nil, fun _ hm ↦ absurd hm List.not_mem_nil⟩⟩
+          refine setIfInBounds_soundComplete hwf hqj hq'Can fun w h0 hother ↦ ?_
+          have hq'H : (⟨Opt.canonical qj.A, [(0, 1)], []⟩ : NormalQuadratic p).Holds w ↔
+              evalCoeffs w qj.A = 0 := by
+            rw [NormalQuadratic.Holds, evalCoeffs_canonical]
+            simp [evalCoeffs_eq_termsValue, termsValue, h0]
+          rw [hq'H]
+          constructor
+          · intro hA0
+            rw [NormalQuadratic.Holds, hA0, zero_mul, hCeval w]
+          · intro hqjH
+            have hallRows : ∀ r q, r < rows.rows.size →
+                (Array.replicate rows.rows.size false)[r]?.getD false = false →
+                rows.rows[r]? = some q → q.Holds w := by
+              intro r q hrlt _ hrget
+              by_cases hrj : r = j
+              · subst hrj
+                rw [hqj, Option.some.injEq] at hrget
+                subst hrget
+                exact hqjH
+              · exact hother r q hrlt hrj hrget
+            have hb := evalIntervalCert_sound h0 hallRows cert
+            have hBne : evalCoeffs w qj.B ≠ 0 := by
+              have hne := hasNonzeroBound_ne_zero hb hcA.2
+              rwa [evalCoeffs_canonical] at hne
+            have hmul0 : evalCoeffs w qj.A * evalCoeffs w qj.B = 0 := by
+              rw [hqjH, hCeval w]
+            exact (mul_eq_zero.mp hmul0).resolve_right hBne
+        · split at h
+          · rename_i hcB
+            obtain rfl := Option.some.inj h
+            simp only [Bool.and_eq_true] at hcB
+            have hcanB : CanonicalOver rows.numWires (Opt.canonical qj.B) :=
+              isCanonicalOver_iff.mp hcB.1.2
+            have hq'Can : CanonicalOver rows.numWires (Opt.canonical qj.B) ∧
+                CanonicalOver rows.numWires ([(0, (1 : ZMod p))] : Coefficients p) ∧
+                CanonicalOver rows.numWires ([] : Coefficients p) :=
+              ⟨hcanB, canonicalOver_one hnumW, ⟨List.Pairwise.nil, fun _ hm ↦ absurd hm List.not_mem_nil⟩⟩
+            refine setIfInBounds_soundComplete hwf hqj hq'Can fun w h0 hother ↦ ?_
+            have hq'H : (⟨Opt.canonical qj.B, [(0, 1)], []⟩ : NormalQuadratic p).Holds w ↔
+                evalCoeffs w qj.B = 0 := by
+              rw [NormalQuadratic.Holds, evalCoeffs_canonical]
+              simp [evalCoeffs_eq_termsValue, termsValue, h0]
+            rw [hq'H]
+            constructor
+            · intro hB0
+              rw [NormalQuadratic.Holds, hB0, mul_zero, hCeval w]
+            · intro hqjH
+              have hallRows : ∀ r q, r < rows.rows.size →
+                  (Array.replicate rows.rows.size false)[r]?.getD false = false →
+                  rows.rows[r]? = some q → q.Holds w := by
+                intro r q hrlt _ hrget
+                by_cases hrj : r = j
+                · subst hrj
+                  rw [hqj, Option.some.injEq] at hrget
+                  subst hrget
+                  exact hqjH
+                · exact hother r q hrlt hrj hrget
+              have hb := evalIntervalCert_sound h0 hallRows cert
+              have hAne : evalCoeffs w qj.A ≠ 0 := by
+                have hne := hasNonzeroBound_ne_zero hb hcB.2
+                rwa [evalCoeffs_canonical] at hne
+              have hmul0 : evalCoeffs w qj.A * evalCoeffs w qj.B = 0 := by
+                rw [hqjH, hCeval w]
+              exact (mul_eq_zero.mp hmul0).resolve_left hAne
+          · cases h
+
+/-- `applyDeadNonzeroInv` is unconditionally sound and complete with its `.nonzeroInv` step. -/
+theorem applyDeadNonzeroInv_soundComplete [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF)
+    {d inv : ℕ} {cert : Opt.Inline.IntervalCert p}
+    {out : Opt.Rows p × Opt.RowsOrigin} {step : Opt.Inline.BackStep p}
+    (h : Opt.Inline.applyDeadNonzeroInv rows d inv cert = some (out, step)) :
+    RowsPassEquiv rows out step.apply := by
+  unfold Opt.Inline.applyDeadNonzeroInv at h
+  split at h
+  · cases h
+  · rename_i hinv
+    simp only [Bool.not_eq_true', Bool.and_eq_false_iff, decide_eq_false_iff_not,
+      not_or] at hinv
+    cases hqd : rows.rows[d]? with
+    | none => rw [hqd] at h; cases h
+    | some qd =>
+      rw [hqd] at h
+      dsimp only at h
+      split at h
+      · cases h
+      · rename_i hCnoInv
+        have hCne : ∀ t ∈ Opt.canonical qd.C, t.1 ≠ inv := by
+          intro t ht heq
+          apply hCnoInv
+          exact List.any_eq_true.mpr ⟨t, ht, beq_iff_eq.mpr heq⟩
+        cases hfac : Opt.Inline.extractSingleWireFactor? inv (Opt.canonical qd.A)
+            (Opt.canonical qd.B) with
+        | none => rw [hfac] at h; cases h
+        | some pr =>
+          obtain ⟨k₁, E⟩ := pr
+          rw [hfac] at h
+          dsimp only at h
+          split at h
+          · cases h
+          · rename_i hEnoInv
+            have hEne : ∀ t ∈ E, t.1 ≠ inv := by
+              intro t ht heq
+              apply hEnoInv
+              exact List.any_eq_true.mpr ⟨t, ht, beq_iff_eq.mpr heq⟩
+            split at h
+            · cases h
+            · rename_i hnotUnused
+              have hokUnused := not_not_eq_true hnotUnused
+              have hunused : ∀ i qi, i < rows.rows.size → i ≠ d → rows.rows[i]? = some qi →
+                  Opt.Inline.rowMentions inv qi = false := by
+                have hfold := foldRange_induction (n := rows.rows.size) (init := true)
+                  (f := fun ok i ↦ if !ok || i == d then ok else match rows.rows[i]? with
+                    | some qi => !Opt.Inline.rowMentions inv qi
+                    | none => false)
+                  (P := fun k ok ↦ ok = true → ∀ i qi, i < k → i ≠ d → rows.rows[i]? = some qi →
+                    Opt.Inline.rowMentions inv qi = false)
+                  (fun _ _ _ hi ↦ absurd hi (Nat.not_lt_zero _))
+                  (fun k ok _ ih hstep i qi hik hid hqi ↦ by
+                    by_cases hok0 : ok = true
+                    · by_cases hkd : k = d
+                      · have hik' : i < k := by omega
+                        exact ih hok0 i qi hik' hid hqi
+                      · have hcond : (!ok || (k == d)) = false := by
+                          simp [hok0, beq_false_of_ne hkd]
+                        rw [hcond] at hstep
+                        simp only [Bool.false_eq_true, ↓reduceIte] at hstep
+                        rcases Nat.lt_succ_iff_lt_or_eq.mp hik with hlt' | rfl
+                        · exact ih hok0 i qi hlt' hid hqi
+                        · rw [hqi] at hstep
+                          simpa using hstep
+                    · have hokF : ok = false := Bool.eq_false_iff.mpr hok0
+                      rw [hokF] at hstep
+                      simp at hstep)
+                exact hfold hokUnused
+              split at h
+              · cases h
+              · rename_i hnotNz
+                have hnz : Opt.Inline.hasNonzeroBound
+                    (Opt.Inline.evalIntervalCert rows.rows
+                      ((Array.replicate rows.rows.size false).setIfInBounds d true) cert) E = true :=
+                  Bool.eq_true_of_not_eq_false (by simpa using hnotNz)
+                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
+                obtain ⟨hwfOut, hcomp⟩ := select_filter_wf_complete hwf (rows.rows.size - 1) (· == d)
+                have hkept := foldRange_filter_spec rows.rows.size (rows.rows.size - 1) (· == d)
+                refine ⟨⟨hwfOut, ?_, ?_⟩, hcomp.complete⟩
+                · intro w ⟨h0, hsat⟩
+                  have hother : ∀ r q, r < rows.rows.size →
+                      ((Array.replicate rows.rows.size false).setIfInBounds d true)[r]?.getD false = false →
+                      rows.rows[r]? = some q → q.Holds w := by
+                    intro r q hrlt hex hget
+                    have hrd : r ≠ d := by
+                      intro heq; subst heq
+                      rw [Array.getElem?_setIfInBounds, if_pos rfl, if_pos (by simp [hrlt])] at hex
+                      simp at hex
+                    have hmem : r ∈ Opt.foldRange 0 rows.rows.size
+                        (Array.emptyWithCapacity (rows.rows.size - 1))
+                        (fun out i ↦ if i == d then out else out.push i) :=
+                      (hkept.2 r).mpr ⟨hrlt, beq_false_of_ne hrd⟩
+                    exact hsat q ((Opt.Rows.mem_select ..).mpr ⟨r, hmem, hget⟩)
+                  have hb := evalIntervalCert_sound h0 hother cert
+                  have hEne0 : evalCoeffs w E ≠ 0 := hasNonzeroBound_ne_zero hb hnz
+                  obtain ⟨hk1, hfacSpec⟩ := extractSingleWireFactor?_spec hfac
+                  have hprodNe0 : k₁ * evalCoeffs w E ≠ 0 := mul_ne_zero hk1 hEne0
+                  set w' := (Opt.Inline.BackStep.nonzeroInv inv E (Opt.canonical qd.C) k₁).apply w
+                  have hinvNe0 : inv ≠ 0 := by omega
+                  have hw'0 : w' 0 = 1 := by
+                    simp [w', Opt.Inline.BackStep.apply, Function.update_of_ne hinvNe0.symm, h0]
+                  refine ⟨hw'0, fun q hq ↦ ?_⟩
+                  obtain ⟨r, hrget⟩ := Array.mem_iff_getElem?.mp hq
+                  have hrlt : r < rows.rows.size := (Array.getElem?_eq_some_iff.mp hrget).1
+                  by_cases hrd : r = d
+                  · subst hrd
+                    rw [hqd, Option.some.injEq] at hrget
+                    subst hrget
+                    rw [NormalQuadratic.Holds, evalCoeffs_eq_termsValue, evalCoeffs_eq_termsValue,
+                      evalCoeffs_eq_termsValue, ← termsValue_canonical w' qd.A,
+                      ← termsValue_canonical w' qd.B, hfacSpec w']
+                    have hEeq : termsValue w' E = evalCoeffs w E := by
+                      rw [evalCoeffs_eq_termsValue]
+                      exact termsValue_update_of_not_mem w _ hEne
+                    have hCeq : termsValue w' qd.C = evalCoeffs w (Opt.canonical qd.C) := by
+                      rw [← termsValue_canonical, evalCoeffs_eq_termsValue]
+                      exact termsValue_update_of_not_mem w _ hCne
+                    rw [hEeq, hCeq]
+                    have hw'inv : w' inv =
+                        evalCoeffs w (Opt.canonical qd.C) * Opt.inv (k₁ * evalCoeffs w E) := by
+                      simp [w', Opt.Inline.BackStep.apply, Function.update_self]
+                    rw [hw'inv]
+                    calc (k₁ * (evalCoeffs w (Opt.canonical qd.C) *
+                            Opt.inv (k₁ * evalCoeffs w E))) * evalCoeffs w E
+                        = evalCoeffs w (Opt.canonical qd.C) *
+                            (Opt.inv (k₁ * evalCoeffs w E) * (k₁ * evalCoeffs w E)) := by ring
+                      _ = evalCoeffs w (Opt.canonical qd.C) * 1 := by
+                          rw [inv_mul_self_of_ne_zero hprodNe0]
+                      _ = evalCoeffs w (Opt.canonical qd.C) := mul_one _
+                  · have hmem : r ∈ Opt.foldRange 0 rows.rows.size
+                        (Array.emptyWithCapacity (rows.rows.size - 1))
+                        (fun out i ↦ if i == d then out else out.push i) :=
+                      (hkept.2 r).mpr ⟨hrlt, beq_false_of_ne hrd⟩
+                    have hqH : q.Holds w := hsat q ((Opt.Rows.mem_select ..).mpr ⟨r, hmem, hrget⟩)
+                    exact (holds_update_of_rowMentions_false (hunused r q hrlt hrd hrget) w _).mpr hqH
+                · intro w i hi
+                  have hne : i ≠ inv := by omega
+                  simp [Opt.Inline.BackStep.apply, Function.update_of_ne hne]
+
+/-- `buildExcludedMask` returns a size-`m` boolean mask marking exactly the elements of `droppedRows`. -/
+private theorem buildExcludedMask_spec {m : ℕ} {droppedRows : Array ℕ} {excluded : Array Bool}
+    (h : Opt.Inline.buildExcludedMask m droppedRows = some excluded) :
+    excluded.size = m ∧
+    ∀ r, r < m → (excluded[r]?.getD false = true ↔ r ∈ droppedRows) := by
+  unfold Opt.Inline.buildExcludedMask at h
+  have hinv := Opt.foldIdx_induction (as := droppedRows)
+    (init := (true, Array.replicate m false))
+    (f := fun (ok, ex) r _ ↦
+      if !ok then (false, ex)
+      else if r < m && !(ex[r]?.getD true) then (true, ex.setIfInBounds r true)
+      else (false, ex))
+    (fun k p ↦ p.2.size = m ∧
+      (p.1 = true → ∀ r, r < m → (p.2[r]?.getD false = true ↔ ∃ idx < k, droppedRows[idx]? = some r)))
+    ⟨by simp, fun _ r hr ↦ by simp [hr]⟩
+    (fun k hk p ⟨hsz, hiff⟩ ↦ by
+      obtain ⟨ok, ex⟩ := p
+      dsimp only at hsz hiff ⊢
+      by_cases hok : ok = true
+      · subst hok
+        simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte]
+        by_cases hc : (decide (droppedRows[k] < m) && !(ex[droppedRows[k]]?.getD true)) = true
+        · rw [if_pos hc]
+          refine ⟨by rw [Array.size_setIfInBounds]; exact hsz, fun _ r hr ↦ ?_⟩
+          rw [Array.getElem?_setIfInBounds]
+          by_cases hreq : droppedRows[k] = r
+          · rw [if_pos hreq, if_pos (by omega)]
+            simp only [Option.getD_some, true_iff]
+            exact ⟨k, Nat.lt_succ_self k, by rw [Array.getElem?_eq_getElem hk, hreq]⟩
+          · rw [if_neg hreq]
+            rw [hiff rfl r hr]
+            constructor
+            · rintro ⟨idx, hidx, hget⟩
+              exact ⟨idx, Nat.lt_succ_of_lt hidx, hget⟩
+            · rintro ⟨idx, hidx, hget⟩
+              rcases Nat.lt_succ_iff_lt_or_eq.mp hidx with hlt | hkeq
+              · exact ⟨idx, hlt, hget⟩
+              · subst idx
+                rw [Array.getElem?_eq_getElem hk, Option.some.injEq] at hget
+                exact absurd hget hreq
+        · rw [if_neg hc]
+          exact ⟨hsz, fun hf ↦ by cases hf⟩
+      · have hokF : ok = false := Bool.eq_false_iff.mpr hok
+        subst hokF
+        simp only [Bool.not_false, ↓reduceIte]
+        exact ⟨hsz, fun hf ↦ by cases hf⟩)
+  dsimp only at h hinv
+  obtain ⟨hok, rfl⟩ := ite_some_eq_some h
+  refine ⟨hinv.1, fun r hr ↦ ?_⟩
+  rw [hinv.2 hok r hr]
+  constructor
+  · rintro ⟨idx, _, hget⟩
+    exact Array.mem_of_getElem? hget
+  · intro hmem
+    obtain ⟨idx, hget⟩ := Array.mem_iff_getElem?.mp hmem
+    exact ⟨idx, (Array.getElem?_eq_some_iff.mp hget).1, hget⟩
+
+/-- `applyBitSlots` preserves holding of any row mentioning none of the slot wires. -/
+private theorem holds_applyBitSlots_of_not_mentions [Fact p.Prime] (v : ℕ) {q : NormalQuadratic p} :
+    ∀ (slots : List (ℕ × ℕ)) {w : ℕ → ZMod p},
+      (∀ pr ∈ slots, Opt.Inline.rowMentions pr.1 q = false) →
+      q.Holds w → q.Holds (Opt.Inline.applyBitSlots v w slots)
+  | [], _, _, hq => hq
+  | (wire, t) :: rest, w, hno, hq => by
+    unfold Opt.Inline.applyBitSlots
+    have hrest := holds_applyBitSlots_of_not_mentions v rest
+      (fun pr hpr ↦ hno pr (List.mem_cons_of_mem _ hpr)) hq
+    exact (holds_update_of_rowMentions_false (hno (wire, t) List.mem_cons_self) _ _).mpr hrest
+
+/-- `applyDeadNum2bits` is unconditionally sound and complete with its `.deadNum2bits` step. -/
+theorem applyDeadNum2bits_soundComplete [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF)
+    {droppedRows : Array ℕ} {bitSlots : Array (ℕ × ℕ)} {decomp : Opt.Inline.BinDecomp p}
+    {elimIdx? : Option ℕ} {cert : Opt.Inline.IntervalCert p}
+    {out : Opt.Rows p × Opt.RowsOrigin} {step : Opt.Inline.BackStep p}
+    (h : Opt.Inline.applyDeadNum2bits rows droppedRows bitSlots decomp elimIdx? cert =
+      some (out, step)) :
+    RowsPassEquiv rows out step.apply := by
+  unfold Opt.Inline.applyDeadNum2bits at h
+  dsimp only at h
+  split at h
+  · cases h
+  · rename_i hwp
+    simp only [Bool.not_eq_true', Bool.and_eq_false_iff, decide_eq_false_iff_not,
+      beq_eq_false_iff_ne, not_or, not_not] at hwp
+    have hpowP : 2 ^ decomp.width ≤ p := hwp.1
+    have hdsz : decomp.digits.size = decomp.width := hwp.2
+    split at h
+    · cases h
+    · rename_i hnotSlots
+      have hslotsOk : Opt.Inline.checkBitSlots rows.numInputs rows.numWires decomp.width
+          (Opt.canonical decomp.expr) [] bitSlots.toList = true :=
+        Bool.eq_true_of_not_eq_false (by simpa using hnotSlots)
+      obtain ⟨hnd, _, hslotProps⟩ := checkBitSlots_spec [] bitSlots.toList hslotsOk
+      cases hex : Opt.Inline.buildExcludedMask rows.rows.size droppedRows with
+      | none => rw [hex] at h; cases h
+      | some excluded =>
+        rw [hex] at h
+        dsimp only at h
+        obtain ⟨hexSz, hexIff⟩ := buildExcludedMask_spec hex
+        split at h
+        · cases h
+        · rename_i hnotKept
+          have hokKept := not_not_eq_true hnotKept
+          have hkeptUnused : ∀ i qi, i < rows.rows.size → excluded[i]?.getD false = false →
+              rows.rows[i]? = some qi →
+              ∀ pr ∈ bitSlots.toList, Opt.Inline.rowMentions pr.1 qi = false := by
+            have hfold := foldRange_induction (n := rows.rows.size) (init := true)
+              (f := fun ok i ↦ if !ok || excluded[i]?.getD false then ok else match rows.rows[i]? with
+                | some qi => !(bitSlots.toList.any fun (w, _) ↦ Opt.Inline.rowMentions w qi)
+                | none => false)
+              (P := fun k ok ↦ ok = true → ∀ i qi, i < k → excluded[i]?.getD false = false →
+                rows.rows[i]? = some qi →
+                ∀ pr ∈ bitSlots.toList, Opt.Inline.rowMentions pr.1 qi = false)
+              (fun _ _ _ hi ↦ absurd hi (Nat.not_lt_zero _))
+              (fun k ok _ ih hstep i qi hik hexI hqi pr hpr ↦ by
+                by_cases hok0 : ok = true
+                · by_cases hexK : excluded[k]?.getD false = true
+                  · rcases Nat.lt_succ_iff_lt_or_eq.mp hik with hlt' | rfl
+                    · exact ih hok0 i qi hlt' hexI hqi pr hpr
+                    · rw [hexK] at hexI; cases hexI
+                  · have hexKF : excluded[k]?.getD false = false := Bool.eq_false_iff.mpr hexK
+                    have hcond : (!ok || excluded[k]?.getD false) = false := by simp [hok0, hexKF]
+                    rw [hcond] at hstep
+                    simp only [Bool.false_eq_true, ↓reduceIte] at hstep
+                    rcases Nat.lt_succ_iff_lt_or_eq.mp hik with hlt' | rfl
+                    · exact ih hok0 i qi hlt' hexI hqi pr hpr
+                    · rw [hqi] at hstep
+                      simp only [Bool.not_eq_true', List.any_eq_false] at hstep
+                      exact Bool.eq_false_iff.mpr (hstep pr hpr)
+                · have hokF : ok = false := Bool.eq_false_iff.mpr hok0
+                  rw [hokF] at hstep
+                  simp at hstep)
+            exact hfold hokKept
+          obtain ⟨hshapeOk, h⟩ := ite_not_none_eq_some h
+          have hshapeBranch :
+              (∀ w : ℕ → ZMod p,
+                let v := (evalCoeffs w (Opt.canonical decomp.expr)).val
+                v < 2 ^ decomp.width →
+                let w' := (Opt.Inline.BackStep.deadNum2bits bitSlots (Opt.canonical decomp.expr)).apply w
+                w' 0 = 1 →
+                (∀ pr ∈ bitSlots.toList, w' pr.1 = (((v / 2 ^ pr.2 % 2 : ℕ)) : ZMod p)) →
+                evalCoeffs w' (Opt.canonical decomp.expr) = (v : ZMod p) →
+                (∀ q, (bitSlots.toList.any fun (wi, _) ↦
+                    Opt.Inline.isBitFormRow q [(wi, (1 : ZMod p))]) = true → q.Holds w') →
+                ∀ r q, r ∈ droppedRows → rows.rows[r]? = some q → q.Holds w') := by
+            intro w v hvLt w' hw'0 hw'Slot hexprEq hw'BitRow r q hrMem hrget
+            have hdigitsLen : decomp.digits.toList.length = decomp.width := by simp [hdsz]
+            cases elimIdx? with
+            | none =>
+              dsimp only at hshapeOk
+              simp only [Bool.and_eq_true] at hshapeOk
+              obtain ⟨hf1, hdropFold⟩ := hshapeOk
+              have hdropPred := Opt.foldIdx_induction (as := droppedRows) (init := true)
+                (f := fun ok r' _ ↦
+                  if !ok then false
+                  else match rows.rows[r']? with
+                    | none => false
+                    | some qr =>
+                      (bitSlots.toList.any fun (wi, _) ↦
+                        Opt.Inline.isBitFormRow qr [(wi, (1 : ZMod p))]) ||
+                      match Opt.linearForm? (Opt.canonical qr.A) (Opt.canonical qr.B) qr.C with
+                      | some Lr =>
+                        Opt.Inline.coeffsProportional (Opt.canonical Lr)
+                          (Opt.canonical (Opt.Inline.decompSum decomp ++
+                            Opt.negated (Opt.canonical decomp.expr)))
+                      | none => false)
+                (fun k ok ↦ ok = true → ∀ idx < k, ∀ r' qr,
+                  droppedRows[idx]? = some r' → rows.rows[r']? = some qr →
+                  (bitSlots.toList.any fun (wi, _) ↦
+                    Opt.Inline.isBitFormRow qr [(wi, (1 : ZMod p))]) = true ∨
+                  ∃ Lr, Opt.linearForm? (Opt.canonical qr.A) (Opt.canonical qr.B) qr.C = some Lr ∧
+                    Opt.Inline.coeffsProportional (Opt.canonical Lr)
+                      (Opt.canonical (Opt.Inline.decompSum decomp ++
+                        Opt.negated (Opt.canonical decomp.expr))) = true)
+                (fun _ _ hi ↦ absurd hi (Nat.not_lt_zero _))
+                (fun k hk ok ih hstep idx hidx r' qr hdget hqget ↦ by
+                  by_cases hok0 : ok = true
+                  · simp only [hok0, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hstep
+                    rcases Nat.lt_succ_iff_lt_or_eq.mp hidx with hlt' | hkeq
+                    · exact ih hok0 idx hlt' r' qr hdget hqget
+                    · subst idx
+                      rw [Array.getElem?_eq_getElem hk, Option.some.injEq] at hdget
+                      subst hdget
+                      rw [hqget] at hstep
+                      rcases Bool.or_eq_true_iff.mp hstep with hb1 | hlin1
+                      · exact Or.inl hb1
+                      · cases hl : Opt.linearForm? (Opt.canonical qr.A) (Opt.canonical qr.B) qr.C with
+                        | none => rw [hl] at hlin1; cases hlin1
+                        | some Lr => rw [hl] at hlin1; exact Or.inr ⟨Lr, rfl, hlin1⟩
+                  · have hokF : ok = false := Bool.eq_false_iff.mpr hok0
+                    simp [hokF] at hstep)
+              obtain ⟨idx, hdget⟩ := Array.mem_iff_getElem?.mp hrMem
+              rcases hdropPred hdropFold idx (Array.getElem?_eq_some_iff.mp hdget).1 r q hdget hrget with
+                hbit | ⟨Lr, hlin, hprop⟩
+              · exact hw'BitRow q hbit
+              · have hsumEq : evalCoeffs w' (Opt.Inline.decompSum decomp) =
+                    evalCoeffs w' (Opt.canonical decomp.expr) := by
+                  rw [Opt.Inline.decompSum, evalCoeffs_canonical,
+                    checkForm1Slots_eval 0 bitSlots.toList decomp.digits.toList hf1 hw'Slot,
+                    hdigitsLen, sumBitsNat_zero_eq hvLt, hexprEq]
+                have hbase0 : evalCoeffs w' (Opt.canonical (Opt.Inline.decompSum decomp ++
+                    Opt.negated (Opt.canonical decomp.expr))) = 0 := by
+                  rw [evalCoeffs_canonical, evalCoeffs_append, evalCoeffs_negated, hsumEq,
+                    add_neg_cancel]
+                have hLr0 := evalCoeffs_eq_zero_of_coeffsProportional hprop hbase0
+                rw [evalCoeffs_canonical, evalCoeffs_eq_termsValue,
+                  termsValue_linearForm? hw'0 hlin, termsValue_canonical,
+                  termsValue_canonical] at hLr0
+                rw [NormalQuadratic.Holds, evalCoeffs_eq_termsValue,
+                  evalCoeffs_eq_termsValue, evalCoeffs_eq_termsValue]
+                exact sub_eq_zero.mp hLr0
+            | some k =>
+              dsimp only at hshapeOk
+              cases hf2 : Opt.Inline.checkForm2Slots 0 k bitSlots.toList decomp.digits.toList with
+              | none => rw [hf2] at hshapeOk; cases hshapeOk
+              | some Dk =>
+                rw [hf2] at hshapeOk
+                simp only [Bool.and_eq_true, decide_eq_true_eq] at hshapeOk
+                obtain ⟨⟨hklt, hExprSum⟩, hdropFold⟩ := hshapeOk
+                have hdropPred := Opt.foldIdx_induction (as := droppedRows) (init := true)
+                  (f := fun ok r' _ ↦
+                    if !ok then false
+                    else match rows.rows[r']? with
+                      | none => false
+                      | some qr =>
+                        (bitSlots.toList.any fun (wi, _) ↦
+                          Opt.Inline.isBitFormRow qr [(wi, (1 : ZMod p))]) ||
+                        Opt.Inline.isBitFormRow qr Dk)
+                  (fun k' ok ↦ ok = true → ∀ idx < k', ∀ r' qr,
+                    droppedRows[idx]? = some r' → rows.rows[r']? = some qr →
+                    (bitSlots.toList.any fun (wi, _) ↦
+                      Opt.Inline.isBitFormRow qr [(wi, (1 : ZMod p))]) = true ∨
+                    Opt.Inline.isBitFormRow qr Dk = true)
+                  (fun _ _ hi ↦ absurd hi (Nat.not_lt_zero _))
+                  (fun k' hk' ok ih hstep idx hidx r' qr hdget hqget ↦ by
+                    by_cases hok0 : ok = true
+                    · simp only [hok0, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hstep
+                      rcases Nat.lt_succ_iff_lt_or_eq.mp hidx with hlt' | hkeq
+                      · exact ih hok0 idx hlt' r' qr hdget hqget
+                      · subst idx
+                        rw [Array.getElem?_eq_getElem hk', Option.some.injEq] at hdget
+                        subst hdget
+                        rw [hqget] at hstep
+                        exact Bool.or_eq_true_iff.mp hstep
+                    · have hokF : ok = false := Bool.eq_false_iff.mpr hok0
+                      simp [hokF] at hstep)
+                obtain ⟨idx, hdget⟩ := Array.mem_iff_getElem?.mp hrMem
+                rcases hdropPred hdropFold idx (Array.getElem?_eq_some_iff.mp hdget).1 r q hdget hrget with
+                  hbit | hDkBit
+                · exact hw'BitRow q hbit
+                · have hf2Ev := checkForm2Slots_eval 0 k bitSlots.toList decomp.digits.toList Dk hf2 hw'Slot
+                  rw [hdigitsLen, sumBitsNat_zero_eq hvLt] at hf2Ev
+                  have hsumEq : evalCoeffs w' (Opt.Inline.sumDigitsAux 0 decomp.digits.toList) =
+                      (v : ZMod p) := by
+                    have heqES := eq_of_coeffsEq hExprSum
+                    rw [← evalCoeffs_canonical w' (Opt.Inline.sumDigitsAux 0 decomp.digits.toList),
+                      ← Opt.Inline.decompSum, ← heqES, hexprEq]
+                  rw [hsumEq] at hf2Ev
+                  have hmulEq : (2 : ZMod p) ^ k * evalCoeffs w' Dk =
+                      (2 : ZMod p) ^ k * (((v / 2 ^ k % 2 : ℕ)) : ZMod p) := by
+                    linear_combination -hf2Ev
+                  have h2kNe := two_pow_ne_zero_of_le_prime hklt hpowP
+                  have hDkEq : evalCoeffs w' Dk = (((v / 2 ^ k % 2 : ℕ)) : ZMod p) :=
+                    mul_left_cancel₀ h2kNe hmulEq
+                  have hmod : v / 2 ^ k % 2 = 0 ∨ v / 2 ^ k % 2 = 1 := by omega
+                  have hbool : evalCoeffs w' Dk = 0 ∨ evalCoeffs w' Dk = 1 := by
+                    rw [hDkEq]
+                    rcases hmod with h0m | h1m
+                    · exact Or.inl (by simp [h0m])
+                    · exact Or.inr (by simp [h1m])
+                  exact isBitFormRow_holds_of_bool hw'0 hDkBit hbool
+          cases hgetE : (Opt.Inline.evalIntervalCert rows.rows excluded cert)[
+              Opt.key (Opt.canonical decomp.expr)]? with
+          | none => rw [hgetE] at h; cases h
+          | some prE =>
+            obtain ⟨loE, hiE⟩ := prE
+            rw [hgetE] at h
+            dsimp only at h
+            split at h
+            · rename_i hhiLt
+              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj h)
+              obtain ⟨hwfOut, hcomp⟩ := select_filter_wf_complete hwf rows.rows.size
+                (fun i ↦ excluded[i]?.getD false)
+              have hkept := foldRange_filter_spec rows.rows.size rows.rows.size
+                (fun i ↦ excluded[i]?.getD false)
+              refine ⟨⟨hwfOut, ?_, ?_⟩, hcomp.complete⟩
+              · intro w ⟨h0, hsat⟩
+                have hother : ∀ r q, r < rows.rows.size → excluded[r]?.getD false = false →
+                    rows.rows[r]? = some q → q.Holds w := by
+                  intro r q hrlt hexF hrget
+                  have hmem := (hkept.2 r).mpr ⟨hrlt, hexF⟩
+                  exact hsat q ((Opt.Rows.mem_select ..).mpr ⟨r, hmem, hrget⟩)
+                have hb := evalIntervalCert_sound h0 hother cert
+                have hIE := boundsSound_lookup hb hgetE
+                set v := (evalCoeffs w (Opt.canonical decomp.expr)).val
+                have hvLt : v < 2 ^ decomp.width := lt_of_le_of_lt hIE.2.2.2 hhiLt
+                set w' := (Opt.Inline.BackStep.deadNum2bits bitSlots (Opt.canonical decomp.expr)).apply w
+                have hw'NotMem : ∀ i, (∀ pr ∈ bitSlots.toList, pr.1 ≠ i) → w' i = w i :=
+                  fun i hne ↦ applyBitSlots_of_not_mem v w bitSlots.toList hne
+                have hw'0 : w' 0 = 1 := by
+                  rw [hw'NotMem 0 fun pr hpr ↦ by have := (hslotProps pr hpr).1; omega, h0]
+                have hw'Slot : ∀ pr ∈ bitSlots.toList,
+                    w' pr.1 = (((v / 2 ^ pr.2 % 2 : ℕ)) : ZMod p) :=
+                  fun pr hpr ↦ applyBitSlots_of_mem v w hnd hpr
+                have hw'BitRow : ∀ q,
+                    (bitSlots.toList.any fun (wi, _) ↦
+                      Opt.Inline.isBitFormRow q [(wi, (1 : ZMod p))]) = true →
+                    q.Holds w' := by
+                  intro q hbm
+                  obtain ⟨pr, hpr, hbit⟩ := List.any_eq_true.mp hbm
+                  have hev : evalCoeffs w' ([(pr.1, (1 : ZMod p))] : Coefficients p) =
+                      (((v / 2 ^ pr.2 % 2 : ℕ)) : ZMod p) := by
+                    simp [evalCoeffs_eq_termsValue, termsValue, hw'Slot pr hpr]
+                  have hmod : v / 2 ^ pr.2 % 2 = 0 ∨ v / 2 ^ pr.2 % 2 = 1 := by omega
+                  have hbool : evalCoeffs w' ([(pr.1, (1 : ZMod p))] : Coefficients p) = 0 ∨
+                      evalCoeffs w' ([(pr.1, (1 : ZMod p))] : Coefficients p) = 1 := by
+                    rw [hev]
+                    rcases hmod with h0m | h1m
+                    · exact Or.inl (by simp [h0m])
+                    · exact Or.inr (by simp [h1m])
+                  exact isBitFormRow_holds_of_bool hw'0 hbit hbool
+                have hexprEq : evalCoeffs w' (Opt.canonical decomp.expr) = (v : ZMod p) := by
+                  have hcg : evalCoeffs w' (Opt.canonical decomp.expr) =
+                      evalCoeffs w (Opt.canonical decomp.expr) :=
+                    evalCoeffs_congr fun term hterm ↦
+                      hw'NotMem term.1 fun pr hpr ↦ ((hslotProps pr hpr).2.2.2 term hterm).symm
+                  rw [hcg, ZMod.natCast_zmod_val]
+                refine ⟨hw'0, fun q hq ↦ ?_⟩
+                obtain ⟨r, hrget⟩ := Array.mem_iff_getElem?.mp hq
+                have hrlt : r < rows.rows.size := (Array.getElem?_eq_some_iff.mp hrget).1
+                by_cases hexR : excluded[r]?.getD false = true
+                · exact hshapeBranch w hvLt hw'0 hw'Slot hexprEq hw'BitRow r q
+                    ((hexIff r hrlt).mp hexR) hrget
+                · have hexF : excluded[r]?.getD false = false := Bool.eq_false_iff.mpr hexR
+                  have hqH := hother r q hrlt hexF hrget
+                  exact holds_applyBitSlots_of_not_mentions v bitSlots.toList
+                    (hkeptUnused r q hrlt hexF hrget) hqH
+              · intro w i hi
+                exact applyBitSlots_of_not_mem _ w bitSlots.toList fun pr hpr ↦ by
+                  have := (hslotProps pr hpr).1
+                  omega
+            · cases h
+
 /-- Prepending `(y, val)` to `ov` updates wire `y` in `lookupOverride`. -/
 private theorem lookupOverride_cons (y : ℕ) (val : ZMod p) (ov : List (ℕ × ZMod p))
     (w : ℕ → ZMod p) :
@@ -1826,6 +2511,17 @@ private theorem lookupOverride_cons (y : ℕ) (val : ZMod p) (ov : List (ℕ × 
     have hne : i ≠ y := fun e ↦ h (beq_iff_eq.mpr e.symm)
     rw [Function.update_of_ne hne]
 
+/-- `prependBitSlotOverrides` matches `applyBitSlots` under `lookupOverride`. -/
+private theorem lookupOverride_prependBitSlotOverrides [Fact p.Prime] (v : ℕ)
+    (w : ℕ → ZMod p) (ov : List (ℕ × ZMod p)) :
+    ∀ slots : List (ℕ × ℕ),
+      Opt.Inline.lookupOverride (Opt.Inline.prependBitSlotOverrides v slots ov) w =
+        Opt.Inline.applyBitSlots v (Opt.Inline.lookupOverride ov w) slots
+  | [] => rfl
+  | (wire, t) :: rest => by
+    unfold Opt.Inline.prependBitSlotOverrides Opt.Inline.applyBitSlots
+    rw [lookupOverride_cons, lookupOverride_prependBitSlotOverrides v w ov rest]
+
 /-- `stepOverrides` matches `BackStep.apply` under `lookupOverride`. -/
 private theorem lookupOverride_stepOverrides [Fact p.Prime] (step : Opt.Inline.BackStep p)
     (w : ℕ → ZMod p) (ov : List (ℕ × ZMod p)) :
@@ -1842,6 +2538,12 @@ private theorem lookupOverride_stepOverrides [Fact p.Prime] (step : Opt.Inline.B
     unfold Opt.Inline.BackStep.stepOverrides Opt.Inline.BackStep.apply
     dsimp only
     split <;> simp only [lookupOverride_cons]
+  | nonzeroInv inv E C k₁ =>
+    simp only [Opt.Inline.BackStep.stepOverrides, Opt.Inline.BackStep.apply, lookupOverride_cons]
+  | deadNum2bits bitSlots E =>
+    unfold Opt.Inline.BackStep.stepOverrides Opt.Inline.BackStep.apply
+    dsimp only
+    exact lookupOverride_prependBitSlotOverrides _ w ov bitSlots.toList
 
 /-- Empty inline log keeps the witness unchanged. -/
 theorem applyBack_empty [Fact p.Prime] (w : ℕ → ZMod p) :
@@ -2024,6 +2726,342 @@ private theorem stepDeadIsZero_equiv [Fact p.Prime] {rows : Opt.Rows p}
       funext (applyBack_push log step)
     rw [hback]
     exact h.trans (applyDeadIsZero_soundComplete h.wf hr) (fun _ _ ↦ trivial)
+
+/-- `stepBitFormZero` preserves `RowsPassEquiv`. -/
+private theorem stepBitFormZero_equiv [Fact p.Prime] {rows : Opt.Rows p}
+    {st : Opt.Inline.InlineState p} (h : RowsPassEquiv rows st.1 (Opt.Inline.applyBack st.2))
+    (j : ℕ) (D : Coefficients p) (cert : Opt.Inline.IntervalCert p)
+    (decomp? : Option (Opt.Inline.BinDecomp p × ℕ)) :
+    RowsPassEquiv rows (Opt.Inline.stepBitFormZero st j D cert decomp?).1.1
+      (Opt.Inline.applyBack (Opt.Inline.stepBitFormZero st j D cert decomp?).1.2) := by
+  obtain ⟨⟨cur, orig⟩, log⟩ := st
+  unfold Opt.Inline.stepBitFormZero
+  dsimp only
+  cases hr : Opt.Inline.applyBitFormZero cur j D cert decomp? with
+  | none => exact h
+  | some out => exact h.trans (applyBitFormZero_soundComplete h.wf hr) (fun _ _ ↦ trivial)
+
+/-- `stepNonzeroFactorZero` preserves `RowsPassEquiv`. -/
+private theorem stepNonzeroFactorZero_equiv [Fact p.Prime] {rows : Opt.Rows p}
+    {st : Opt.Inline.InlineState p} (h : RowsPassEquiv rows st.1 (Opt.Inline.applyBack st.2))
+    (j : ℕ) (cert : Opt.Inline.IntervalCert p) :
+    RowsPassEquiv rows (Opt.Inline.stepNonzeroFactorZero st j cert).1.1
+      (Opt.Inline.applyBack (Opt.Inline.stepNonzeroFactorZero st j cert).1.2) := by
+  obtain ⟨⟨cur, orig⟩, log⟩ := st
+  unfold Opt.Inline.stepNonzeroFactorZero
+  dsimp only
+  cases hr : Opt.Inline.applyNonzeroFactorZero cur j cert with
+  | none => exact h
+  | some out => exact h.trans (applyNonzeroFactorZero_soundComplete h.wf hr) (fun _ _ ↦ trivial)
+
+/-- `stepDeadNonzeroInv` preserves `RowsPassEquiv`. -/
+private theorem stepDeadNonzeroInv_equiv [Fact p.Prime] {rows : Opt.Rows p}
+    {st : Opt.Inline.InlineState p} (h : RowsPassEquiv rows st.1 (Opt.Inline.applyBack st.2))
+    (d inv : ℕ) (cert : Opt.Inline.IntervalCert p) :
+    RowsPassEquiv rows (Opt.Inline.stepDeadNonzeroInv st d inv cert).1.1
+      (Opt.Inline.applyBack (Opt.Inline.stepDeadNonzeroInv st d inv cert).1.2) := by
+  obtain ⟨⟨cur, orig⟩, log⟩ := st
+  unfold Opt.Inline.stepDeadNonzeroInv
+  dsimp only
+  cases hr : Opt.Inline.applyDeadNonzeroInv cur d inv cert with
+  | none => exact h
+  | some res =>
+    obtain ⟨out, step⟩ := res
+    have hback : Opt.Inline.applyBack (log.push step) =
+        fun w ↦ Opt.Inline.applyBack log (step.apply w) :=
+      funext (applyBack_push log step)
+    rw [hback]
+    exact h.trans (applyDeadNonzeroInv_soundComplete h.wf hr) (fun _ _ ↦ trivial)
+
+/-- `stepDeadNum2bits` preserves `RowsPassEquiv`. -/
+private theorem stepDeadNum2bits_equiv [Fact p.Prime] {rows : Opt.Rows p}
+    {st : Opt.Inline.InlineState p} (h : RowsPassEquiv rows st.1 (Opt.Inline.applyBack st.2))
+    (droppedRows : Array ℕ) (bitSlots : Array (ℕ × ℕ)) (decomp : Opt.Inline.BinDecomp p)
+    (elimIdx? : Option ℕ) (cert : Opt.Inline.IntervalCert p) :
+    RowsPassEquiv rows (Opt.Inline.stepDeadNum2bits st droppedRows bitSlots decomp elimIdx? cert).1.1
+      (Opt.Inline.applyBack
+        (Opt.Inline.stepDeadNum2bits st droppedRows bitSlots decomp elimIdx? cert).1.2) := by
+  obtain ⟨⟨cur, orig⟩, log⟩ := st
+  unfold Opt.Inline.stepDeadNum2bits
+  dsimp only
+  cases hr : Opt.Inline.applyDeadNum2bits cur droppedRows bitSlots decomp elimIdx? cert with
+  | none => exact h
+  | some res =>
+    obtain ⟨out, step⟩ := res
+    have hback : Opt.Inline.applyBack (log.push step) =
+        fun w ↦ Opt.Inline.applyBack log (step.apply w) :=
+      funext (applyBack_push log step)
+    rw [hback]
+    exact h.trans (applyDeadNum2bits_soundComplete h.wf hr) (fun _ _ ↦ trivial)
+
+/-- `narrowDecompStep` preserves `RowsPassEquiv`. -/
+private theorem narrowDecompStep_equiv [Fact p.Prime] {rows : Opt.Rows p}
+    (idx : Opt.Inline.IntervalIndex p) (acc : Opt.Inline.InlineState p × Bool)
+    (disc : Opt.Inline.DiscoveredDecomp p) (k : ℕ)
+    (hacc : RowsPassEquiv rows acc.1.1 (Opt.Inline.applyBack acc.1.2)) :
+    RowsPassEquiv rows (Opt.Inline.narrowDecompStep idx acc disc k).1.1
+      (Opt.Inline.applyBack (Opt.Inline.narrowDecompStep idx acc disc k).1.2) := by
+  obtain ⟨st', changed⟩ := acc
+  unfold Opt.Inline.narrowDecompStep
+  dsimp only at hacc ⊢
+  cases idx.evalLinearBound disc.decomp.expr with
+  | none => exact hacc
+  | some res =>
+    obtain ⟨⟨_, hi⟩, exprCert⟩ := res
+    dsimp only
+    by_cases hcond : (!(decide ((if hi == 0 then 0 else Nat.log2 hi + 1) < disc.decomp.width) &&
+        decide (hi < 2 ^ (if hi == 0 then 0 else Nat.log2 hi + 1)))) = true
+    · rw [if_pos hcond]; exact hacc
+    · rw [if_neg hcond]
+      exact foldRange_inv
+        (fun a : Opt.Inline.InlineState p × Opt.Inline.IntervalCert p × Bool ↦
+          RowsPassEquiv rows a.1.1 (Opt.Inline.applyBack a.1.2)) hacc
+        fun t a _ ha ↦ by
+          obtain ⟨st1, cert1, ch1⟩ := a
+          dsimp only at ha ⊢
+          cases disc.digitRows[t]? with
+          | none => exact ha
+          | some j =>
+            cases disc.decomp.digits[t]? with
+            | none => exact ha
+            | some dt =>
+              exact stepBitFormZero_equiv ha j (Opt.canonical dt) cert1 _
+
+/-- `zeroBitFormStep` preserves `RowsPassEquiv`. -/
+private theorem zeroBitFormStep_equiv [Fact p.Prime] {rows : Opt.Rows p}
+    (idx : Opt.Inline.IntervalIndex p) (acc : Opt.Inline.InlineState p × Bool)
+    (entry : ℕ × Coefficients p) (k : ℕ)
+    (hacc : RowsPassEquiv rows acc.1.1 (Opt.Inline.applyBack acc.1.2)) :
+    RowsPassEquiv rows (Opt.Inline.zeroBitFormStep idx acc entry k).1.1
+      (Opt.Inline.applyBack (Opt.Inline.zeroBitFormStep idx acc entry k).1.2) := by
+  obtain ⟨st', changed⟩ := acc
+  obtain ⟨r, D⟩ := entry
+  unfold Opt.Inline.zeroBitFormStep
+  dsimp only at hacc ⊢
+  have hsecond : ∀ (st1 : Opt.Inline.InlineState p),
+      RowsPassEquiv rows st1.1 (Opt.Inline.applyBack st1.2) →
+      RowsPassEquiv rows
+        (if (Opt.canonical ((0, 1) :: Opt.negated (Opt.canonical D))).isEmpty then (st1, changed)
+          else match idx.evalLinearBound (Opt.canonical ((0, 1) :: Opt.negated (Opt.canonical D))) with
+            | some ((0, 0), cert) =>
+              let (st2, ok2) := Opt.Inline.stepBitFormZero st1 r
+                (Opt.canonical ((0, 1) :: Opt.negated (Opt.canonical D))) cert none
+              (st2, changed || ok2)
+            | _ => (st1, changed)).1.1
+        (Opt.Inline.applyBack
+          (if (Opt.canonical ((0, 1) :: Opt.negated (Opt.canonical D))).isEmpty then (st1, changed)
+            else match idx.evalLinearBound (Opt.canonical ((0, 1) :: Opt.negated (Opt.canonical D))) with
+              | some ((0, 0), cert) =>
+                let (st2, ok2) := Opt.Inline.stepBitFormZero st1 r
+                  (Opt.canonical ((0, 1) :: Opt.negated (Opt.canonical D))) cert none
+                (st2, changed || ok2)
+              | _ => (st1, changed)).1.2) := by
+    intro st1 h1
+    split
+    · exact h1
+    · cases idx.evalLinearBound (Opt.canonical ((0, 1) :: Opt.negated (Opt.canonical D))) with
+      | none => exact h1
+      | some res =>
+        obtain ⟨⟨lo, hi⟩, cert⟩ := res
+        cases lo with
+        | succ _ => exact h1
+        | zero =>
+          cases hi with
+          | succ _ => exact h1
+          | zero => exact stepBitFormZero_equiv h1 r _ cert none
+  cases idx.evalLinearBound (Opt.canonical D) with
+  | none =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    exact hsecond st' hacc
+  | some res =>
+    obtain ⟨⟨lo, hi⟩, cert⟩ := res
+    cases lo with
+    | succ _ =>
+      simp only [Bool.false_eq_true, ↓reduceIte]
+      exact hsecond st' hacc
+    | zero =>
+      cases hi with
+      | succ _ =>
+        simp only [Bool.false_eq_true, ↓reduceIte]
+        exact hsecond st' hacc
+      | zero =>
+        simp only
+        have hstep1 := stepBitFormZero_equiv hacc r (Opt.canonical D) cert none
+        rcases h1r : Opt.Inline.stepBitFormZero st' r (Opt.canonical D) cert none with ⟨st1, ok1⟩
+        rw [h1r] at hstep1
+        dsimp only at hstep1 ⊢
+        cases ok1 with
+        | true => simp only [↓reduceIte]; exact hstep1
+        | false => simp only [Bool.false_eq_true, ↓reduceIte]; exact hsecond st1 hstep1
+
+/-- `nonzeroFactorStep` preserves `RowsPassEquiv`. -/
+private theorem nonzeroFactorStep_equiv [Fact p.Prime] {rows : Opt.Rows p}
+    (idx : Opt.Inline.IntervalIndex p) (acc : Opt.Inline.InlineState p × Bool) (j : ℕ)
+    (hacc : RowsPassEquiv rows acc.1.1 (Opt.Inline.applyBack acc.1.2)) :
+    RowsPassEquiv rows (Opt.Inline.nonzeroFactorStep idx acc j).1.1
+      (Opt.Inline.applyBack (Opt.Inline.nonzeroFactorStep idx acc j).1.2) := by
+  obtain ⟨st', changed⟩ := acc
+  unfold Opt.Inline.nonzeroFactorStep
+  dsimp only at hacc ⊢
+  cases st'.1.1.rows[j]? with
+  | none => exact hacc
+  | some qj =>
+    dsimp only
+    split
+    · exact hacc
+    · split
+      · exact hacc
+      · rename_i cert _
+        exact stepNonzeroFactorZero_equiv hacc j cert
+
+/-- `simplifyIntervalRows` preserves `RowsPassEquiv`. -/
+private theorem simplifyIntervalRows_equiv [Fact p.Prime] {rows : Opt.Rows p}
+    {st : Opt.Inline.InlineState p} (h : RowsPassEquiv rows st.1 (Opt.Inline.applyBack st.2)) :
+    RowsPassEquiv rows (Opt.Inline.simplifyIntervalRows st).1.1
+      (Opt.Inline.applyBack (Opt.Inline.simplifyIntervalRows st).1.2) := by
+  unfold Opt.Inline.simplifyIntervalRows
+  dsimp only
+  set idx := Opt.Inline.discoverIntervals st.1.1 (Array.replicate st.1.1.rows.size false)
+  have h1 : RowsPassEquiv rows
+      (Opt.foldIdx idx.decomps (st, false) (Opt.Inline.narrowDecompStep idx)).1.1
+      (Opt.Inline.applyBack
+        (Opt.foldIdx idx.decomps (st, false) (Opt.Inline.narrowDecompStep idx)).1.2) :=
+    foldIdx_inv (fun acc : Opt.Inline.InlineState p × Bool ↦
+      RowsPassEquiv rows acc.1.1 (Opt.Inline.applyBack acc.1.2)) h
+      fun k _ acc hacc ↦ narrowDecompStep_equiv idx acc idx.decomps[k] k hacc
+  have h2 : RowsPassEquiv rows
+      (Opt.foldIdx idx.bitFormRows
+        ((Opt.foldIdx idx.decomps (st, false) (Opt.Inline.narrowDecompStep idx)).1,
+          (Opt.foldIdx idx.decomps (st, false) (Opt.Inline.narrowDecompStep idx)).2)
+        (Opt.Inline.zeroBitFormStep idx)).1.1
+      (Opt.Inline.applyBack
+        (Opt.foldIdx idx.bitFormRows
+          ((Opt.foldIdx idx.decomps (st, false) (Opt.Inline.narrowDecompStep idx)).1,
+            (Opt.foldIdx idx.decomps (st, false) (Opt.Inline.narrowDecompStep idx)).2)
+          (Opt.Inline.zeroBitFormStep idx)).1.2) :=
+    foldIdx_inv (fun acc : Opt.Inline.InlineState p × Bool ↦
+      RowsPassEquiv rows acc.1.1 (Opt.Inline.applyBack acc.1.2)) h1
+      fun k _ acc hacc ↦ zeroBitFormStep_equiv idx acc idx.bitFormRows[k] k hacc
+  exact foldRange_inv (fun acc : Opt.Inline.InlineState p × Bool ↦
+    RowsPassEquiv rows acc.1.1 (Opt.Inline.applyBack acc.1.2)) h2
+    fun j acc _ hacc ↦ nonzeroFactorStep_equiv idx acc j hacc
+
+/-- `dropDeadNonzeroInvStep` preserves `RowsPassEquiv`. -/
+private theorem dropDeadNonzeroInvStep_equiv [Fact p.Prime] {rows : Opt.Rows p}
+    (useRows : Array (Array ℕ)) (idx0 : Opt.Inline.IntervalIndex p)
+    (acc : Opt.Inline.InlineState p × Bool) (idx : ℕ)
+    (hacc : RowsPassEquiv rows acc.1.1 (Opt.Inline.applyBack acc.1.2)) :
+    RowsPassEquiv rows (Opt.Inline.dropDeadNonzeroInvStep useRows idx0 acc idx).1.1
+      (Opt.Inline.applyBack (Opt.Inline.dropDeadNonzeroInvStep useRows idx0 acc idx).1.2) := by
+  obtain ⟨st', dropped⟩ := acc
+  unfold Opt.Inline.dropDeadNonzeroInvStep
+  dsimp only at hacc ⊢
+  cases dropped with
+  | true => simp only [↓reduceIte]; exact hacc
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    split
+    · exact hacc
+    · split
+      · exact hacc
+      · cases (useRows[st'.1.1.numWires - 1 - idx]?.getD #[])[0]? with
+        | none => exact hacc
+        | some d =>
+          dsimp only
+          cases st'.1.1.rows[d]? with
+          | none => exact hacc
+          | some qd =>
+            dsimp only
+            split
+            · exact hacc
+            · cases Opt.Inline.extractSingleWireFactor? (st'.1.1.numWires - 1 - idx)
+                  (Opt.canonical qd.A) (Opt.canonical qd.B) with
+              | none => exact hacc
+              | some pr =>
+                obtain ⟨_, E⟩ := pr
+                dsimp only
+                split
+                · exact hacc
+                · split
+                  · exact hacc
+                  · rename_i cert _
+                    exact stepDeadNonzeroInv_equiv hacc d (st'.1.1.numWires - 1 - idx) cert
+
+/-- `dropDeadNum2bitsStep` preserves `RowsPassEquiv`. -/
+private theorem dropDeadNum2bitsStep_equiv [Fact p.Prime] {rows : Opt.Rows p}
+    (useRows : Array (Array ℕ)) (idx0 : Opt.Inline.IntervalIndex p)
+    (acc : Opt.Inline.InlineState p × Bool)
+    (disc : Opt.Inline.DiscoveredDecomp p) (k : ℕ)
+    (hacc : RowsPassEquiv rows acc.1.1 (Opt.Inline.applyBack acc.1.2)) :
+    RowsPassEquiv rows (Opt.Inline.dropDeadNum2bitsStep useRows idx0 acc disc k).1.1
+      (Opt.Inline.applyBack (Opt.Inline.dropDeadNum2bitsStep useRows idx0 acc disc k).1.2) := by
+  obtain ⟨st', dropped⟩ := acc
+  unfold Opt.Inline.dropDeadNum2bitsStep
+  dsimp only at hacc ⊢
+  cases dropped with
+  | true => simp only [↓reduceIte]; exact hacc
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    cases disc.bitSlots? with
+    | none => exact hacc
+    | some slots =>
+      dsimp only
+      by_cases hpre : (!(decide (2 ^ disc.decomp.width ≤ p) &&
+          Opt.Inline.checkBitSlots st'.1.1.numInputs st'.1.1.numWires disc.decomp.width
+            (Opt.canonical disc.decomp.expr) [] slots.toList)) = true
+      · rw [if_pos hpre]; exact hacc
+      · rw [if_neg hpre]
+        cases Opt.Inline.buildExcludedMask st'.1.1.rows.size disc.droppedRows with
+        | none => exact hacc
+        | some excluded =>
+          dsimp only
+          by_cases hloc : (!(slots.toList.all fun (w, _) ↦
+              Opt.foldIdx (useRows[w]?.getD #[]) true fun ok r _ ↦
+                ok && excluded[r]?.getD false)) = true
+          · rw [if_pos hloc]; exact hacc
+          · rw [if_neg hloc]
+            cases idx0.evalLinearBound (Opt.canonical disc.decomp.expr) with
+            | none => simp only [Bool.not_false, ↓reduceIte]; exact hacc
+            | some res0 =>
+              obtain ⟨⟨_, hi0⟩, _⟩ := res0
+              dsimp only
+              split
+              · exact hacc
+              · cases (Opt.Inline.discoverIntervals st'.1.1 excluded).evalLinearBound
+                    (Opt.canonical disc.decomp.expr) with
+                | none => exact hacc
+                | some res =>
+                  obtain ⟨⟨_, hi⟩, cert⟩ := res
+                  dsimp only
+                  by_cases hhi : hi < 2 ^ disc.decomp.width
+                  · rw [if_pos hhi]
+                    exact stepDeadNum2bits_equiv hacc disc.droppedRows slots disc.decomp disc.elimIdx? cert
+                  · rw [if_neg hhi]; exact hacc
+
+/-- `dropDeadIntervalSweep` preserves `RowsPassEquiv`. -/
+private theorem dropDeadIntervalSweep_equiv [Fact p.Prime] {rows : Opt.Rows p}
+    {st : Opt.Inline.InlineState p} (h : RowsPassEquiv rows st.1 (Opt.Inline.applyBack st.2)) :
+    RowsPassEquiv rows (Opt.Inline.dropDeadIntervalSweep st).1.1
+      (Opt.Inline.applyBack (Opt.Inline.dropDeadIntervalSweep st).1.2) := by
+  unfold Opt.Inline.dropDeadIntervalSweep
+  dsimp only
+  set idx0 := Opt.Inline.discoverIntervals st.1.1 (Array.replicate st.1.1.rows.size false)
+  have hinv : ∀ (useRows : Array (Array ℕ)),
+      RowsPassEquiv rows
+        (Opt.foldRange 0 (st.1.1.numWires - (st.1.1.numInputs + 1)) (st, false)
+          (Opt.Inline.dropDeadNonzeroInvStep useRows idx0)).1.1
+        (Opt.Inline.applyBack
+          (Opt.foldRange 0 (st.1.1.numWires - (st.1.1.numInputs + 1)) (st, false)
+            (Opt.Inline.dropDeadNonzeroInvStep useRows idx0)).1.2) :=
+    fun useRows ↦ foldRange_inv
+      (fun acc : Opt.Inline.InlineState p × Bool ↦
+        RowsPassEquiv rows acc.1.1 (Opt.Inline.applyBack acc.1.2)) h
+      fun k acc _ hacc ↦ dropDeadNonzeroInvStep_equiv useRows idx0 acc k hacc
+  split
+  · exact hinv _
+  · exact foldIdx_inv (fun acc : Opt.Inline.InlineState p × Bool ↦
+      RowsPassEquiv rows acc.1.1 (Opt.Inline.applyBack acc.1.2)) (hinv _)
+      fun k _ acc hacc ↦ dropDeadNum2bitsStep_equiv _ idx0 acc _ k hacc
 
 /-- `tryModLinearWire` preserves `RowsPassEquiv`. -/
 private theorem tryModLinearWire_equiv [Fact p.Prime] {rows : Opt.Rows p}
@@ -2232,7 +3270,9 @@ private theorem dropDeadUnits_equiv [Fact p.Prime] {rows : Opt.Rows p}
           fun idx acc _ hacc ↦ dropDeadWireStep_equiv _ useRows acc idx hacc
       split
       · exact ih _ true (hsweep _)
-      · exact hsweep _
+      · split
+        · exact ih _ true (dropDeadIntervalSweep_equiv (hsweep _))
+        · exact dropDeadIntervalSweep_equiv (hsweep _)
   exact hgo _ st false h
 
 /-- `simplifyBoolRowStep` preserves `RowsPassEquiv`. -/
@@ -2334,7 +3374,7 @@ private theorem runRound_equiv [Fact p.Prime] {rows : Opt.Rows p}
   unfold Opt.Inline.runRound
   dsimp only
   exact dropDeadUnits_equiv (inlineWiresRound_equiv
-    (simplifyBoolRows_equiv (simplifyImpliedZeroRows_equiv h) _) _ _ _)
+    (simplifyIntervalRows_equiv (simplifyBoolRows_equiv (simplifyImpliedZeroRows_equiv h) _)) _ _ _)
 
 /-- `runWithLog` satisfies `RowsPassEquiv` on well-formed rows. -/
 private theorem runWithLog_equiv [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF) :

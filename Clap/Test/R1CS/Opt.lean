@@ -10,6 +10,9 @@ import Clap.Lang.Core.FB.not
 import Clap.Lang.Core.FB.conditionallyAssert
 import Clap.Lang.Core.FB.eq
 import Clap.Lang.Core.FB.ofBool
+import Clap.Lang.Core.FB.assert
+import Clap.Lang.Core.FUnit.assert_range
+import Clap.Lang.Core.F.lessThan
 import Clap.Lang.Data.FArray.OneHotRaw
 import Clap.Lang.Data.FArray.xorScan
 
@@ -1555,6 +1558,165 @@ example : let inlineNoUF : Passes := { inline := true, duplicates := true, freeR
       sameInputsFast program inlined &&
       sameInputsFast program inlineNoUF &&
       inlineLiftsBackFast program := by
+  native_decide
+
+/-! ### Interval narrowing and redundant gate elimination -/
+
+private instance : Fact (Nat.Prime 17) := ⟨by norm_num⟩
+private instance : Fact (Nat.Prime 1031) := ⟨by norm_num⟩
+
+/-- `assert_range 2 x` feeding a 4-bit `num2bits` whose high bit is checked against `z`. -/
+def narrowNum2bits4Program : ClapM 17 Unit := do
+  let x ← liftM (mkVar (p := 17) 0)
+  let z ← liftM (mkVar (p := 17) 1)
+  Lang.assert_range 2 x
+  let b ← Lang.num2bits 4 x
+  eq0 (← b[3] - z)
+
+/-- Redundant 4-bit range check after a 2-bit range check on the same input. -/
+def redundantRangeProgram : ClapM 17 Unit := do
+  let x ← liftM (mkVar (p := 17) 0)
+  Lang.assert_range 2 x
+  Lang.assert_range 4 x
+
+/-- Sum of two 8-bit inputs decomposed to 16 bits with top bit checked against `c`. -/
+def boundedSumProgram : ClapM 65537 Unit := do
+  let a ← liftM (mkVar (p := 65537) 0)
+  let b ← liftM (mkVar (p := 65537) 1)
+  let c ← liftM (mkVar (p := 65537) 2)
+  Lang.assert_range 8 a
+  Lang.assert_range 8 b
+  let bits ← Lang.num2bits 16 (← a + b)
+  eq0 (← bits[15] - c)
+
+/-- Sum of two 8-bit inputs decomposed to 16 bits with both bit 0 and bit 15 observed. -/
+def boundedSumObservedLowProgram : ClapM 65537 Unit := do
+  let a ← liftM (mkVar (p := 65537) 0)
+  let b ← liftM (mkVar (p := 65537) 1)
+  let c ← liftM (mkVar (p := 65537) 2)
+  let d ← liftM (mkVar (p := 65537) 3)
+  Lang.assert_range 8 a
+  Lang.assert_range 8 b
+  let bits ← Lang.num2bits 16 (← a + b)
+  eq0 (← bits[15] - c)
+  eq0 (← bits[0] - d)
+
+/-- Statically true 8-bit `lessThan` on a 4-bit range-checked input. -/
+def staticLessThanProgram : ClapM 1031 Unit := do
+  let a ← liftM (mkVar (p := 1031) 0)
+  Lang.assert_range 4 a
+  let lt ← Lang.lessThan 8 a (← Lang.mkF 20)
+  Lang.assert lt
+
+/-- Statically true 8-bit `lessThan` bound to an output input wire. -/
+def staticLessThanOutProgram : ClapM 1031 Unit := do
+  let a ← liftM (mkVar (p := 1031) 0)
+  let out ← liftM (mkVar (p := 1031) 1)
+  Lang.assert_range 4 a
+  let lt ← Lang.lessThan 8 a (← Lang.mkF 20)
+  eq0 (← lt - out)
+
+/-- Strictly nonzero `isZero (x + 2)` over `ZMod 7` with `x ∈ [0, 1]`. -/
+def nonzeroIsZero7Program : ClapM 7 Unit := do
+  let x ← input 0
+  let y ← input 1
+  let _ ← input 2
+  Lang.assert_range 1 x
+  let o ← isZero (← x + (← lit 2))
+  eq0 (← o - y)
+
+/-- Out-of-range equality `eq c 300` on an 8-bit byte over `ZMod 65537`. -/
+def outOfRangeEqProgram : ClapM 65537 Unit := do
+  let c ← liftM (mkVar (p := 65537) 0)
+  let y ← liftM (mkVar (p := 65537) 1)
+  Lang.assert_range 8 c
+  let o ← Lang.eq c (← Lang.mkF 300)
+  eq0 (← o - y)
+
+/-- Nonnegative zero sum `x + 2 * y = 0` on booleans `x, y ∈ [0, 1]` over `ZMod 7`. -/
+def zeroSumSqueezeProgram : ClapM 7 Unit := do
+  let x ← input 0
+  let y ← input 1
+  let z ← input 2
+  Lang.assert_range 1 x
+  Lang.assert_range 1 y
+  eq0 (← x + (← (← lit 2) * y))
+  eq0 (← x - z)
+
+/-- Wraparound regression over `ZMod 7` where `x, y ∈ [0, 3]` allows `x + y + 2 ≡ 0 mod 7`. -/
+def wraparoundIsZeroProgram : ClapM 7 Unit := do
+  let x ← input 0
+  let y ← input 1
+  let z ← input 2
+  Lang.assert_range 2 x
+  Lang.assert_range 2 y
+  let o ← isZero (← (← x + y) + (← lit 2))
+  eq0 (← o - z)
+
+-- Narrowing and redundant range checks collapse `num2bits 4 x` and `num2bits 16 (a + b)`.
+example : (compile narrowNum2bits4Program 2 0 {}).toOption.map
+      (fun r ↦ (r.constraints.size, r.header.nWires.toNat)) == some (9, 9) &&
+    (compile narrowNum2bits4Program 2 0 Opt.all).toOption.map
+      (fun r ↦ (r.constraints.size, r.header.nWires.toNat)) == some (3, 4) &&
+    (checkedWith narrowNum2bits4Program #[3, 0] #[] Opt.all).toOption.isSome &&
+    (compile redundantRangeProgram 1 0 {}).toOption.map
+      (fun r ↦ (r.constraints.size, r.header.nWires.toNat)) == some (8, 8) &&
+    (compile redundantRangeProgram 1 0 Opt.all).toOption.map
+      (fun r ↦ (r.constraints.size, r.header.nWires.toNat)) == some (2, 3) &&
+    (checkedWith redundantRangeProgram #[3] #[] Opt.all).toOption.isSome := by
+  native_decide
+
+-- Bounded sum `a + b ∈ [0, 510] < 2^9` narrows `num2bits 16` to 9 rows when low bits are observed,
+-- and drops the entire remaining `num2bits` gate when only bit 15 is observed.
+example : (compile boundedSumProgram 3 0 {}).toOption.map
+      (fun r ↦ (r.constraints.size, r.header.nWires.toNat)) == some (36, 36) &&
+    (compile boundedSumProgram 3 0 compacted).toOption.map
+      (fun r ↦ (r.constraints.size, r.header.nWires.toNat)) == some (32, 32) &&
+    (compile boundedSumProgram 3 0 Opt.all).toOption.map
+      (fun r ↦ (r.constraints.size, r.header.nWires.toNat)) == some (17, 18) &&
+    (checkedWith boundedSumProgram #[255, 255, 0] #[] Opt.all).toOption.isSome &&
+    (compile boundedSumObservedLowProgram 4 0 compacted).toOption.map
+      (fun r ↦ (r.constraints.size, r.header.nWires.toNat)) == some (32, 32) &&
+    (compile boundedSumObservedLowProgram 4 0 Opt.all).toOption.map
+      (fun r ↦ (r.constraints.size, r.header.nWires.toNat)) == some (27, 27) &&
+    (checkedWith boundedSumObservedLowProgram #[255, 254, 0, 1] #[] Opt.all).toOption.isSome := by
+  native_decide
+
+-- Statically decided `lessThan 8 a 20` on 4-bit `a` drops its entire `num2bits` gate via `applyDeadNum2bits`.
+example : (compile staticLessThanProgram 1 0 {}).toOption.map
+      (fun r ↦ (r.constraints.size, r.header.nWires.toNat)) == some (16, 15) &&
+    (compile staticLessThanProgram 1 0 compacted).toOption.map
+      (fun r ↦ (r.constraints.size, r.header.nWires.toNat)) == some (12, 12) &&
+    (compile staticLessThanProgram 1 0 Opt.all).toOption.map
+      (fun r ↦ (r.constraints.size, r.header.nWires.toNat)) == some (4, 5) &&
+    (checkedWith staticLessThanProgram #[15] #[] Opt.all).toOption.isSome &&
+    (compile staticLessThanOutProgram 2 0 {}).toOption.map
+      (fun r ↦ (r.constraints.size, r.header.nWires.toNat)) == some (16, 16) &&
+    (compile staticLessThanOutProgram 2 0 Opt.all).toOption.map
+      (fun r ↦ (r.constraints.size, r.header.nWires.toNat)) == some (5, 6) &&
+    (checkedWith staticLessThanOutProgram #[15, 1] #[] Opt.all).toOption.isSome := by
+  native_decide
+
+-- Strictly nonzero `isZero` resolves `o = 0` and drops its dead inverse row and wire.
+example : countsOf nonzeroIsZero7Program compacted == (3, 5) &&
+    countsOf nonzeroIsZero7Program inlined == (2, 4) &&
+    (checkedWith nonzeroIsZero7Program #[1, 0, 0] #[] Opt.all).toOption.isSome &&
+    (compile outOfRangeEqProgram 2 0 {}).toOption.map
+      (fun r ↦ (r.constraints.size, r.header.nWires.toNat)) == some (12, 13) &&
+    (compile outOfRangeEqProgram 2 0 compacted).toOption.map
+      (fun r ↦ (r.constraints.size, r.header.nWires.toNat)) == some (10, 11) &&
+    (compile outOfRangeEqProgram 2 0 Opt.all).toOption.map
+      (fun r ↦ (r.constraints.size, r.header.nWires.toNat)) == some (9, 10) &&
+    (checkedWith outOfRangeEqProgram #[255, 0] #[] Opt.all).toOption.isSome := by
+  native_decide
+
+-- Zero-sum squeeze linearizes both bit rows, and wraparound over `ZMod 7` does not force `o = 0`.
+example : (rowsWith zeroSumSqueezeProgram inlined).rows.all
+      (fun q ↦ (Opt.linearForm? q.A q.B q.C).isSome) &&
+    countsOf wraparoundIsZeroProgram inlined == countsOf wraparoundIsZeroProgram compacted &&
+    (checkedWith wraparoundIsZeroProgram #[3, 2, 1] #[] Opt.all).toOption.isSome &&
+    [nonzeroIsZero7Program, zeroSumSqueezeProgram, wraparoundIsZeroProgram].all fun program ↦
+      sameInputsFast program inlined && inlineLiftsBackFast program := by
   native_decide
 
 /-! ## Selecting passes -/
