@@ -1564,6 +1564,376 @@ theorem applyDeadFreeRow_soundComplete [Fact p.Prime] {rows : Opt.Rows p} (hwf :
               exact (holds_update_of_rowMentions_false hm w _).mpr hqiH
           · simp [Opt.Inline.BackStep.apply, Function.update_of_ne (show i ≠ v by omega)]
 
+/-! ### Atomic step 6b (`applyDistributiveInline`) -/
+
+/-- A nonzero wire coefficient returned by `coeffOfWire` appears in the linear form. -/
+private theorem mem_of_coeffOfWire_ne_zero [Fact p.Prime] {a : Coefficients p} {y : ℕ} {c : ZMod p}
+    (hc : Opt.Inline.coeffOfWire a y = c) (hne : c.val ≠ 0) : (y, c) ∈ a := by
+  unfold Opt.Inline.coeffOfWire at hc
+  cases hf : a.find? (·.1 == y) with
+  | none =>
+    rw [hf] at hc
+    subst hc
+    exact absurd ZMod.val_zero hne
+  | some t =>
+    rw [hf] at hc
+    obtain ⟨i, d⟩ := t
+    dsimp only at hc
+    subst hc
+    have hmem := List.mem_of_find?_eq_some hf
+    have heq : i = y := beq_iff_eq.mp (by simpa using List.find?_some hf)
+    subst heq
+    exact hmem
+
+/-- `checkQuadFactorPair` implies the homogeneous bilinear sum identity on every wire assignment. -/
+private theorem checkQuadFactorPair_spec [Fact p.Prime] (w : ℕ → ZMod p)
+    {scale_d : ZMod p} {A'_h B'_h X₁ C₁ X₂ C₂ : Coefficients p}
+    (hu₁ : (Opt.monic X₁).2 ≠ 0) (hu₂ : (Opt.monic X₂).2 ≠ 0)
+    (hchk : Opt.Inline.checkQuadFactorPair scale_d A'_h B'_h
+      (Opt.monic X₁).1 (Opt.monic X₂).1 (Opt.monic X₁).2 (Opt.monic X₂).2 C₁ C₂ = true) :
+    evalCoeffs w A'_h * evalCoeffs w B'_h =
+      evalCoeffs w X₁ * evalCoeffs w C₁ + scale_d * (evalCoeffs w X₂ * evalCoeffs w C₂) := by
+  unfold Opt.Inline.checkQuadFactorPair at hchk
+  dsimp only at hchk
+  split at hchk
+  · cases hchk
+  · rename_i hokF
+    simp only [Bool.or_eq_true, Bool.not_eq_true', not_or] at hokF
+    have hFeq : (Opt.monic X₁).1 = (Opt.monic X₂).1 :=
+      eq_of_coeffsEq (Bool.eq_true_of_not_eq_false hokF.2)
+    set G := Opt.canonical
+      (Opt.scaled (Opt.inv (Opt.monic X₁).2) C₁ ++
+        Opt.scaled (scale_d * Opt.inv (Opt.monic X₂).2) C₂)
+    have hFG : evalCoeffs w (Opt.monic X₁).1 * evalCoeffs w G =
+        evalCoeffs w X₁ * evalCoeffs w C₁ + scale_d * (evalCoeffs w X₂ * evalCoeffs w C₂) := by
+      have hm₁ := termsValue_monic w X₁
+      have hm₂ := termsValue_monic w X₂
+      have hi₁ := inv_mul_self_of_ne_zero hu₁
+      have hi₂ := inv_mul_self_of_ne_zero hu₂
+      simp only [G, evalCoeffs_eq_termsValue, termsValue_canonical, termsValue_append,
+        termsValue_scaled]
+      rw [mul_add]
+      have h1 : termsValue w (Opt.monic X₁).1 * (Opt.inv (Opt.monic X₁).2 * termsValue w C₁) =
+          termsValue w X₁ * termsValue w C₁ := by
+        rw [hm₁]
+        linear_combination termsValue w X₁ * termsValue w C₁ * hi₁
+      have h2 : termsValue w (Opt.monic X₁).1 *
+            (scale_d * Opt.inv (Opt.monic X₂).2 * termsValue w C₂) =
+          scale_d * (termsValue w X₂ * termsValue w C₂) := by
+        rw [hFeq, hm₂]
+        linear_combination scale_d * termsValue w X₂ * termsValue w C₂ * hi₂
+      rw [h1, h2]
+    split at hchk
+    · rename_i hGempty
+      have hGnil : G = [] := List.isEmpty_iff.mp hGempty
+      have hG0 : evalCoeffs w G = 0 := by rw [hGnil]; rfl
+      rw [hG0, mul_zero] at hFG
+      rw [← hFG]
+      rcases Bool.or_eq_true_iff.mp hchk with hA | hB
+      · rw [List.isEmpty_iff.mp hA]; simp [evalCoeffs]
+      · rw [List.isEmpty_iff.mp hB]; simp [evalCoeffs]
+    · rw [← hFG]
+      rcases Bool.or_eq_true_iff.mp hchk with h1 | h2
+      · obtain ⟨hA, hB⟩ := Bool.and_eq_true_iff.mp h1
+        rw [eq_of_coeffsEq hA, eq_of_coeffsEq hB]
+      · obtain ⟨hB, hA⟩ := Bool.and_eq_true_iff.mp h2
+        rw [eq_of_coeffsEq hB, eq_of_coeffsEq hA, mul_comm]
+
+/-- `applyDistributiveInline` is sound and complete via `BackStep.freeRow y qd`. -/
+theorem applyDistributiveInline_soundComplete [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF)
+    {y d j : ℕ} {q' qd : NormalQuadratic p} {out : Opt.Rows p × Opt.RowsOrigin}
+    (hqd : rows.rows[d]? = some qd)
+    (h : Opt.Inline.applyDistributiveInline rows y d j q' = some out) :
+    RowsPassEquiv rows out (Opt.Inline.BackStep.freeRow y qd).apply := by
+  unfold Opt.Inline.applyDistributiveInline at h
+  dsimp only at h
+  set m := rows.rows.size
+  split at h
+  · cases h
+  · rename_i hbounds
+    simp only [Bool.not_eq_true', Bool.and_eq_false_iff, decide_eq_false_iff_not,
+      bne_eq_false_iff_eq, not_or, not_not] at hbounds
+    obtain ⟨⟨⟨⟨hdlt, hjlt⟩, hdj⟩, hyIn⟩, hyW⟩ := hbounds
+    rw [hqd] at h
+    cases hqj : rows.rows[j]? with
+    | none => rw [hqj] at h; cases h
+    | some qj =>
+      rw [hqj] at h
+      dsimp only at h
+      split at h
+      · cases h
+      · rename_i hq'
+        simp only [Bool.not_eq_true', Bool.and_eq_false_iff, not_or] at hq'
+        obtain ⟨⟨⟨hq'A, hq'B⟩, hq'C⟩, hq'NoY⟩ := hq'
+        have hq'Can : CanonicalOver rows.numWires q'.A ∧ CanonicalOver rows.numWires q'.B ∧
+            CanonicalOver rows.numWires q'.C :=
+          ⟨isCanonicalOver_iff.mp (Bool.eq_true_of_not_eq_false hq'A),
+            isCanonicalOver_iff.mp (Bool.eq_true_of_not_eq_false hq'B),
+            isCanonicalOver_iff.mp (Bool.eq_true_of_not_eq_false hq'C)⟩
+        have hq'NotM : Opt.Inline.rowMentions y q' = false := by
+          simpa using hq'NoY
+        split at h
+        · cases h
+        · rename_i hnotMul
+          simp only [Bool.or_eq_true, List.any_eq_true, beq_iff_eq, not_or, not_exists,
+            not_and] at hnotMul
+          obtain ⟨⟨⟨hnotAd, hnotBd⟩, hnotAj⟩, hnotBj⟩ := hnotMul
+          set okUnused := Opt.foldRange 0 m true fun ok i ↦
+            if !ok || i == d || i == j then ok
+            else match rows.rows[i]? with
+              | some qi => !Opt.Inline.rowMentions y qi
+              | none => false
+          cases hokU : okUnused with
+          | false =>
+            change (if (!okUnused) = true then none else _) = some out at h
+            rw [hokU] at h; cases h
+          | true =>
+            change (if (!okUnused) = true then none else _) = some out at h
+            rw [hokU] at h
+            simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+            set cAd := Opt.canonical qd.A
+            set cBd := Opt.canonical qd.B
+            set cCd := Opt.canonical qd.C
+            set cAj := Opt.canonical qj.A
+            set cBj := Opt.canonical qj.B
+            set cCj := Opt.canonical qj.C
+            set c_y := Opt.Inline.coeffOfWire cCd y
+            set d_y := Opt.Inline.coeffOfWire cCj y
+            split at h
+            · cases h
+            · rename_i hcdNe
+              simp only [Bool.not_eq_true', Bool.and_eq_false_iff, bne_eq_false_iff_eq,
+                not_or] at hcdNe
+              obtain ⟨hcyValNe, _⟩ := hcdNe
+              have hcyMem : (y, c_y) ∈ cCd := mem_of_coeffOfWire_ne_zero rfl hcyValNe
+              have hcyNe : c_y ≠ 0 := fun hz ↦ hcyValNe (by rw [hz, ZMod.val_zero])
+              set scale_d := -(d_y * Opt.inv c_y)
+              set L_qd := Opt.quadRHS (Opt.splitConst cAd).1 (Opt.splitConst cAd).2
+                (Opt.splitConst cBd).1 (Opt.splitConst cBd).2 cCd
+              set L_qj := Opt.quadRHS (Opt.splitConst cAj).1 (Opt.splitConst cAj).2
+                (Opt.splitConst cBj).1 (Opt.splitConst cBj).2 cCj
+              set L_q' := Opt.quadRHS (Opt.splitConst q'.A).1 (Opt.splitConst q'.A).2
+                (Opt.splitConst q'.B).1 (Opt.splitConst q'.B).2 q'.C
+              split at h
+              · cases h
+              · rename_i hAff
+                have hAffNil :
+                    Opt.canonical (L_q' ++ Opt.negated (L_qj ++ Opt.scaled scale_d L_qd)) = [] :=
+                  List.isEmpty_iff.mp (Bool.eq_true_of_not_eq_false (by simpa [Bool.not_eq_true'] using hAff))
+                have hAffEq : ∀ w : ℕ → ZMod p,
+                    evalCoeffs w L_q' = evalCoeffs w L_qj + scale_d * evalCoeffs w L_qd := by
+                  intro w
+                  have h0 : evalCoeffs w
+                      (Opt.canonical (L_q' ++ Opt.negated (L_qj ++ Opt.scaled scale_d L_qd))) = 0 := by
+                    rw [hAffNil]; rfl
+                  simp only [evalCoeffs_eq_termsValue, termsValue_canonical, termsValue_append,
+                    termsValue_negated, termsValue_scaled] at h0 ⊢
+                  linear_combination h0
+                split at h
+                · cases h
+                · rename_i huNe
+                  simp only [Bool.not_eq_true', Bool.and_eq_false_iff, bne_eq_false_iff_eq,
+                    not_or] at huNe
+                  have huAj : (Opt.monic (Opt.splitConst cAj).2).2 ≠ 0 :=
+                    fun hz ↦ huNe.1.1.1 (by rw [hz, ZMod.val_zero])
+                  have huBj : (Opt.monic (Opt.splitConst cBj).2).2 ≠ 0 :=
+                    fun hz ↦ huNe.1.1.2 (by rw [hz, ZMod.val_zero])
+                  have huAd : (Opt.monic (Opt.splitConst cAd).2).2 ≠ 0 :=
+                    fun hz ↦ huNe.1.2 (by rw [hz, ZMod.val_zero])
+                  have huBd : (Opt.monic (Opt.splitConst cBd).2).2 ≠ 0 :=
+                    fun hz ↦ huNe.2 (by rw [hz, ZMod.val_zero])
+                  split at h
+                  · cases h
+                  · rename_i hokQ
+                    simp only [Bool.not_eq_true'] at hokQ
+                    have hokQ' := Bool.eq_true_of_not_eq_false hokQ
+                    obtain rfl := Option.some.inj h
+                    have hQuadEq : ∀ w : ℕ → ZMod p,
+                        evalCoeffs w (Opt.splitConst q'.A).2 * evalCoeffs w (Opt.splitConst q'.B).2 =
+                        evalCoeffs w (Opt.splitConst cAj).2 * evalCoeffs w (Opt.splitConst cBj).2 +
+                          scale_d * (evalCoeffs w (Opt.splitConst cAd).2 *
+                            evalCoeffs w (Opt.splitConst cBd).2) := by
+                      intro w
+                      rcases Bool.or_eq_true_iff.mp hokQ' with h123 | h4
+                      · rcases Bool.or_eq_true_iff.mp h123 with h12 | h3
+                        · rcases Bool.or_eq_true_iff.mp h12 with h1 | h2
+                          · exact checkQuadFactorPair_spec w huAj huAd h1
+                          · rw [checkQuadFactorPair_spec w huAj huBd h2]; ring
+                        · rw [checkQuadFactorPair_spec w huBj huAd h3]; ring
+                      · rw [checkQuadFactorPair_spec w huBj huBd h4]; ring
+                    have hRowId : ∀ w : ℕ → ZMod p, w 0 = 1 →
+                        (evalCoeffs w q'.A * evalCoeffs w q'.B - evalCoeffs w q'.C) =
+                        (evalCoeffs w qj.A * evalCoeffs w qj.B - evalCoeffs w qj.C) +
+                          scale_d * (evalCoeffs w qd.A * evalCoeffs w qd.B - evalCoeffs w qd.C) := by
+                      intro w h0
+                      have hr' : evalCoeffs w q'.A * evalCoeffs w q'.B - evalCoeffs w q'.C =
+                          evalCoeffs w (Opt.splitConst q'.A).2 * evalCoeffs w (Opt.splitConst q'.B).2 -
+                            evalCoeffs w L_q' := by
+                        simp only [L_q', evalCoeffs_eq_termsValue, termsValue_quadRHS h0,
+                          termsValue_splitConst h0 q'.A, termsValue_splitConst h0 q'.B]
+                        ring
+                      have hrj : evalCoeffs w qj.A * evalCoeffs w qj.B - evalCoeffs w qj.C =
+                          evalCoeffs w (Opt.splitConst cAj).2 * evalCoeffs w (Opt.splitConst cBj).2 -
+                            evalCoeffs w L_qj := by
+                        have hc : evalCoeffs w qj.A = evalCoeffs w cAj ∧
+                            evalCoeffs w qj.B = evalCoeffs w cBj ∧
+                            evalCoeffs w qj.C = evalCoeffs w cCj := by
+                          simp [cAj, cBj, cCj, evalCoeffs_eq_termsValue, termsValue_canonical]
+                        rw [hc.1, hc.2.1, hc.2.2]
+                        simp only [L_qj, evalCoeffs_eq_termsValue, termsValue_quadRHS h0,
+                          termsValue_splitConst h0 cAj, termsValue_splitConst h0 cBj]
+                        ring
+                      have hrd : evalCoeffs w qd.A * evalCoeffs w qd.B - evalCoeffs w qd.C =
+                          evalCoeffs w (Opt.splitConst cAd).2 * evalCoeffs w (Opt.splitConst cBd).2 -
+                            evalCoeffs w L_qd := by
+                        have hc : evalCoeffs w qd.A = evalCoeffs w cAd ∧
+                            evalCoeffs w qd.B = evalCoeffs w cBd ∧
+                            evalCoeffs w qd.C = evalCoeffs w cCd := by
+                          simp [cAd, cBd, cCd, evalCoeffs_eq_termsValue, termsValue_canonical]
+                        rw [hc.1, hc.2.1, hc.2.2]
+                        simp only [L_qd, evalCoeffs_eq_termsValue, termsValue_quadRHS h0,
+                          termsValue_splitConst h0 cAd, termsValue_splitConst h0 cBd]
+                        ring
+                      rw [hr', hrj, hrd, hQuadEq w, hAffEq w]
+                      ring
+                    have hunused : ∀ i < m, i ≠ d → i ≠ j → ∀ qi, rows.rows[i]? = some qi →
+                        Opt.Inline.rowMentions y qi = false := by
+                      have hf := foldRange_induction (n := m) (init := true)
+                        (f := fun ok i ↦
+                          if !ok || i == d || i == j then ok
+                          else match rows.rows[i]? with
+                            | some qi => !Opt.Inline.rowMentions y qi
+                            | none => false)
+                        (P := fun k acc ↦ acc = true → ∀ i < k, i ≠ d → i ≠ j →
+                          ∀ qi, rows.rows[i]? = some qi → Opt.Inline.rowMentions y qi = false)
+                        (fun _ i hi ↦ absurd hi (Nat.not_lt_zero i))
+                        (fun k acc _ ih hnext i hi hid hij qi hqi ↦ by
+                          by_cases hacc : acc = true
+                          · subst hacc
+                            rcases Nat.lt_succ_iff_lt_or_eq.mp hi with hlt | rfl
+                            · exact ih rfl i hlt hid hij qi hqi
+                            · have hkd : (i == d) = false := beq_false_of_ne hid
+                              have hkj : (i == j) = false := beq_false_of_ne hij
+                              rw [Bool.not_true, Bool.false_or, hkd, Bool.false_or, hkj,
+                                if_neg (by decide), hqi] at hnext
+                              simpa using hnext
+                          · have hf0 : acc = false := Bool.eq_false_iff.mpr hacc
+                            subst hf0
+                            rw [Bool.not_false, Bool.true_or, Bool.true_or, if_pos rfl] at hnext
+                            cases hnext)
+                      exact hf hokU
+                    set updated := rows.rows.setIfInBounds j q'
+                    set rowsUpd : Opt.Rows p := { rows with rows := updated }
+                    set kept := Opt.foldRange 0 m (Array.emptyWithCapacity (m - 1)) fun out i ↦
+                      if i == d then out else out.push i
+                    have hupdSize : updated.size = m := Array.size_setIfInBounds
+                    have hwfUpd : rowsUpd.WF := by
+                      refine ⟨hwf.1, fun q hq ↦ ?_⟩
+                      obtain ⟨r, hrget⟩ := Array.mem_iff_getElem?.mp hq
+                      rw [Array.getElem?_setIfInBounds] at hrget
+                      split at hrget
+                      · obtain rfl := Option.some.inj hrget
+                        exact hq'Can
+                      · exact hwf.2 q (Array.mem_of_getElem? hrget)
+                    have hkept := foldRange_filter_spec m (m - 1) (· == d)
+                    have hwfOut : RowsPassWF rows (Opt.Rows.select rowsUpd kept) :=
+                      ⟨Opt.Rows.select_wf hwfUpd, rfl, fun _ _ ↦ rfl, fun _ hj ↦ hj, le_rfl,
+                        (Opt.Rows.size_select_le _ _).trans hkept.1⟩
+                    have hy0 : 0 ≠ y := by omega
+                    refine ⟨⟨hwfOut, ?_, fun w i hi ↦ ?_⟩, ?_⟩
+                    · intro w ⟨h0, hsat⟩
+                      set w' := (Opt.Inline.BackStep.freeRow y qd).apply w
+                      have hw'0 : w' 0 = 1 := by
+                        simp [w', Opt.Inline.BackStep.apply, Function.update_of_ne hy0, h0]
+                      have hqdH : qd.Holds w' := by
+                        have haff : ∀ x : ZMod p,
+                            (evalCoeffs (Function.update w y x) qd.A *
+                              evalCoeffs (Function.update w y x) qd.B -
+                              evalCoeffs (Function.update w y x) qd.C) =
+                            (evalCoeffs (Function.update w y 0) qd.A *
+                              evalCoeffs (Function.update w y 0) qd.B -
+                              evalCoeffs (Function.update w y 0) qd.C) + (-c_y) * x := by
+                          intro x
+                          have hA1 : evalCoeffs (Function.update w y x) qd.A = evalCoeffs w qd.A :=
+                            evalCoeffs_congr fun t ht ↦ Function.update_of_ne (hnotAd t ht) _ _
+                          have hA0 : evalCoeffs (Function.update w y 0) qd.A = evalCoeffs w qd.A :=
+                            evalCoeffs_congr fun t ht ↦ Function.update_of_ne (hnotAd t ht) _ _
+                          have hB1 : evalCoeffs (Function.update w y x) qd.B = evalCoeffs w qd.B :=
+                            evalCoeffs_congr fun t ht ↦ Function.update_of_ne (hnotBd t ht) _ _
+                          have hB0 : evalCoeffs (Function.update w y 0) qd.B = evalCoeffs w qd.B :=
+                            evalCoeffs_congr fun t ht ↦ Function.update_of_ne (hnotBd t ht) _ _
+                          rw [hA1, hA0, hB1, hB0]
+                          simp only [evalCoeffs_eq_termsValue]
+                          rw [← termsValue_canonical (Function.update w y x) qd.C,
+                            ← termsValue_canonical (Function.update w y 0) qd.C]
+                          change termsValue w qd.A * termsValue w qd.B - termsValue (Function.update w y x) cCd =
+                            termsValue w qd.A * termsValue w qd.B - termsValue (Function.update w y 0) cCd + (-c_y) * x
+                          rw [termsValue_update _ _ (sortedCoeffs_canonical qd.C) hcyMem]
+                          ring
+                        set valAt : ZMod p → ZMod p := fun x ↦
+                          evalCoeffs (Function.update w y x) qd.A * evalCoeffs (Function.update w y x) qd.B -
+                            evalCoeffs (Function.update w y x) qd.C
+                        have hval1 : valAt 1 = valAt 0 + (-c_y) := by
+                          simpa [valAt, mul_one] using haff 1
+                        have hden : valAt 0 - valAt 1 = c_y := by rw [hval1]; ring
+                        have hinv : Opt.inv (valAt 0 - valAt 1) * (valAt 0 - valAt 1) = 1 := by
+                          rw [hden]; exact inv_mul_self_of_ne_zero hcyNe
+                        have hsol : valAt (valAt 0 * Opt.inv (valAt 0 - valAt 1)) = 0 := by
+                          have hstep := haff (valAt 0 * Opt.inv (valAt 0 - valAt 1))
+                          change valAt (valAt 0 * Opt.inv (valAt 0 - valAt 1)) =
+                            valAt 0 + (-c_y) * (valAt 0 * Opt.inv (valAt 0 - valAt 1)) at hstep
+                          rw [hstep, hden]
+                          rw [hden] at hinv
+                          linear_combination -valAt 0 * hinv
+                        exact sub_eq_zero.mp hsol
+                      have hq'Mem : q' ∈ (Opt.Rows.select rowsUpd kept).1.rows := by
+                        rw [Opt.Rows.mem_select]
+                        refine ⟨j, (hkept.2 j).mpr ⟨hjlt, beq_false_of_ne (Ne.symm hdj)⟩, ?_⟩
+                        simp [rowsUpd, updated, Array.getElem?_setIfInBounds]; exact hjlt
+                      have hq'H' : q'.Holds w' :=
+                        (holds_update_of_rowMentions_false hq'NotM w _).mpr (hsat q' hq'Mem)
+                      refine ⟨hw'0, fun q hq ↦ ?_⟩
+                      obtain ⟨i, higet⟩ := Array.mem_iff_getElem?.mp hq
+                      have him : i < m := (Array.getElem?_eq_some_iff.mp higet).1
+                      by_cases hid : i = d
+                      · subst hid
+                        rw [hqd, Option.some.injEq] at higet
+                        subst higet
+                        exact hqdH
+                      · by_cases hij : i = j
+                        · subst hij
+                          rw [hqj, Option.some.injEq] at higet
+                          subst higet
+                          have hid' := hRowId w' hw'0
+                          have hq'0 : evalCoeffs w' q'.A * evalCoeffs w' q'.B - evalCoeffs w' q'.C = 0 :=
+                            sub_eq_zero.mpr hq'H'
+                          have hqd0 : evalCoeffs w' qd.A * evalCoeffs w' qd.B - evalCoeffs w' qd.C = 0 :=
+                            sub_eq_zero.mpr hqdH
+                          rw [hq'0, hqd0, mul_zero, add_zero] at hid'
+                          exact sub_eq_zero.mp hid'.symm
+                        · have hmem : q ∈ (Opt.Rows.select rowsUpd kept).1.rows := by
+                            rw [Opt.Rows.mem_select]
+                            refine ⟨i, (hkept.2 i).mpr ⟨him, beq_false_of_ne hid⟩, ?_⟩
+                            simp [rowsUpd, updated, Ne.symm hij, higet]
+                          have hm := hunused i him hid hij q higet
+                          exact (holds_update_of_rowMentions_false hm w _).mpr (hsat q hmem)
+                    · simp [Opt.Inline.BackStep.apply, Function.update_of_ne (show i ≠ y by omega)]
+                    · intro w _ ⟨h0, hrows⟩
+                      refine ⟨h0, fun q hq ↦ ?_⟩
+                      rw [Opt.Rows.mem_select] at hq
+                      obtain ⟨i, _, higet⟩ := hq
+                      simp only [rowsUpd, updated, Array.getElem?_setIfInBounds] at higet
+                      split at higet
+                      · obtain rfl := Option.some.inj higet
+                        have hid := hRowId w h0
+                        have hqj0 : evalCoeffs w qj.A * evalCoeffs w qj.B - evalCoeffs w qj.C = 0 :=
+                          sub_eq_zero.mpr (hrows qj (Array.mem_of_getElem? hqj))
+                        have hqd0 : evalCoeffs w qd.A * evalCoeffs w qd.B - evalCoeffs w qd.C = 0 :=
+                          sub_eq_zero.mpr (hrows qd (Array.mem_of_getElem? hqd))
+                        rw [hqj0, hqd0, mul_zero, add_zero] at hid
+                        exact sub_eq_zero.mp hid
+                      · exact hrows q (Array.mem_of_getElem? higet)
+
 /-! ### Atomic step 7 (`applyDeadIsZero`) -/
 
 /-- `applyDeadIsZero` is sound and complete via its logged `BackStep.deadIsZero`. -/
@@ -2671,6 +3041,27 @@ private theorem stepWireInline_equiv [Fact p.Prime] {rows : Opt.Rows p}
     rw [hback]
     exact h.trans (applyWireInline_soundComplete h.wf hr) (fun _ _ ↦ trivial)
 
+/-- `stepDistributiveInline` preserves `RowsPassEquiv`. -/
+private theorem stepDistributiveInline_equiv [Fact p.Prime] {rows : Opt.Rows p}
+    {st : Opt.Inline.InlineState p} (h : RowsPassEquiv rows st.1 (Opt.Inline.applyBack st.2))
+    (y d j : ℕ) (q' : NormalQuadratic p) :
+    RowsPassEquiv rows (Opt.Inline.stepDistributiveInline st y d j q').1.1
+      (Opt.Inline.applyBack (Opt.Inline.stepDistributiveInline st y d j q').1.2) := by
+  obtain ⟨⟨cur, orig⟩, log⟩ := st
+  unfold Opt.Inline.stepDistributiveInline
+  dsimp only
+  cases hqd : cur.rows[d]? with
+  | none => exact h
+  | some qd =>
+    cases hr : Opt.Inline.applyDistributiveInline cur y d j q' with
+    | none => exact h
+    | some out =>
+      have hback : Opt.Inline.applyBack (log.push (.freeRow y qd)) =
+          fun w ↦ Opt.Inline.applyBack log ((Opt.Inline.BackStep.freeRow y qd).apply w) :=
+        funext (applyBack_push log (.freeRow y qd))
+      rw [hback]
+      exact h.trans (applyDistributiveInline_soundComplete h.wf hqd hr) (fun _ _ ↦ trivial)
+
 /-- `stepDeadZeroFactor` preserves `RowsPassEquiv`. -/
 private theorem stepDeadZeroFactor_equiv [Fact p.Prime] {rows : Opt.Rows p}
     {st : Opt.Inline.InlineState p} (h : RowsPassEquiv rows st.1 (Opt.Inline.applyBack st.2))
@@ -3366,6 +3757,54 @@ private theorem inlineWiresRound_equiv [Fact p.Prime] {rows : Opt.Rows p}
       exact ih _ (inlineCandStep_equiv idx useRows acc cand hacc)
   exact hfold _ _ h
 
+/-- `distributiveInlineStep` preserves `RowsPassEquiv`. -/
+private theorem distributiveInlineStep_equiv [Fact p.Prime] {rows : Opt.Rows p}
+    (numInputs : ℕ) (useRows : Array (Array ℕ)) (mulUses : Array ℕ)
+    (acc : Opt.Inline.InlineState p × Array (Option ℕ) × Array Bool × Bool) (idx : ℕ)
+    (hacc : RowsPassEquiv rows acc.1.1 (Opt.Inline.applyBack acc.1.2)) :
+    RowsPassEquiv rows
+      (Opt.Inline.distributiveInlineStep numInputs useRows mulUses acc idx).1.1
+      (Opt.Inline.applyBack
+        (Opt.Inline.distributiveInlineStep numInputs useRows mulUses acc idx).1.2) := by
+  obtain ⟨st', o2c, rt, ch⟩ := acc
+  unfold Opt.Inline.distributiveInlineStep
+  dsimp only at hacc ⊢
+  split
+  · exact hacc
+  · split
+    · split
+      · exact hacc
+      · split
+        · rename_i dCur jCur _ _
+          split
+          · exact hacc
+          · split
+            · split
+              · exact hacc
+              · rename_i q' _
+                have hstep := stepDistributiveInline_equiv hacc (numInputs + 1 + idx) dCur jCur q'
+                rcases hs : Opt.Inline.stepDistributiveInline st' (numInputs + 1 + idx) dCur jCur q' with
+                  ⟨st1, ok⟩
+                rw [hs] at hstep
+                dsimp only at hstep ⊢
+                cases ok <;> exact hstep
+            · exact hacc
+        · exact hacc
+    · exact hacc
+
+/-- `distributiveInlineRound` preserves `RowsPassEquiv`. -/
+private theorem distributiveInlineRound_equiv [Fact p.Prime] {rows : Opt.Rows p}
+    {st : Opt.Inline.InlineState p} (h : RowsPassEquiv rows st.1 (Opt.Inline.applyBack st.2))
+    (useRows : Array (Array ℕ)) (mulUses : Array ℕ) :
+    RowsPassEquiv rows (Opt.Inline.distributiveInlineRound st useRows mulUses).1.1
+      (Opt.Inline.applyBack (Opt.Inline.distributiveInlineRound st useRows mulUses).1.2) := by
+  unfold Opt.Inline.distributiveInlineRound
+  dsimp only
+  exact foldRange_inv
+    (fun acc : Opt.Inline.InlineState p × Array (Option ℕ) × Array Bool × Bool ↦
+      RowsPassEquiv rows acc.1.1 (Opt.Inline.applyBack acc.1.2))
+    h (fun i acc _ hacc ↦ distributiveInlineStep_equiv _ useRows mulUses acc i hacc)
+
 /-- `runRound` preserves `RowsPassEquiv`. -/
 private theorem runRound_equiv [Fact p.Prime] {rows : Opt.Rows p}
     {st : Opt.Inline.InlineState p} (h : RowsPassEquiv rows st.1 (Opt.Inline.applyBack st.2)) :
@@ -3373,8 +3812,9 @@ private theorem runRound_equiv [Fact p.Prime] {rows : Opt.Rows p}
       (Opt.Inline.applyBack (Opt.Inline.runRound st).1.2) := by
   unfold Opt.Inline.runRound
   dsimp only
-  exact dropDeadUnits_equiv (inlineWiresRound_equiv
-    (simplifyIntervalRows_equiv (simplifyBoolRows_equiv (simplifyImpliedZeroRows_equiv h) _)) _ _ _)
+  exact dropDeadUnits_equiv (distributiveInlineRound_equiv (inlineWiresRound_equiv
+    (simplifyIntervalRows_equiv (simplifyBoolRows_equiv (simplifyImpliedZeroRows_equiv h) _))
+    _ _ _) _ _)
 
 /-- `runWithLog` satisfies `RowsPassEquiv` on well-formed rows. -/
 private theorem runWithLog_equiv [Fact p.Prime] {rows : Opt.Rows p} (hwf : rows.WF) :

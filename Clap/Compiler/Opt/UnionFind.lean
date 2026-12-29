@@ -95,7 +95,7 @@ def flatten (θ : Subst p) : Subst p :=
   foldRange 0 θ.forms.size θ find
 
 /-- Selected pivot wire and coefficient for `d = 0` when within the `cap` bound. -/
-def pivot? (numInputs numWires cap : ℕ) (occs : Array ℕ) (d : Coefficients p) :
+def pivot? (numInputs numWires cap : ℕ) (occs mulOccs : Array ℕ) (d : Coefficients p) :
     Option (ℕ × ZMod p) :=
   if d.length > (if cap == 1 then 2 else maxTerms + 1) then none else
   let cand := d.foldl (init := none) fun best (i, c) ↦
@@ -107,7 +107,9 @@ def pivot? (numInputs numWires cap : ℕ) (occs : Array ℕ) (d : Coefficients p
           else
             let oi := occs[i]?.getD 0
             let oj := occs[j]?.getD 0
-            oi < oj || (oi == oj && j ≤ i)
+            let zi := (mulOccs[i]?.getD 0) == 0
+            let zj := (mulOccs[j]?.getD 0) == 0
+            oi < oj || (oi == oj && ((zi && !zj) || (zi == zj && j ≤ i)))
         if take then some (i, c) else best
       | none => some (i, c)
     else best
@@ -118,17 +120,17 @@ def pivot? (numInputs numWires cap : ℕ) (occs : Array ℕ) (d : Coefficients p
     else none
 
 /-- `θ` with `d = 0` solved for its chosen pivot wire when within the `cap` bound. -/
-def solve (θ : Subst p) (numInputs cap : ℕ) (occs : Array ℕ) (d : Coefficients p) :
+def solve (θ : Subst p) (numInputs cap : ℕ) (occs mulOccs : Array ℕ) (d : Coefficients p) :
     Subst p × Bool :=
-  match pivot? numInputs θ.forms.size cap occs d with
+  match pivot? numInputs θ.forms.size cap occs mulOccs d with
   | none => (θ, false)
   | some (v, c) => (⟨θ.forms.set! v (some (scaled (-inv c) (d.filter (·.1 != v))))⟩, true)
 
 /-- `solve` on `d` resolved under `θ`. -/
-def union (θ : Subst p) (numInputs cap : ℕ) (occs : Array ℕ) (d : Coefficients p) :
+def union (θ : Subst p) (numInputs cap : ℕ) (occs mulOccs : Array ℕ) (d : Coefficients p) :
     Subst p × Bool :=
   let (d, θ) := θ.resolveCoeffs d
-  θ.solve numInputs cap occs d
+  θ.solve numInputs cap occs mulOccs d
 
 end Subst
 
@@ -247,7 +249,7 @@ def overlap (widths : Widths) (w : ℕ) (ids : List ℕ) (start : ℕ) :
 replaced. -/
 def addAll (numInputs : ℕ) (acc : Subst p × Bool) (eqs : Array (Coefficients p)) : Subst p × Bool :=
   foldIdx eqs acc fun (θ, changed) e _ ↦
-    let (θ, replaced) := θ.union numInputs 1 #[] e
+    let (θ, replaced) := θ.union numInputs 1 #[] #[] e
     (θ, changed || replaced)
 
 /-- `θ` with the equalities of every gate in order, each gate seen under the replacements so far,
@@ -301,6 +303,28 @@ def updateOccsQuad (occs : Array ℕ) (v : ℕ) (d : Coefficients p) : Array ℕ
     if 0 < w && w != v then occs.modify w fun ow ↦ (ow + ov) - 1 else occs
   occs.setIfInBounds v 0
 
+/-- Multiplicative side-occurrence count of each positive wire below `numWires` across non-linear rows. -/
+def mulOccsOf (numWires : ℕ) (rows : Array (NormalQuadratic p)) : Array ℕ :=
+  let side (acc : Array ℕ × Array ℕ) (stamp : ℕ) (a : Coefficients p) : Array ℕ × Array ℕ :=
+    a.foldl (init := acc) fun (occs, mark) (i, c) ↦
+      if 0 < i && i < numWires && c.val != 0 && mark[i]?.getD 0 != stamp then
+        (occs.modify i (· + 1), mark.setIfInBounds i stamp)
+      else (occs, mark)
+  (foldIdx rows (Array.replicate numWires 0, Array.replicate numWires 0) fun acc q j ↦
+    if (linearForm? q.A q.B q.C).isSome then acc
+    else
+      let acc := side acc (2 * j + 1) q.A
+      side acc (2 * j + 2) q.B).1
+
+/-- Updated multiplicative occurrence counts after eliminating pivot `v` using row `d = 0`. -/
+def updateMulOccs (mulOccs : Array ℕ) (v : ℕ) (d : Coefficients p) : Array ℕ :=
+  let mv := mulOccs[v]?.getD 0
+  let mulOccs :=
+    if mv == 0 then mulOccs
+    else d.foldl (init := mulOccs) fun mulOccs (w, _) ↦
+      if 0 < w && w != v then mulOccs.modify w (· + mv) else mulOccs
+  mulOccs.setIfInBounds v 0
+
 /-- The wires of `a` past the inputs, then `acc`. -/
 def wiresPast (numInputs : ℕ) (a : Coefficients p) (acc : List ℕ) : List ℕ :=
   a.foldl (fun ws (i, _) ↦ if numInputs < i then i :: ws else ws) acc
@@ -309,88 +333,90 @@ def wiresPast (numInputs : ℕ) (a : Coefficients p) (acc : List ℕ) : List ℕ
 def unreplaced (θ : Subst p) (ws : List ℕ) : Bool := ws.all fun w ↦ (θ.form? w).isNone
 
 /-- Row `q` under `θ` solved for a pivot wire when linear and within the `cap` bound. -/
-def visit (numInputs cap : ℕ) (occs : Array ℕ) (θ : Subst p) (q : NormalQuadratic p) :
-    Subst p × Array ℕ × Bool × List ℕ :=
+def visit (numInputs cap : ℕ) (occs mulOccs : Array ℕ) (θ : Subst p) (q : NormalQuadratic p) :
+    Subst p × Array ℕ × Array ℕ × Bool × List ℕ :=
   let (A, θ) := θ.resolveCoeffs q.A
   let (B, θ) := θ.resolveCoeffs q.B
   match linearForm? A B q.C with
-  | none => (θ, occs, false, wiresPast numInputs A (wiresPast numInputs B []))
+  | none => (θ, occs, mulOccs, false, wiresPast numInputs A (wiresPast numInputs B []))
   | some L =>
     let (d, θ) := θ.resolveCoeffs L
     let numWires := θ.forms.size
-    match θ.solve numInputs cap occs d with
+    match θ.solve numInputs cap occs mulOccs d with
     | (θ, true) =>
-      let occs := match Subst.pivot? numInputs numWires cap occs d with
-        | some (v, _) => updateOccs occs v d
-        | none => occs
-      (θ, occs, true, [])
-    | (θ, false) => (θ, occs, false, wiresPast numInputs d [])
+      let (occs, mulOccs) := match Subst.pivot? numInputs numWires cap occs mulOccs d with
+        | some (v, _) => (updateOccs occs v d, updateMulOccs mulOccs v d)
+        | none => (occs, mulOccs)
+      (θ, occs, mulOccs, true, [])
+    | (θ, false) => (θ, occs, mulOccs, false, wiresPast numInputs d [])
 
 /-- `visit` on each dirty row in order while threading updated occurrence counts. -/
-def sweep (rows : Rows p) (cap : ℕ) (occs : Array ℕ) (θ : Subst p)
-    (seen : Array (Option (List ℕ))) : Subst p × Array ℕ × Array (Option (List ℕ)) × Bool :=
-  foldIdx rows.rows (θ, occs, seen, false) fun (θ, occs, seen, changed) q i ↦
+def sweep (rows : Rows p) (cap : ℕ) (occs mulOccs : Array ℕ) (θ : Subst p)
+    (seen : Array (Option (List ℕ))) :
+    Subst p × Array ℕ × Array ℕ × Array (Option (List ℕ)) × Bool :=
+  foldIdx rows.rows (θ, occs, mulOccs, seen, false) fun (θ, occs, mulOccs, seen, changed) q i ↦
     if (match seen[i]? with | some (some ws) => unreplaced θ ws | _ => false) then
-      (θ, occs, seen, changed)
+      (θ, occs, mulOccs, seen, changed)
     else
-      let (θ, occs, replaced, ws) := visit rows.numInputs cap occs θ q
-      (θ, occs, seen.set! i (some ws), changed || replaced)
+      let (θ, occs, mulOccs, replaced, ws) := visit rows.numInputs cap occs mulOccs θ q
+      (θ, occs, mulOccs, seen.set! i (some ws), changed || replaced)
 
 /-- Row `q` matched against earlier monic quadratic keys in `seen` to solve an implied linear difference. -/
-def quadVisit (numInputs cap : ℕ) (occs : Array ℕ) (θ : Subst p)
+def quadVisit (numInputs cap : ℕ) (occs mulOccs : Array ℕ) (θ : Subst p)
     (seen : Std.HashMap (QuadKey p) (Coefficients p)) (q : NormalQuadratic p) :
-    Subst p × Array ℕ × Std.HashMap (QuadKey p) (Coefficients p) × Bool :=
+    Subst p × Array ℕ × Array ℕ × Std.HashMap (QuadKey p) (Coefficients p) × Bool :=
   let (A, θ) := θ.resolveCoeffs q.A
   let (B, θ) := θ.resolveCoeffs q.B
   match linearForm? A B q.C with
-  | some _ => (θ, occs, seen, false)
+  | some _ => (θ, occs, mulOccs, seen, false)
   | none =>
     let (C, θ) := θ.resolveCoeffs q.C
     match quadEntry? A B C with
-    | none => (θ, occs, seen, false)
+    | none => (θ, occs, mulOccs, seen, false)
     | some (qk, Lm) =>
       match seen[qk]? with
-      | none => (θ, occs, seen.insert qk Lm, false)
+      | none => (θ, occs, mulOccs, seen.insert qk Lm, false)
       | some L₀ =>
         let (d, θ) := θ.resolveCoeffs (Lm ++ negated L₀)
-        if d.isEmpty then (θ, occs, seen, false) else
+        if d.isEmpty then (θ, occs, mulOccs, seen, false) else
         let numWires := θ.forms.size
-        match θ.solve numInputs cap occs d with
+        match θ.solve numInputs cap occs mulOccs d with
         | (θ, true) =>
-          let occs := match Subst.pivot? numInputs numWires cap occs d with
-            | some (v, _) => updateOccsQuad occs v d
-            | none => occs
-          (θ, occs, seen, true)
-        | (θ, false) => (θ, occs, seen, false)
+          let (occs, mulOccs) := match Subst.pivot? numInputs numWires cap occs mulOccs d with
+            | some (v, _) => (updateOccsQuad occs v d, updateMulOccs mulOccs v d)
+            | none => (occs, mulOccs)
+          (θ, occs, mulOccs, seen, true)
+        | (θ, false) => (θ, occs, mulOccs, seen, false)
 
 /-- `quadVisit` on each row in order while threading seen quadratic keys and occurrence counts. -/
-def quadSweep (rows : Rows p) (cap : ℕ) (occs : Array ℕ) (θ : Subst p) :
-    Subst p × Array ℕ × Bool :=
-  let (θ, occs, _, changed) :=
+def quadSweep (rows : Rows p) (cap : ℕ) (occs mulOccs : Array ℕ) (θ : Subst p) :
+    Subst p × Array ℕ × Array ℕ × Bool :=
+  let (θ, occs, mulOccs, _, changed) :=
     foldIdx rows.rows
-      (θ, occs, (Std.HashMap.emptyWithCapacity rows.rows.size :
+      (θ, occs, mulOccs, (Std.HashMap.emptyWithCapacity rows.rows.size :
         Std.HashMap (QuadKey p) (Coefficients p)), false)
-      fun (θ, occs, seen, changed) q _ ↦
-        let (θ, occs, seen, replaced) := quadVisit rows.numInputs cap occs θ seen q
-        (θ, occs, seen, changed || replaced)
-  (θ, occs, changed)
+      fun (θ, occs, mulOccs, seen, changed) q _ ↦
+        let (θ, occs, mulOccs, seen, replaced) := quadVisit rows.numInputs cap occs mulOccs θ seen q
+        (θ, occs, mulOccs, seen, changed || replaced)
+  (θ, occs, mulOccs, changed)
 
 /-! ## Driver -/
 
 /-- Substitution built in rounds of gate equalities, row equalities, linear eliminations and quadratic deductions. -/
 def build (circuit : Circuit) (σ : HashConsSt p) (rows : Rows p) : Subst p :=
   let occs := occsOf rows.numWires rows.rows
-  go rounds occs ⟨.replicate rows.numWires none⟩ (.replicate rows.rows.size none)
+  let mulOccs := mulOccsOf rows.numWires rows.rows
+  go rounds occs mulOccs ⟨.replicate rows.numWires none⟩ (.replicate rows.rows.size none)
     (.replicate rows.rows.size none)
 where
-  go : ℕ → Array ℕ → Subst p → Array (Option (List ℕ)) → Array (Option (List ℕ)) → Subst p
-    | 0, _, θ, _, _ => θ.flatten
-    | n + 1, occs, θ, equalities, eliminations =>
+  go : ℕ → Array ℕ → Array ℕ → Subst p → Array (Option (List ℕ)) → Array (Option (List ℕ)) → Subst p
+    | 0, _, _, θ, _, _ => θ.flatten
+    | n + 1, occs, mulOccs, θ, equalities, eliminations =>
       let (θ, c₀) := gateSweep circuit σ rows.numInputs θ
-      let (θ, occs, equalities, c₁) := sweep rows 1 occs θ equalities
-      let (θ, occs, eliminations, c₂) := sweep rows fillCap occs θ eliminations
-      let (θ, occs, c₃) := quadSweep rows fillCap occs θ
-      if c₀ || c₁ || c₂ || c₃ then go n occs θ equalities eliminations else θ.flatten
+      let (θ, occs, mulOccs, equalities, c₁) := sweep rows 1 occs mulOccs θ equalities
+      let (θ, occs, mulOccs, eliminations, c₂) := sweep rows fillCap occs mulOccs θ eliminations
+      let (θ, occs, mulOccs, c₃) := quadSweep rows fillCap occs mulOccs θ
+      if c₀ || c₁ || c₂ || c₃ then go n occs mulOccs θ equalities eliminations else θ.flatten
 
 /-- The rows under the substitution. -/
 def run (circuit : Circuit) (σ : HashConsSt p) (rows : Rows p) : Rows p × RowsOrigin :=

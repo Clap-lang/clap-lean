@@ -16,7 +16,7 @@ variable {p : ℕ} [Fact (Nat.Prime p)]
 
 /-- Collect reachable nodes of `root` in `σ` in bottom-up post-order. -/
 def collectTopo (σ : HashConsSt p) (root : ExprRef) : Array ExprRef :=
-  go σ [(false, root)] {} #[] (2 * σ.size + 2)
+  go σ [(false, root)] {} #[] (4 * σ.size + 2)
 where
   go (σ : HashConsSt p) (stack : List (Bool × ExprRef)) (visited : Std.HashSet ExprRef)
       (out : Array ExprRef) : ℕ → Array ExprRef
@@ -67,6 +67,135 @@ def evalTopoPoly4 (σ : HashConsSt p) (isBool : ℕ → Bool) (isExcl : ℕ → 
     (defs : Std.HashMap ℕ (Poly4 p)) (useDefs : Bool) (topo : Array ExprRef) :
     Std.HashMap ExprRef (Poly4 p) :=
   foldIdx topo {} fun memo r _ ↦ stepPoly4 σ isBool isExcl defs useDefs memo r
+
+/-- Maximum linear term count per component of an unexpanded bilinear form. -/
+def maxBilinTerms : ℕ := 512
+
+/-- Unexpanded affine or rank-one bilinear form over canonical linear combinations. -/
+inductive BilinForm (p : ℕ) where
+  | lin (L : Coefficients p)
+  | quad (A B L : Coefficients p)
+
+namespace BilinForm
+
+/-- Negate a bilinear form. -/
+def neg (bf : BilinForm p) : BilinForm p :=
+  match bf with
+  | .lin L => .lin (Opt.negated L)
+  | .quad A B L => .quad (Opt.negated A) B (Opt.negated L)
+
+/-- Scale a bilinear form by a field constant. -/
+def scale (k : ZMod p) (bf : BilinForm p) : BilinForm p :=
+  if k.val == 0 then .lin []
+  else
+    match bf with
+    | .lin L => .lin (Opt.scaled k L)
+    | .quad A B L => .quad (Opt.scaled k A) B (Opt.scaled k L)
+
+/-- Add two bilinear forms, merging quadratic terms that share a monic factor. -/
+def add? (x y : BilinForm p) : Option (BilinForm p) :=
+  match x, y with
+  | .lin L₁, .lin L₂ =>
+    let L := Opt.canonical (L₁ ++ L₂)
+    if L.length ≤ maxBilinTerms then some (.lin L) else none
+  | .quad A B L₁, .lin L₂ =>
+    let L := Opt.canonical (L₁ ++ L₂)
+    if L.length ≤ maxBilinTerms then some (.quad A B L) else none
+  | .lin L₁, .quad A B L₂ =>
+    let L := Opt.canonical (L₁ ++ L₂)
+    if L.length ≤ maxBilinTerms then some (.quad A B L) else none
+  | .quad A₁ B₁ L₁, .quad A₂ B₂ L₂ =>
+    let (Am₁, uA₁) := Opt.monic A₁
+    let (Bm₁, uB₁) := Opt.monic B₁
+    let (Am₂, uA₂) := Opt.monic A₂
+    let (Bm₂, uB₂) := Opt.monic B₂
+    if !(uA₁.val != 0 && uB₁.val != 0 && uA₂.val != 0 && uB₂.val != 0) then none
+    else
+      let kAm₁ := Opt.key Am₁
+      let kBm₁ := Opt.key Bm₁
+      let kAm₂ := Opt.key Am₂
+      let kBm₂ := Opt.key Bm₂
+      let fg? : Option (Coefficients p × Coefficients p) :=
+        if kAm₁ == kAm₂ then
+          some (Am₁, Opt.canonical (Opt.scaled (Opt.inv uA₁) B₁ ++ Opt.scaled (Opt.inv uA₂) B₂))
+        else if kAm₁ == kBm₂ then
+          some (Am₁, Opt.canonical (Opt.scaled (Opt.inv uA₁) B₁ ++ Opt.scaled (Opt.inv uB₂) A₂))
+        else if kBm₁ == kAm₂ then
+          some (Bm₁, Opt.canonical (Opt.scaled (Opt.inv uB₁) A₁ ++ Opt.scaled (Opt.inv uA₂) B₂))
+        else if kBm₁ == kBm₂ then
+          some (Bm₁, Opt.canonical (Opt.scaled (Opt.inv uB₁) A₁ ++ Opt.scaled (Opt.inv uB₂) A₂))
+        else none
+      match fg? with
+      | none => none
+      | some (F, G) =>
+        let L := Opt.canonical (L₁ ++ L₂)
+        if F.length ≤ maxBilinTerms && G.length ≤ maxBilinTerms && L.length ≤ maxBilinTerms then
+          if G.isEmpty then some (.lin L) else some (.quad F G L)
+        else none
+
+/-- Subtract two bilinear forms. -/
+def sub? (x y : BilinForm p) : Option (BilinForm p) :=
+  add? x (neg y)
+
+/-- Multiply two bilinear forms when the result stays rank-one. -/
+def mul? (x y : BilinForm p) : Option (BilinForm p) :=
+  match x, y with
+  | .lin L₁, _ =>
+    match Opt.constantOf? L₁ with
+    | some k => some (scale k y)
+    | none =>
+      match y with
+      | .lin L₂ =>
+        match Opt.constantOf? L₂ with
+        | some k => some (scale k (.lin L₁))
+        | none =>
+          let _ : Mul (ZMod p) := inferInstance
+          let (a₀, Ah) := Opt.splitConst L₁
+          let (b₀, Bh) := Opt.splitConst L₂
+          let c := a₀ * b₀
+          let L := Opt.canonical
+            (Opt.scaled a₀ Bh ++ Opt.scaled b₀ Ah ++ (if c.val == 0 then [] else [(0, c)]))
+          if L.length > maxBilinTerms then none
+          else if Ah.isEmpty || Bh.isEmpty then some (.lin L)
+          else some (.quad Ah Bh L)
+      | .quad _ _ _ => none
+  | .quad _ _ _, .lin L₂ =>
+    match Opt.constantOf? L₂ with
+    | some k => some (scale k x)
+    | none => none
+  | .quad _ _ _, .quad _ _ _ => none
+
+/-- Convert a bilinear form to a rank-one quadratic row. -/
+def toRow (bf : BilinForm p) : NormalQuadratic p :=
+  match bf with
+  | .lin L => ⟨L, [(0, 1)], []⟩
+  | .quad A B L => ⟨A, B, Opt.negated L⟩
+
+end BilinForm
+
+/-- Compute the `BilinForm` of node `r` from `σ` and `memo`. -/
+def stepBilin (σ : HashConsSt p) (memo : Std.HashMap ExprRef (BilinForm p)) (r : ExprRef) :
+    Std.HashMap ExprRef (BilinForm p) :=
+  match σ.exprs[r]? with
+  | some (.c k) => memo.insert r (.lin (if k.val == 0 then [] else [(0, k)]))
+  | some (.v s) => memo.insert r (.lin [(s + 1, 1)])
+  | some (.binary_op l r' op) =>
+    match memo[l]?, memo[r']? with
+    | some bfL, some bfR =>
+      let res? := match op with
+        | .add => BilinForm.add? bfL bfR
+        | .sub => BilinForm.sub? bfL bfR
+        | .mul => BilinForm.mul? bfL bfR
+      match res? with
+      | some bf => memo.insert r bf
+      | none => memo
+    | _, _ => memo
+  | none => memo
+
+/-- Evaluate `topo` into a `BilinForm` memo table. -/
+def evalTopoBilin (σ : HashConsSt p) (topo : Array ExprRef) :
+    Std.HashMap ExprRef (BilinForm p) :=
+  foldIdx topo {} fun memo r _ ↦ stepBilin σ memo r
 
 /-- Wire indices at least one appearing in `q`. -/
 def wiresGe1 (q : NormalQuadratic p) : List ℕ :=
@@ -444,19 +573,24 @@ def rewriteAssertion (σ : HashConsSt p) (isBool : ℕ → Bool) (isExcl : ℕ �
     ExprRef × HashConsSt p × Array ExprRef :=
   let (rootRank, hasFact, hasDef) := checkAstRank σ isBool isExcl defs topo root
   if rootRank != .nonRank1 then
-    if !hasFact then (root, heap, origins)
+    if !hasFact && rootRank != .quad then (root, heap, origins)
     else
       let plainMat? : Option (NormalQuadratic p) :=
         match memoPlain[root]? with
         | some f =>
-          if isSimplePoly f || (rootRank == .quad && Poly4.maxDeg f ≤ 1) then
+          if (hasFact && isSimplePoly f) || (rootRank == .quad && Poly4.maxDeg f ≤ 1) then
             rowForPoly? f
           else none
-        | none => none
+        | none =>
+          if rootRank == .quad then
+            match (evalTopoBilin σ topo)[root]? with
+            | some (.lin L) => some ⟨L, [(0, 1)], []⟩
+            | _ => none
+          else none
       match plainMat? with
       | some q => runWithOrigin root (materializeRow q) heap origins
       | none =>
-        if rootRank == .quad && hasDef && topo.size ≤ 64 then
+        if hasFact && rootRank == .quad && hasDef && topo.size ≤ 64 then
           let memoDefs := evalTopoPoly4 σ isBool isExcl defs true topo
           match memoDefs[root]? with
           | some fDefs =>
@@ -469,6 +603,7 @@ def rewriteAssertion (σ : HashConsSt p) (isBool : ℕ → Bool) (isExcl : ℕ �
         else (root, heap, origins)
   else
     let memoDefs := if defs.isEmpty then {} else evalTopoPoly4 σ isBool isExcl defs true topo
+    let memoBilin := evalTopoBilin σ topo
     let (rewritten, ranks, heap', origins') :=
       foldIdx topo (({} : Std.HashMap ExprRef ExprRef), ({} : Std.HashMap ExprRef AstRank),
           heap, origins) fun (rewritten, ranks, heap, origins) r _ ↦
@@ -489,10 +624,23 @@ def rewriteAssertion (σ : HashConsSt p) (isBool : ℕ → Bool) (isExcl : ℕ �
                 rowForPoly? f
               else none
             | none => none
+          let tryBilin (bf? : Option (BilinForm p)) : Option (NormalQuadratic p) :=
+            match bf? with
+            | some bf =>
+              if curRank == .nonRank1 then some bf.toRow
+              else if curRank == .quad then
+                match bf with
+                | .lin L => some ⟨L, [(0, 1)], []⟩
+                | .quad _ _ _ => none
+              else none
+            | none => none
           let mat? :=
             match tryMat memoPlain[r]? true with
             | some q => some q
-            | none => if curRank == .nonRank1 then tryMat memoDefs[r]? false else none
+            | none =>
+              match tryBilin memoBilin[r]? with
+              | some q => some q
+              | none => if curRank == .nonRank1 then tryMat memoDefs[r]? false else none
           match mat? with
           | some q =>
             let (ref, heap, origins) := runWithOrigin r (materializeRow q) heap origins

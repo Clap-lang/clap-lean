@@ -1719,6 +1719,157 @@ example : (rowsWith zeroSumSqueezeProgram inlined).rows.all
       sameInputsFast program inlined && inlineLiftsBackFast program := by
   native_decide
 
+/-! ### Bilinear distributive factoring -/
+
+/-- Check exact input acceptance agreement between a constraint system and compiled R1CS over `ZMod 7`. -/
+private def samePreSpecInputs (program : ClapM 7 Unit) [HasTrace program] (nIn : ℕ)
+    (passes : Passes) : Bool :=
+  let (((_, circuit), _), σ) := ClapM.run program nIn {}
+  let cs := circuit.toCs σ nIn
+  match compile program nIn 0 passes with
+  | .error _ => false
+  | .ok r1cs =>
+    let rowHolds (w : Array (ZMod 7)) (c : Serialize.Constraint) : Bool :=
+      let eval (ts : Array (UInt32 × ℕ)) : ZMod 7 :=
+        ts.foldl (fun acc (i, k) ↦ acc + (k : ZMod 7) * w[i.toNat]?.getD 0) 0
+      eval c.termsA * eval c.termsB == eval c.termsC
+    (assignments nIn).all fun vals ↦
+      let inp := vals.toArray
+      let w := #[1] ++ inp
+      cs.runSpec inp == r1cs.constraints.all (rowHolds w)
+
+/-- Non-boolean distributive sum `s * x + s * y = z` without shares. -/
+def nonBoolDistribProgram : ClapM 7 Unit := do
+  let s ← input 0
+  let x ← input 1
+  let y ← input 2
+  let z ← input 3
+  let sx ← s * x
+  let sy ← s * y
+  eq0 (← (← sx + sy) - z)
+
+/-- Non-boolean multiplexer cancellation `(1 - s) * x + s * x = z` without shares. -/
+def nonBoolMuxCancelProgram : ClapM 7 Unit := do
+  let s ← input 0
+  let x ← input 1
+  let z ← input 2
+  let one ← lit 1
+  let ns ← one - s
+  let t1 ← ns * x
+  let t2 ← s * x
+  eq0 (← (← t1 + t2) - z)
+
+/-- Build a linear combination over `count` consecutive inputs starting at `start` with nonzero weights modulo 7. -/
+private def wideSumRange (start count shift : ℕ) : ClapM 7 (HashConsM.BoundRef 7) := do
+  let mut acc ← lit 0
+  for i in List.range count do
+    let w : ZMod 7 := (((i + shift) % 6 + 1 : ℕ) : ZMod 7)
+    let v ← input (start + i)
+    let term ← (← lit w) * v
+    acc ← acc + term
+  return acc
+
+/-- Wide pre-lowering distributive assertion `(A * B₁ + A * B₂) - z = 0` with 225 cross monomials. -/
+def widePreDistribProgram : ClapM 7 Unit := do
+  let a ← wideSumRange 0 15 0
+  let b1 ← wideSumRange 15 15 1
+  let b2 ← wideSumRange 15 15 2
+  let z ← input 30
+  let ab1 ← a * b1
+  let ab2 ← a * b2
+  eq0 (← (← ab1 + ab2) - z)
+
+/-- Wide pre-lowering non-boolean cancellation `((1 - s) * WideL + s * WideL) - z = 0` with 130 terms. -/
+def widePreMuxCancelProgram : ClapM 7 Unit := do
+  let s ← input 0
+  let wideL ← wideSumRange 1 130 1
+  let z ← input 131
+  let ns ← (← lit 1) - s
+  let t1 ← ns * wideL
+  let t2 ← s * wideL
+  eq0 (← (← t1 + t2) - z)
+
+/-- Shared distributive sum feeding a downstream multiplication so `mulOccs` breaks the pivot tie. -/
+def sharedDistribMulPivotProgram : ClapM 7 Unit := do
+  let x ← input 0
+  let y ← input 1
+  let z ← input 2
+  let s1 ← share (← x * y)
+  let s2 ← share (← x * z)
+  let u ← share (← s1 + s2)
+  eq0 (← (← u * z) - x)
+
+/-- Wide post-lowering shared distributive factoring with 225 cross monomials. -/
+def wideSharedDistribProgram : ClapM 7 Unit := do
+  let a ← wideSumRange 0 15 0
+  let b1 ← wideSumRange 15 15 1
+  let b2 ← wideSumRange 15 15 2
+  let z ← input 30
+  let s1 ← share (← a * b1)
+  let s2 ← share (← a * b2)
+  eq0 (← (← s1 + s2) - z)
+
+-- Non-boolean distributive assertions fail without `inline`, compile to 1 row with it, and keep exact semantics.
+example : (compile nonBoolDistribProgram 4 0 {}).toOption.isNone &&
+    (compile nonBoolDistribProgram 4 0 onlyCfold).toOption.isNone &&
+    (compile nonBoolDistribProgram 4 0 onlyInline).toOption.map (·.constraints.size) == some 1 &&
+    (compile nonBoolDistribProgram 4 0 Opt.all).toOption.map (·.constraints.size) == some 1 &&
+    samePreSpecInputs nonBoolDistribProgram 4 onlyInline &&
+    samePreSpecInputs nonBoolDistribProgram 4 Opt.all &&
+    compiledMessage nonBoolMuxCancelProgram {} != "ok" &&
+    compiledMessage nonBoolMuxCancelProgram onlyCfold != "ok" &&
+    (compile nonBoolMuxCancelProgram 3 0 onlyInline).toOption.map (·.constraints.size) == some 1 &&
+    (compile nonBoolMuxCancelProgram 3 0 Opt.all).toOption.map (·.constraints.size) == some 1 &&
+    samePreSpecInputs nonBoolMuxCancelProgram 3 onlyInline &&
+    samePreSpecInputs nonBoolMuxCancelProgram 3 Opt.all := by
+  native_decide
+
+-- Wide pre-lowering distributive factoring (225 monomials) and non-boolean cancellation (130 monomials) compile to 1 row.
+example : let ones30 : Array (ZMod 7) := Array.replicate 30 1
+    let ones131 : Array (ZMod 7) := Array.replicate 131 1
+    let sumRange (count shift : ℕ) : ZMod 7 :=
+      (List.range count).foldl (fun acc i ↦ acc + (((i + shift) % 6 + 1 : ℕ) : ZMod 7)) 0
+    let zDist := sumRange 15 0 * (sumRange 15 1 + sumRange 15 2)
+    let zMux := sumRange 130 1
+    (compile widePreDistribProgram 31 0 {}).toOption.isNone &&
+    (compile widePreDistribProgram 31 0 onlyCfold).toOption.isNone &&
+    (compile widePreDistribProgram 31 0 onlyInline).toOption.map (·.constraints.size) == some 1 &&
+    (compile widePreDistribProgram 31 0 Opt.all).toOption.map (·.constraints.size) == some 1 &&
+    (checkedWith widePreDistribProgram (ones30.push zDist) #[] Opt.all).toOption.isSome &&
+    (checkedWith widePreDistribProgram (ones30.push (zDist + 1)) #[] Opt.all).toOption.isNone &&
+    (compile widePreMuxCancelProgram 132 0 {}).toOption.isNone &&
+    (compile widePreMuxCancelProgram 132 0 onlyCfold).toOption.isNone &&
+    (compile widePreMuxCancelProgram 132 0 onlyInline).toOption.map (·.constraints.size) == some 1 &&
+    (compile widePreMuxCancelProgram 132 0 Opt.all).toOption.map (·.constraints.size) == some 1 &&
+    (checkedWith widePreMuxCancelProgram (ones131.push zMux) #[] Opt.all).toOption.isSome &&
+    (checkedWith widePreMuxCancelProgram (ones131.push (zMux + 1)) #[] Opt.all).toOption.isNone := by
+  native_decide
+
+-- Post-lowering `mulOccs` pivot tie-breaking plus distributive inlining shrinks 4 rows and 3 aux wires to 2 rows and 1 aux wire.
+example : countsOf sharedDistribMulPivotProgram {} == (4, 7) &&
+    countsOf sharedDistribMulPivotProgram inlined == (2, 5) &&
+    (compile sharedDistribMulPivotProgram 3 0 Opt.all).toOption.map
+      (fun r ↦ (r.constraints.size, r.header.nWires.toNat)) == some (2, 5) &&
+    sameInputs sharedDistribMulPivotProgram inlined &&
+    sameInputs sharedDistribMulPivotProgram Opt.all &&
+    inlineLiftsBack sharedDistribMulPivotProgram := by
+  native_decide
+
+-- Wide 15x15 post-lowering shared distributive factoring collapses 3 rows and 2 aux wires to 1 row and 0 aux wires.
+example : let ones30 : Array (ZMod 7) := Array.replicate 30 1
+    let sumRange (count shift : ℕ) : ZMod 7 :=
+      (List.range count).foldl (fun acc i ↦ acc + (((i + shift) % 6 + 1 : ℕ) : ZMod 7)) 0
+    let zDist := sumRange 15 0 * (sumRange 15 1 + sumRange 15 2)
+    (compile wideSharedDistribProgram 31 0 {}).toOption.map
+      (fun r ↦ (r.constraints.size, r.header.nWires.toNat)) == some (3, 34) &&
+    (compile wideSharedDistribProgram 31 0 compacted).toOption.map
+      (fun r ↦ (r.constraints.size, r.header.nWires.toNat)) == some (2, 33) &&
+    (compile wideSharedDistribProgram 31 0 Opt.all).toOption.map
+      (fun r ↦ (r.constraints.size, r.header.nWires.toNat)) == some (1, 32) &&
+    (checkedWith wideSharedDistribProgram (ones30.push zDist) #[] Opt.all).toOption.isSome &&
+    (checkedWith wideSharedDistribProgram (ones30.push (zDist + 1)) #[] Opt.all).toOption.isNone := by
+  native_decide
+
 /-! ## Selecting passes -/
 
 example : (byNames ["cfold"]).toOption == some onlyCfold := by native_decide

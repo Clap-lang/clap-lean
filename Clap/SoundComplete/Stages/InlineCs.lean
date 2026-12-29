@@ -902,6 +902,534 @@ theorem evalTopoPoly4_sound [Fact p.Prime] {σ : HashConsSt p} {T : Array (ZMod 
   refine foldIdx_inv (MemoSound σ T) (fun r f h ↦ by simp at h) fun i _ memo hm ↦
     stepPoly4_sound topo[i] hbool hexcl hdefs hm
 
+/-! ### Factored bilinear normalizer soundness -/
+
+/-- Every nonzero wire appearing in linear combination `a` has its slot in `S`. -/
+def CoeffsVarsIn (S : Set ℕ) (a : Coefficients p) : Prop :=
+  ∀ t ∈ a, t.1 = 0 ∨ t.1 - 1 ∈ S
+
+/-- Every component of a bilinear form uses only slots in `S`. -/
+def BilinVarsIn (S : Set ℕ) : Opt.Inline.BilinForm p → Prop
+  | .lin L => CoeffsVarsIn S L
+  | .quad A B L => CoeffsVarsIn S A ∧ CoeffsVarsIn S B ∧ CoeffsVarsIn S L
+
+/-- Value of a bilinear form on wire assignment `w`. -/
+def BilinForm.eval [Fact p.Prime] (w : ℕ → ZMod p) : Opt.Inline.BilinForm p → ZMod p
+  | .lin L => evalCoeffs w L
+  | .quad A B L => evalCoeffs w A * evalCoeffs w B + evalCoeffs w L
+
+/-- Appending linear combinations preserves `CoeffsVarsIn`. -/
+private theorem coeffsVarsIn_append {S : Set ℕ} {a b : Coefficients p}
+    (ha : CoeffsVarsIn S a) (hb : CoeffsVarsIn S b) : CoeffsVarsIn S (a ++ b) := by
+  intro t ht
+  rcases List.mem_append.mp ht with h1 | h2
+  · exact ha t h1
+  · exact hb t h2
+
+/-- Canonicalizing a linear combination preserves `CoeffsVarsIn`. -/
+private theorem coeffsVarsIn_canonical [Fact p.Prime] {S : Set ℕ} {a : Coefficients p}
+    (ha : CoeffsVarsIn S a) : CoeffsVarsIn S (Opt.canonical a) := by
+  intro t ht
+  obtain ⟨s, hs, heq⟩ := fst_mem_of_mem_canonical ht
+  rw [← heq]
+  exact ha s hs
+
+/-- Scaling a linear combination preserves `CoeffsVarsIn`. -/
+private theorem coeffsVarsIn_scaled [Fact p.Prime] {S : Set ℕ} (k : ZMod p) {a : Coefficients p}
+    (ha : CoeffsVarsIn S a) : CoeffsVarsIn S (Opt.scaled k a) := by
+  intro t ht
+  unfold Opt.scaled at ht
+  dsimp only at ht
+  obtain ⟨⟨i, c⟩, hs, rfl⟩ := List.mem_map.mp (List.mem_filter.mp ht).1
+  exact ha (i, c) hs
+
+/-- Negating a linear combination preserves `CoeffsVarsIn`. -/
+private theorem coeffsVarsIn_negated [Fact p.Prime] {S : Set ℕ} {a : Coefficients p}
+    (ha : CoeffsVarsIn S a) : CoeffsVarsIn S (Opt.negated a) := by
+  intro t ht
+  unfold Opt.negated at ht
+  dsimp only at ht
+  obtain ⟨⟨i, c⟩, hs, rfl⟩ := List.mem_map.mp (List.mem_filter.mp ht).1
+  exact ha (i, c) hs
+
+/-- Making a linear combination monic preserves `CoeffsVarsIn`. -/
+private theorem coeffsVarsIn_monic [Fact p.Prime] {S : Set ℕ} {a : Coefficients p}
+    (ha : CoeffsVarsIn S a) : CoeffsVarsIn S (Opt.monic a).1 := by
+  unfold Opt.monic
+  split
+  · intro t ht; cases ht
+  · dsimp only
+    split
+    · exact ha
+    · intro t ht
+      obtain ⟨⟨i, c⟩, hs, rfl⟩ := List.mem_map.mp ht
+      exact ha (i, c) hs
+
+/-- Splitting the constant term preserves `CoeffsVarsIn` on the tail. -/
+private theorem coeffsVarsIn_splitConst_snd [Fact p.Prime] {S : Set ℕ} {a : Coefficients p}
+    (ha : CoeffsVarsIn S a) : CoeffsVarsIn S (Opt.splitConst a).2 :=
+  fun t ht ↦ ha t (mem_splitConst_snd ht)
+
+/-- Negating a bilinear form preserves `BilinVarsIn` and negates its value. -/
+private theorem bilinForm_neg_spec [Fact p.Prime] {S : Set ℕ} (w : ℕ → ZMod p)
+    {bf : Opt.Inline.BilinForm p} (hbf : BilinVarsIn S bf) :
+    BilinVarsIn S bf.neg ∧ BilinForm.eval w bf.neg = -BilinForm.eval w bf := by
+  cases bf with
+  | lin L =>
+    refine ⟨coeffsVarsIn_negated hbf, ?_⟩
+    simp only [Opt.Inline.BilinForm.neg, BilinForm.eval, evalCoeffs_eq_termsValue, termsValue_negated]
+  | quad A B L =>
+    obtain ⟨hA, hB, hL⟩ := hbf
+    refine ⟨⟨coeffsVarsIn_negated hA, hB, coeffsVarsIn_negated hL⟩, ?_⟩
+    simp only [Opt.Inline.BilinForm.neg, BilinForm.eval, evalCoeffs_eq_termsValue, termsValue_negated]
+    ring
+
+/-- Scaling a bilinear form preserves `BilinVarsIn` and scales its value. -/
+private theorem bilinForm_scale_spec [Fact p.Prime] {S : Set ℕ} (w : ℕ → ZMod p)
+    (k : ZMod p) {bf : Opt.Inline.BilinForm p} (hbf : BilinVarsIn S bf) :
+    BilinVarsIn S (bf.scale k) ∧ BilinForm.eval w (bf.scale k) = k * BilinForm.eval w bf := by
+  unfold Opt.Inline.BilinForm.scale
+  by_cases hk : k.val = 0
+  · simp only [hk, beq_self_eq_true, ↓reduceIte]
+    refine ⟨(fun _ h ↦ by cases h), ?_⟩
+    have hk0 : k = 0 := (ZMod.val_eq_zero k).mp hk
+    simp [BilinForm.eval, evalCoeffs, hk0]
+  · simp only [beq_false_of_ne hk, Bool.false_eq_true, ↓reduceIte]
+    cases bf with
+    | lin L =>
+      refine ⟨coeffsVarsIn_scaled k hbf, ?_⟩
+      simp only [BilinForm.eval, evalCoeffs_eq_termsValue, termsValue_scaled]
+    | quad A B L =>
+      obtain ⟨hA, hB, hL⟩ := hbf
+      refine ⟨⟨coeffsVarsIn_scaled k hA, hB, coeffsVarsIn_scaled k hL⟩, ?_⟩
+      simp only [BilinForm.eval, evalCoeffs_eq_termsValue, termsValue_scaled]
+      ring
+
+/-- Combining two products with a shared monic factor keeps their sum. -/
+private theorem eval_common_monic_factor [Fact p.Prime] (w : ℕ → ZMod p)
+    {X₁ C₁ X₂ C₂ : Coefficients p}
+    (hkey : (Opt.key (Opt.monic X₁).1 == Opt.key (Opt.monic X₂).1) = true)
+    (hu₁ : (Opt.monic X₁).2 ≠ 0) (hu₂ : (Opt.monic X₂).2 ≠ 0) :
+    evalCoeffs w (Opt.monic X₁).1 *
+      evalCoeffs w (Opt.canonical (Opt.scaled (Opt.inv (Opt.monic X₁).2) C₁ ++
+        Opt.scaled (Opt.inv (Opt.monic X₂).2) C₂)) =
+    evalCoeffs w X₁ * evalCoeffs w C₁ + evalCoeffs w X₂ * evalCoeffs w C₂ := by
+  have heq : (Opt.monic X₁).1 = (Opt.monic X₂).1 := by
+    rw [← unkey_key (Opt.monic X₁).1, ← unkey_key (Opt.monic X₂).1, beq_iff_eq.mp hkey]
+  have hm₁ := termsValue_monic w X₁
+  have hm₂ := termsValue_monic w X₂
+  have hi₁ := inv_mul_self_of_ne_zero hu₁
+  have hi₂ := inv_mul_self_of_ne_zero hu₂
+  simp only [evalCoeffs_eq_termsValue, termsValue_canonical, termsValue_append, termsValue_scaled]
+  rw [mul_add]
+  have h1 : termsValue w (Opt.monic X₁).1 * (Opt.inv (Opt.monic X₁).2 * termsValue w C₁) =
+      termsValue w X₁ * termsValue w C₁ := by
+    rw [hm₁]
+    linear_combination termsValue w X₁ * termsValue w C₁ * hi₁
+  have h2 : termsValue w (Opt.monic X₁).1 * (Opt.inv (Opt.monic X₂).2 * termsValue w C₂) =
+      termsValue w X₂ * termsValue w C₂ := by
+    rw [heq, hm₂]
+    linear_combination termsValue w X₂ * termsValue w C₂ * hi₂
+  rw [h1, h2]
+
+/-- Adding two bilinear forms preserves `BilinVarsIn` and sums their values. -/
+private theorem bilinForm_add?_spec [Fact p.Prime] {S : Set ℕ} (w : ℕ → ZMod p)
+    {x y z : Opt.Inline.BilinForm p} (hx : BilinVarsIn S x) (hy : BilinVarsIn S y)
+    (hadd : Opt.Inline.BilinForm.add? x y = some z) :
+    BilinVarsIn S z ∧ BilinForm.eval w z = BilinForm.eval w x + BilinForm.eval w y := by
+  cases x with
+  | lin L₁ =>
+    cases y with
+    | lin L₂ =>
+      unfold Opt.Inline.BilinForm.add? at hadd
+      dsimp only at hadd
+      split at hadd
+      · obtain rfl := Option.some.inj hadd
+        refine ⟨coeffsVarsIn_canonical (coeffsVarsIn_append hx hy), ?_⟩
+        simp only [BilinForm.eval, evalCoeffs_eq_termsValue, termsValue_canonical, termsValue_append]
+      · cases hadd
+    | quad A B L₂ =>
+      obtain ⟨hA, hB, hL₂⟩ := hy
+      unfold Opt.Inline.BilinForm.add? at hadd
+      dsimp only at hadd
+      split at hadd
+      · obtain rfl := Option.some.inj hadd
+        refine ⟨⟨hA, hB, coeffsVarsIn_canonical (coeffsVarsIn_append hx hL₂)⟩, ?_⟩
+        simp only [BilinForm.eval, evalCoeffs_eq_termsValue, termsValue_canonical, termsValue_append]
+        ring
+      · cases hadd
+  | quad A₁ B₁ L₁ =>
+    obtain ⟨hA₁, hB₁, hL₁⟩ := hx
+    cases y with
+    | lin L₂ =>
+      unfold Opt.Inline.BilinForm.add? at hadd
+      dsimp only at hadd
+      split at hadd
+      · obtain rfl := Option.some.inj hadd
+        refine ⟨⟨hA₁, hB₁, coeffsVarsIn_canonical (coeffsVarsIn_append hL₁ hy)⟩, ?_⟩
+        simp only [BilinForm.eval, evalCoeffs_eq_termsValue, termsValue_canonical, termsValue_append]
+        ring
+      · cases hadd
+    | quad A₂ B₂ L₂ =>
+      obtain ⟨hA₂, hB₂, hL₂⟩ := hy
+      unfold Opt.Inline.BilinForm.add? at hadd
+      dsimp only at hadd
+      set mA₁ := Opt.monic A₁
+      set mB₁ := Opt.monic B₁
+      set mA₂ := Opt.monic A₂
+      set mB₂ := Opt.monic B₂
+      split at hadd
+      · cases hadd
+      · rename_i hne
+        simp only [Bool.not_eq_true', Bool.and_eq_false_iff, bne_eq_false_iff_eq, not_or] at hne
+        have huA₁ : mA₁.2 ≠ 0 := fun hz ↦ hne.1.1.1 (by rw [hz, ZMod.val_zero])
+        have huB₁ : mB₁.2 ≠ 0 := fun hz ↦ hne.1.1.2 (by rw [hz, ZMod.val_zero])
+        have huA₂ : mA₂.2 ≠ 0 := fun hz ↦ hne.1.2 (by rw [hz, ZMod.val_zero])
+        have huB₂ : mB₂.2 ≠ 0 := fun hz ↦ hne.2 (by rw [hz, ZMod.val_zero])
+        have hfg : ∀ F G,
+            (if (Opt.key mA₁.1 == Opt.key mA₂.1) = true then
+              some (mA₁.1, Opt.canonical (Opt.scaled (Opt.inv mA₁.2) B₁ ++ Opt.scaled (Opt.inv mA₂.2) B₂))
+            else if (Opt.key mA₁.1 == Opt.key mB₂.1) = true then
+              some (mA₁.1, Opt.canonical (Opt.scaled (Opt.inv mA₁.2) B₁ ++ Opt.scaled (Opt.inv mB₂.2) A₂))
+            else if (Opt.key mB₁.1 == Opt.key mA₂.1) = true then
+              some (mB₁.1, Opt.canonical (Opt.scaled (Opt.inv mB₁.2) A₁ ++ Opt.scaled (Opt.inv mA₂.2) B₂))
+            else if (Opt.key mB₁.1 == Opt.key mB₂.1) = true then
+              some (mB₁.1, Opt.canonical (Opt.scaled (Opt.inv mB₁.2) A₁ ++ Opt.scaled (Opt.inv mB₂.2) A₂))
+            else none) = some (F, G) →
+            CoeffsVarsIn S F ∧ CoeffsVarsIn S G ∧
+              evalCoeffs w F * evalCoeffs w G =
+                evalCoeffs w A₁ * evalCoeffs w B₁ + evalCoeffs w A₂ * evalCoeffs w B₂ := by
+          intro F G hcase
+          split at hcase
+          · rename_i hk
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hcase)
+            exact ⟨coeffsVarsIn_monic hA₁,
+              coeffsVarsIn_canonical (coeffsVarsIn_append (coeffsVarsIn_scaled _ hB₁) (coeffsVarsIn_scaled _ hB₂)),
+              eval_common_monic_factor w hk huA₁ huA₂⟩
+          · split at hcase
+            · rename_i hk
+              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hcase)
+              refine ⟨coeffsVarsIn_monic hA₁,
+                coeffsVarsIn_canonical (coeffsVarsIn_append (coeffsVarsIn_scaled _ hB₁) (coeffsVarsIn_scaled _ hA₂)),
+                ?_⟩
+              rw [eval_common_monic_factor w hk huA₁ huB₂]; ring
+            · split at hcase
+              · rename_i hk
+                obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hcase)
+                refine ⟨coeffsVarsIn_monic hB₁,
+                  coeffsVarsIn_canonical (coeffsVarsIn_append (coeffsVarsIn_scaled _ hA₁) (coeffsVarsIn_scaled _ hB₂)),
+                  ?_⟩
+                rw [eval_common_monic_factor w hk huB₁ huA₂]; ring
+              · split at hcase
+                · rename_i hk
+                  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Option.some.inj hcase)
+                  refine ⟨coeffsVarsIn_monic hB₁,
+                    coeffsVarsIn_canonical (coeffsVarsIn_append (coeffsVarsIn_scaled _ hA₁) (coeffsVarsIn_scaled _ hA₂)),
+                    ?_⟩
+                  rw [eval_common_monic_factor w hk huB₁ huB₂]; ring
+                · cases hcase
+        split at hadd
+        · cases hadd
+        · rename_i F G hcase
+          obtain ⟨hF, hG, hFG⟩ := hfg F G hcase
+          have hL : CoeffsVarsIn S (Opt.canonical (L₁ ++ L₂)) :=
+            coeffsVarsIn_canonical (coeffsVarsIn_append hL₁ hL₂)
+          split at hadd
+          · split at hadd
+            · rename_i hGempty
+              obtain rfl := Option.some.inj hadd
+              have hGnil : G = [] := List.isEmpty_iff.mp hGempty
+              have hGzero : evalCoeffs w G = 0 := by rw [hGnil]; rfl
+              rw [hGzero, mul_zero] at hFG
+              refine ⟨hL, ?_⟩
+              simp only [BilinForm.eval, evalCoeffs_eq_termsValue, termsValue_canonical,
+                termsValue_append] at hFG ⊢
+              linear_combination hFG
+            · obtain rfl := Option.some.inj hadd
+              refine ⟨⟨hF, hG, hL⟩, ?_⟩
+              simp only [BilinForm.eval, evalCoeffs_eq_termsValue, termsValue_canonical,
+                termsValue_append] at hFG ⊢
+              linear_combination hFG
+          · cases hadd
+
+/-- Subtracting two bilinear forms preserves `BilinVarsIn` and subtracts their values. -/
+private theorem bilinForm_sub?_spec [Fact p.Prime] {S : Set ℕ} (w : ℕ → ZMod p)
+    {x y z : Opt.Inline.BilinForm p} (hx : BilinVarsIn S x) (hy : BilinVarsIn S y)
+    (hsub : Opt.Inline.BilinForm.sub? x y = some z) :
+    BilinVarsIn S z ∧ BilinForm.eval w z = BilinForm.eval w x - BilinForm.eval w y := by
+  obtain ⟨hny, hne⟩ := bilinForm_neg_spec w hy
+  obtain ⟨hz, he⟩ := bilinForm_add?_spec w hx hny hsub
+  exact ⟨hz, by rw [he, hne, sub_eq_add_neg]⟩
+
+/-- Multiplying two bilinear forms preserves `BilinVarsIn` and multiplies their values when ONE is 1. -/
+private theorem bilinForm_mul?_spec [Fact p.Prime] {S : Set ℕ} {w : ℕ → ZMod p} (h0 : w 0 = 1)
+    {x y z : Opt.Inline.BilinForm p} (hx : BilinVarsIn S x) (hy : BilinVarsIn S y)
+    (hmul : Opt.Inline.BilinForm.mul? x y = some z) :
+    BilinVarsIn S z ∧ BilinForm.eval w z = BilinForm.eval w x * BilinForm.eval w y := by
+  cases x with
+  | lin L₁ =>
+    unfold Opt.Inline.BilinForm.mul? at hmul
+    dsimp only at hmul
+    cases hc₁ : Opt.constantOf? L₁ with
+    | some k =>
+      rw [hc₁] at hmul
+      obtain rfl := Option.some.inj hmul
+      obtain ⟨hz, he⟩ := bilinForm_scale_spec w k hy
+      have hL₁ : evalCoeffs w L₁ = k := by
+        rw [evalCoeffs_eq_termsValue, termsValue_of_constantOf? w hc₁, h0, mul_one]
+      exact ⟨hz, by rw [he, BilinForm.eval, hL₁]⟩
+    | none =>
+      rw [hc₁] at hmul
+      dsimp only at hmul
+      cases y with
+      | quad _ _ _ => cases hmul
+      | lin L₂ =>
+        dsimp only at hmul
+        cases hc₂ : Opt.constantOf? L₂ with
+        | some k =>
+          rw [hc₂] at hmul
+          obtain rfl := Option.some.inj hmul
+          obtain ⟨hz, he⟩ := bilinForm_scale_spec w k (bf := .lin L₁) hx
+          have hL₂ : evalCoeffs w L₂ = k := by
+            rw [evalCoeffs_eq_termsValue, termsValue_of_constantOf? w hc₂, h0, mul_one]
+          exact ⟨hz, by rw [he, BilinForm.eval, BilinForm.eval, hL₂, mul_comm]⟩
+        | none =>
+          rw [hc₂] at hmul
+          dsimp only at hmul
+          set s₁ := Opt.splitConst L₁
+          set s₂ := Opt.splitConst L₂
+          set c := s₁.1 * s₂.1
+          set L := Opt.canonical (Opt.scaled s₁.1 s₂.2 ++ Opt.scaled s₂.1 s₁.2 ++
+            if (c.val == 0) = true then [] else [(0, c)])
+          have hAh : CoeffsVarsIn S s₁.2 := coeffsVarsIn_splitConst_snd hx
+          have hBh : CoeffsVarsIn S s₂.2 := coeffsVarsIn_splitConst_snd hy
+          have hcVars : CoeffsVarsIn S (if (c.val == 0) = true then [] else [(0, c)]) := by
+            split
+            · intro t ht; cases ht
+            · intro t ht
+              rw [List.mem_singleton] at ht
+              subst ht
+              exact Or.inl rfl
+          have hLVars : CoeffsVarsIn S L :=
+            coeffsVarsIn_canonical (coeffsVarsIn_append
+              (coeffsVarsIn_append (coeffsVarsIn_scaled _ hBh) (coeffsVarsIn_scaled _ hAh)) hcVars)
+          have hcEval : termsValue w (if (c.val == 0) = true then [] else [(0, c)]) = c := by
+            split
+            · rename_i hz
+              rw [(ZMod.val_eq_zero c).mp (beq_iff_eq.mp hz)]
+              rfl
+            · simp only [termsValue, List.map_cons, List.map_nil, List.sum_cons, List.sum_nil,
+                h0, mul_one, add_zero]
+          have hLEval : evalCoeffs w L =
+              s₁.1 * evalCoeffs w s₂.2 + s₂.1 * evalCoeffs w s₁.2 + c := by
+            simp only [L, evalCoeffs_eq_termsValue, termsValue_canonical, termsValue_append,
+              termsValue_scaled, hcEval]
+          have hProd : evalCoeffs w L₁ * evalCoeffs w L₂ =
+              evalCoeffs w s₁.2 * evalCoeffs w s₂.2 + evalCoeffs w L := by
+            rw [hLEval, evalCoeffs_eq_termsValue, evalCoeffs_eq_termsValue,
+              termsValue_splitConst h0 L₁, termsValue_splitConst h0 L₂,
+              evalCoeffs_eq_termsValue, evalCoeffs_eq_termsValue]
+            change (s₁.1 + termsValue w s₁.2) * (s₂.1 + termsValue w s₂.2) =
+              termsValue w s₁.2 * termsValue w s₂.2 +
+                (s₁.1 * termsValue w s₂.2 + s₂.1 * termsValue w s₁.2 + s₁.1 * s₂.1)
+            ring
+          split at hmul
+          · cases hmul
+          · split at hmul
+            · rename_i hempty
+              obtain rfl := Option.some.inj hmul
+              have hzero : evalCoeffs w s₁.2 * evalCoeffs w s₂.2 = 0 := by
+                rcases Bool.or_eq_true_iff.mp hempty with h1 | h2
+                · rw [List.isEmpty_iff.mp h1]; simp [evalCoeffs]
+                · rw [List.isEmpty_iff.mp h2]; simp [evalCoeffs]
+              refine ⟨hLVars, ?_⟩
+              simp only [BilinForm.eval]
+              rw [hProd, hzero, zero_add]
+            · obtain rfl := Option.some.inj hmul
+              exact ⟨⟨hAh, hBh, hLVars⟩, by simp only [BilinForm.eval, hProd]⟩
+  | quad A B L₁ =>
+    unfold Opt.Inline.BilinForm.mul? at hmul
+    cases y with
+    | lin L₂ =>
+      dsimp only at hmul
+      cases hc₂ : Opt.constantOf? L₂ with
+      | some k =>
+        rw [hc₂] at hmul
+        obtain rfl := Option.some.inj hmul
+        obtain ⟨hz, he⟩ := bilinForm_scale_spec w k hx
+        have hL₂ : evalCoeffs w L₂ = k := by
+          rw [evalCoeffs_eq_termsValue, termsValue_of_constantOf? w hc₂, h0, mul_one]
+        exact ⟨hz, by rw [he, BilinForm.eval, hL₂, mul_comm]⟩
+      | none => rw [hc₂] at hmul; cases hmul
+    | quad _ _ _ => cases hmul
+
+/-- Converting a `BilinForm` to a row keeps variable bounds and exact value. -/
+private theorem bilinForm_toRow_spec [Fact p.Prime] {T : Array (ZMod p)}
+    {bf : Opt.Inline.BilinForm p} (hbf : BilinVarsIn (Set.Iio T.size) bf) :
+    (∀ w ∈ Opt.Inline.wiresGe1 bf.toRow, w - 1 < T.size) ∧
+      Opt.Poly4.eval (fullWires T) (Opt.Poly4.ofQuadratic bf.toRow) =
+        BilinForm.eval (fullWires T) bf := by
+  have h0 : fullWires T 0 = 1 := rfl
+  cases bf with
+  | lin L =>
+    refine ⟨fun w hw ↦ ?_, ?_⟩
+    · unfold Opt.Inline.BilinForm.toRow Opt.Inline.wiresGe1 at hw
+      obtain ⟨⟨i, c⟩, hmem, hfilt⟩ := List.mem_filterMap.mp hw
+      simp only [List.append_nil] at hmem
+      rcases List.mem_append.mp hmem with hL | h1
+      · by_cases hi : i = 0
+        · simp [hi] at hfilt
+        · simp [beq_false_of_ne hi] at hfilt
+          subst hfilt
+          rcases hbf (i, c) hL with h0' | hlt
+          · exact absurd h0' hi
+          · exact hlt
+      · rw [List.mem_singleton] at h1
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj h1
+        simp at hfilt
+    · rw [eval_poly4_ofQuadratic h0]
+      simp [Opt.Inline.BilinForm.toRow, BilinForm.eval, evalCoeffs, h0]
+  | quad A B L =>
+    obtain ⟨hA, hB, hL⟩ := hbf
+    have hNegL := coeffsVarsIn_negated hL
+    refine ⟨fun w hw ↦ ?_, ?_⟩
+    · unfold Opt.Inline.BilinForm.toRow Opt.Inline.wiresGe1 at hw
+      obtain ⟨⟨i, c⟩, hmem, hfilt⟩ := List.mem_filterMap.mp hw
+      by_cases hi : i = 0
+      · simp [hi] at hfilt
+      · simp [beq_false_of_ne hi] at hfilt
+        subst hfilt
+        have hcv : CoeffsVarsIn (Set.Iio T.size) (A ++ B ++ Opt.negated L) :=
+          coeffsVarsIn_append (coeffsVarsIn_append hA hB) hNegL
+        rcases hcv (i, c) hmem with h0' | hlt
+        · exact absurd h0' hi
+        · exact hlt
+    · rw [eval_poly4_ofQuadratic h0]
+      simp only [Opt.Inline.BilinForm.toRow, BilinForm.eval, evalCoeffs_eq_termsValue,
+        termsValue_negated]
+      ring
+
+/-- Every memoized `BilinForm` respects variable bounds and matches heap evaluation on `T`. -/
+def BilinMemoSound [Fact p.Prime] (σ : HashConsSt p) (T : Array (ZMod p))
+    (memo : Std.HashMap ExprRef (Opt.Inline.BilinForm p)) : Prop :=
+  ∀ r bf, memo[r]? = some bf → VarsIn σ r (Set.Iio T.size) →
+    BilinVarsIn (Set.Iio T.size) bf ∧
+    ∀ val, [traceStore T, σ | r] = some val → BilinForm.eval (fullWires T) bf = val
+
+/-- Inserting a sound `BilinForm` entry preserves `BilinMemoSound`. -/
+private theorem bilinMemoSound_insert [Fact p.Prime] {σ : HashConsSt p} {T : Array (ZMod p)}
+    {memo : Std.HashMap ExprRef (Opt.Inline.BilinForm p)} {r : ExprRef}
+    {bf : Opt.Inline.BilinForm p}
+    (hm : BilinMemoSound σ T memo)
+    (hnew : VarsIn σ r (Set.Iio T.size) →
+      BilinVarsIn (Set.Iio T.size) bf ∧
+      ∀ val, [traceStore T, σ | r] = some val → BilinForm.eval (fullWires T) bf = val) :
+    BilinMemoSound σ T (memo.insert r bf) := by
+  intro r' bf' hget hr'
+  rw [Std.HashMap.getElem?_insert] at hget
+  split at hget
+  · rename_i heq
+    have hrr : r = r' := beq_iff_eq.mp heq
+    subst hrr
+    obtain rfl := Option.some.inj hget
+    exact hnew hr'
+  · exact hm r' bf' hget hr'
+
+/-- `stepBilin` preserves `BilinMemoSound`. -/
+theorem stepBilin_sound [Fact p.Prime] {σ : HashConsSt p} {T : Array (ZMod p)}
+    {memo : Std.HashMap ExprRef (Opt.Inline.BilinForm p)} (r : ExprRef)
+    (hm : BilinMemoSound σ T memo) :
+    BilinMemoSound σ T (Opt.Inline.stepBilin σ memo r) := by
+  unfold Opt.Inline.stepBilin
+  cases hd : σ.exprs[r]? with
+  | none => exact hm
+  | some node =>
+    cases node with
+    | c k =>
+      refine bilinMemoSound_insert hm fun _ ↦ ⟨?_, fun val hve ↦ ?_⟩
+      · split
+        · intro t ht; cases ht
+        · intro t ht
+          rw [List.mem_singleton] at ht
+          subst ht
+          exact Or.inl rfl
+      · have hvk := eq_of_getElem?_c hve k hd
+        rw [hvk]
+        split
+        · rename_i hz
+          rw [(ZMod.val_eq_zero k).mp (beq_iff_eq.mp hz)]
+          rfl
+        · simp [BilinForm.eval, evalCoeffs, fullWires]
+    | v s =>
+      refine bilinMemoSound_insert hm fun hr ↦ ?_
+      have hs : s < T.size := by simpa [Set.mem_Iio] using mem_of_varsIn_var hr hd
+      have hev := eval_of_getElem?_v hd hs
+      refine ⟨fun t ht ↦ ?_, fun val hve ↦ ?_⟩
+      · rw [List.mem_singleton] at ht
+        subst ht
+        exact Or.inr hs
+      · rw [hev, Option.some.injEq] at hve
+        subst hve
+        simp [BilinForm.eval, evalCoeffs, fullWires, hs]
+    | binary_op l r' op =>
+      dsimp only
+      cases hml : memo[l]? with
+      | none => exact hm
+      | some bfL =>
+        cases hmr : memo[r']? with
+        | none => exact hm
+        | some bfR =>
+          dsimp only
+          have h0 : fullWires T 0 = 1 := rfl
+          cases op with
+          | add =>
+            cases hres : Opt.Inline.BilinForm.add? bfL bfR with
+            | none => exact hm
+            | some bf =>
+              refine bilinMemoSound_insert hm fun hr ↦ ?_
+              obtain ⟨hlV, hrV⟩ := varsIn_binary_children hr hd
+              obtain ⟨hLv, hLe⟩ := hm l bfL hml hlV
+              obtain ⟨hRv, hRe⟩ := hm r' bfR hmr hrV
+              obtain ⟨hZv, hZe⟩ := bilinForm_add?_spec (fullWires T) hLv hRv hres
+              refine ⟨hZv, fun val hve ↦ ?_⟩
+              obtain ⟨a, b, ha, hb, rfl⟩ := eval_binary_eq_some hr.1 hd hlV.1 hrV.1 hve
+              rw [hZe, hLe a ha, hRe b hb]
+              rfl
+          | sub =>
+            cases hres : Opt.Inline.BilinForm.sub? bfL bfR with
+            | none => exact hm
+            | some bf =>
+              refine bilinMemoSound_insert hm fun hr ↦ ?_
+              obtain ⟨hlV, hrV⟩ := varsIn_binary_children hr hd
+              obtain ⟨hLv, hLe⟩ := hm l bfL hml hlV
+              obtain ⟨hRv, hRe⟩ := hm r' bfR hmr hrV
+              obtain ⟨hZv, hZe⟩ := bilinForm_sub?_spec (fullWires T) hLv hRv hres
+              refine ⟨hZv, fun val hve ↦ ?_⟩
+              obtain ⟨a, b, ha, hb, rfl⟩ := eval_binary_eq_some hr.1 hd hlV.1 hrV.1 hve
+              rw [hZe, hLe a ha, hRe b hb]
+              rfl
+          | mul =>
+            cases hres : Opt.Inline.BilinForm.mul? bfL bfR with
+            | none => exact hm
+            | some bf =>
+              refine bilinMemoSound_insert hm fun hr ↦ ?_
+              obtain ⟨hlV, hrV⟩ := varsIn_binary_children hr hd
+              obtain ⟨hLv, hLe⟩ := hm l bfL hml hlV
+              obtain ⟨hRv, hRe⟩ := hm r' bfR hmr hrV
+              obtain ⟨hZv, hZe⟩ := bilinForm_mul?_spec h0 hLv hRv hres
+              refine ⟨hZv, fun val hve ↦ ?_⟩
+              obtain ⟨a, b, ha, hb, rfl⟩ := eval_binary_eq_some hr.1 hd hlV.1 hrV.1 hve
+              rw [hZe, hLe a ha, hRe b hb]
+              rfl
+
+/-- `evalTopoBilin` produces a sound `BilinForm` memo table. -/
+theorem evalTopoBilin_sound [Fact p.Prime] {σ : HashConsSt p} {T : Array (ZMod p)}
+    (topo : Array ExprRef) :
+    BilinMemoSound σ T (Opt.Inline.evalTopoBilin σ topo) := by
+  unfold Opt.Inline.evalTopoBilin
+  refine foldIdx_inv (BilinMemoSound σ T) (fun _ _ h ↦ by simp at h) fun i _ memo hm ↦
+    stepBilin_sound topo[i] hm
+
 /-- If `rowForPoly? f = some q` and `PolyVarsIn (Set.Iio T.size) f`, then `q`'s wires fit `T` and `q` matches `f`. -/
 theorem rowForPoly?_spec [Fact p.Prime] {T : Array (ZMod p)} {f : Opt.Poly4 p}
     {q : NormalQuadratic p} (hf : PolyVarsIn (Set.Iio T.size) f)
@@ -1055,28 +1583,49 @@ theorem rewriteAssertion_sound [Fact p.Prime] {σ heap : HashConsSt p} {T : Arra
                 ⟨hr.mono hext, eval_eq_some_of_wellFormed_of_isPrefixOf hr.1 hext⟩⟩
       split
       · rename_i q hpm
-        have hexF : ∃ f, memoPlain[root]? = some f ∧ Opt.Inline.rowForPoly? f = some q := by
+        have hexMat :
+            (∃ f, memoPlain[root]? = some f ∧ Opt.Inline.rowForPoly? f = some q) ∨
+            (∃ bf, (Opt.Inline.evalTopoBilin σ topo)[root]? = some bf ∧ bf.toRow = q) := by
           cases hm : memoPlain[root]? with
-          | none => rw [hm] at hpm; cases hpm
           | some f =>
             rw [hm] at hpm
             dsimp only at hpm
             split at hpm
-            · exact ⟨f, rfl, hpm⟩
+            · exact Or.inl ⟨f, rfl, hpm⟩
+            · cases hpm
+          | none =>
+            rw [hm] at hpm
+            dsimp only at hpm
+            split at hpm
+            · cases hb : (Opt.Inline.evalTopoBilin σ topo)[root]? with
+              | none => rw [hb] at hpm; cases hpm
+              | some bf =>
+                rw [hb] at hpm
+                cases bf with
+                | lin L =>
+                  obtain rfl := Option.some.inj hpm
+                  exact Or.inr ⟨.lin L, rfl, rfl⟩
+                | quad _ _ _ => cases hpm
             · cases hpm
         unfold Opt.Inline.runWithOrigin
         rcases hrun : (Opt.Inline.materializeRow q).run heap with ⟨ref, heap'⟩
         dsimp only
         refine ⟨(materializeRow_mono q heap).of_run hrun |>.1, fun _ _ _ hmp hr ↦ ?_⟩
-        obtain ⟨f, hm, hrow⟩ := hexF
-        obtain ⟨hfv, hfe⟩ := hmp root f hm hr
-        obtain ⟨hqw, hqe⟩ := rowForPoly?_spec hfv hrow
         obtain ⟨val, hve⟩ := eval_isSome_of_varsIn hr
-        have hspec := (materializeRow_spec (T := T) (heap := heap) q hqw).of_run hrun
-        refine ⟨hspec.2.1, ?_⟩
-        rw [hspec.2.2, hqe, hfe val hve, hve]
+        rcases hexMat with ⟨f, hm, hrow⟩ | ⟨bf, hbf, rfl⟩
+        · obtain ⟨hfv, hfe⟩ := hmp root f hm hr
+          obtain ⟨hqw, hqe⟩ := rowForPoly?_spec hfv hrow
+          have hspec := (materializeRow_spec (T := T) (heap := heap) q hqw).of_run hrun
+          refine ⟨hspec.2.1, ?_⟩
+          rw [hspec.2.2, hqe, hfe val hve, hve]
+        · obtain ⟨hbfv, hbfe⟩ := evalTopoBilin_sound topo root bf hbf hr
+          obtain ⟨hqw, hqe⟩ := bilinForm_toRow_spec hbfv
+          have hspec := (materializeRow_spec (T := T) (heap := heap) bf.toRow hqw).of_run hrun
+          refine ⟨hspec.2.1, ?_⟩
+          rw [hspec.2.2, hqe, hbfe val hve, hve]
       · exact hdefsFallback _
   · let memoDefs := if defs.isEmpty then {} else Opt.Inline.evalTopoPoly4 σ isBool isExcl defs true topo
+    let memoBilin := Opt.Inline.evalTopoBilin σ topo
     let RwAcc := Std.HashMap ExprRef ExprRef × Std.HashMap ExprRef Opt.Inline.AstRank ×
       HashConsSt p × Array ExprRef
     let out : RwAcc := Opt.foldIdx topo
@@ -1101,10 +1650,23 @@ theorem rewriteAssertion_sound [Fact p.Prime] {σ heap : HashConsSt p} {T : Arra
                 Opt.Inline.rowForPoly? f
               else none
             | none => none
+          let tryBilin (bf? : Option (Opt.Inline.BilinForm p)) : Option (NormalQuadratic p) :=
+            match bf? with
+            | some bf =>
+              if curRank == .nonRank1 then some bf.toRow
+              else if curRank == .quad then
+                match bf with
+                | .lin L => some ⟨L, [(0, 1)], []⟩
+                | .quad _ _ _ => none
+              else none
+            | none => none
           let mat? :=
             match tryMat memoPlain[r]? true with
             | some q => some q
-            | none => if curRank == .nonRank1 then tryMat memoDefs[r]? false else none
+            | none =>
+              match tryBilin memoBilin[r]? with
+              | some q => some q
+              | none => if curRank == .nonRank1 then tryMat memoDefs[r]? false else none
           match mat? with
           | some q =>
             let (ref, heap, origins) :=
@@ -1166,9 +1728,36 @@ theorem rewriteAssertion_sound [Fact p.Prime] {σ heap : HashConsSt p} {T : Arra
               split at htm
               · exact ⟨f, rfl, htm⟩
               · cases htm
+          let tryBilin (bf? : Option (Opt.Inline.BilinForm p)) : Option (NormalQuadratic p) :=
+            match bf? with
+            | some bf =>
+              if curRank == .nonRank1 then some bf.toRow
+              else if curRank == .quad then
+                match bf with
+                | .lin L => some ⟨L, [(0, 1)], []⟩
+                | .quad _ _ _ => none
+              else none
+            | none => none
+          have hTryBilin : ∀ (bf? : Option (Opt.Inline.BilinForm p)) (q : NormalQuadratic p),
+              tryBilin bf? = some q → ∃ bf, bf? = some bf ∧ bf.toRow = q := by
+            intro bf? q htb
+            cases bf? with
+            | none => cases htb
+            | some bf =>
+              dsimp only [tryBilin] at htb
+              split at htb
+              · exact ⟨bf, rfl, Option.some.inj htb⟩
+              · split at htb
+                · cases bf with
+                  | lin L => exact ⟨.lin L, rfl, Option.some.inj htb⟩
+                  | quad _ _ _ => cases htb
+                · cases htb
           cases hmat : (match tryMat memoPlain[r]? true with
             | some q => some q
-            | none => if curRank == Opt.Inline.AstRank.nonRank1 then tryMat memoDefs[r]? false else none) with
+            | none =>
+              match tryBilin memoBilin[r]? with
+              | some q => some q
+              | none => if curRank == Opt.Inline.AstRank.nonRank1 then tryMat memoDefs[r]? false else none) with
           | some q =>
             dsimp only
             unfold Opt.Inline.runWithOrigin
@@ -1181,33 +1770,48 @@ theorem rewriteAssertion_sound [Fact p.Prime] {σ heap : HashConsSt p} {T : Arra
               split
               · intro _ _ h; simp at h
               · exact evalTopoPoly4_sound topo hbool hexcl (fun _ ↦ hdefs)
-            have hex : ∃ f, (memoPlain[r]? = some f ∨ memoDefs[r]? = some f) ∧
-                Opt.Inline.rowForPoly? f = some q := by
+            have hex :
+                (∃ f, (memoPlain[r]? = some f ∨ memoDefs[r]? = some f) ∧
+                  Opt.Inline.rowForPoly? f = some q) ∨
+                (∃ bf, memoBilin[r]? = some bf ∧ bf.toRow = q) := by
               cases h1 : tryMat memoPlain[r]? true with
               | some q1 =>
                 rw [h1] at hmat
                 obtain rfl := Option.some.inj hmat
                 obtain ⟨f, hf, hr⟩ := hTryMat _ _ _ h1
-                exact ⟨f, Or.inl hf, hr⟩
+                exact Or.inl ⟨f, Or.inl hf, hr⟩
               | none =>
                 rw [h1] at hmat
-                by_cases hcr : (curRank == Opt.Inline.AstRank.nonRank1) = true
-                · simp only [hcr, ↓reduceIte] at hmat
-                  obtain ⟨f, hf, hr⟩ := hTryMat _ _ _ hmat
-                  exact ⟨f, Or.inr hf, hr⟩
-                · simp [hcr] at hmat
-            obtain ⟨f, hfmem, hrow⟩ := hex
+                cases h2 : tryBilin memoBilin[r]? with
+                | some q2 =>
+                  rw [h2] at hmat
+                  obtain rfl := Option.some.inj hmat
+                  obtain ⟨bf, hbf, hrow⟩ := hTryBilin _ _ h2
+                  exact Or.inr ⟨bf, hbf, hrow⟩
+                | none =>
+                  rw [h2] at hmat
+                  by_cases hcr : (curRank == Opt.Inline.AstRank.nonRank1) = true
+                  · simp only [hcr, ↓reduceIte] at hmat
+                    obtain ⟨f, hf, hr⟩ := hTryMat _ _ _ hmat
+                    exact Or.inl ⟨f, Or.inr hf, hr⟩
+                  · simp [hcr] at hmat
             refine rewriteInv_insert (hinv hbool hexcl hdefs hmp) hstep fun hr ↦ ?_
-            have hms : PolyVarsIn (Set.Iio T.size) f ∧
-                ∀ val, [traceStore T, σ | r] = some val → Opt.Poly4.eval (fullWires T) f = val := by
-              rcases hfmem with h1 | h2
-              · exact hmp r f h1 hr
-              · exact hmd r f h2 hr
-            obtain ⟨hqw, hqe⟩ := rowForPoly?_spec hms.1 hrow
             obtain ⟨val, hve⟩ := eval_isSome_of_varsIn hr
-            have hspec := (materializeRow_spec (T := T) (heap := heap₁) q hqw).of_run hrun
-            refine ⟨hspec.2.1, ?_⟩
-            rw [hspec.2.2, hqe, hms.2 val hve, hve]
+            rcases hex with ⟨f, hfmem, hrow⟩ | ⟨bf, hbf, rfl⟩
+            · have hms : PolyVarsIn (Set.Iio T.size) f ∧
+                  ∀ val, [traceStore T, σ | r] = some val → Opt.Poly4.eval (fullWires T) f = val := by
+                rcases hfmem with h1 | h2
+                · exact hmp r f h1 hr
+                · exact hmd r f h2 hr
+              obtain ⟨hqw, hqe⟩ := rowForPoly?_spec hms.1 hrow
+              have hspec := (materializeRow_spec (T := T) (heap := heap₁) q hqw).of_run hrun
+              refine ⟨hspec.2.1, ?_⟩
+              rw [hspec.2.2, hqe, hms.2 val hve, hve]
+            · obtain ⟨hbfv, hbfe⟩ := evalTopoBilin_sound topo r bf hbf hr
+              obtain ⟨hqw, hqe⟩ := bilinForm_toRow_spec hbfv
+              have hspec := (materializeRow_spec (T := T) (heap := heap₁) bf.toRow hqw).of_run hrun
+              refine ⟨hspec.2.1, ?_⟩
+              rw [hspec.2.2, hqe, hbfe val hve, hve]
           | none =>
             by_cases hlr : (l' != l || r'' != r') = true
             · simp only [hlr, ↓reduceIte]

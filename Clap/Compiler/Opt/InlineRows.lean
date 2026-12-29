@@ -294,6 +294,89 @@ def applyWireInline (rows : Rows p) (y d : ℕ) (P_y : Poly4 p) (cert : FactCert
               if i == d then out else out.push i
             some (Rows.select { rows with rows := updated } kept)
 
+/-- Coefficient of wire `w` in linear form `a`, or zero when absent. -/
+def coeffOfWire (a : Coefficients p) (w : ℕ) : ZMod p :=
+  match a.find? (·.1 == w) with
+  | some (_, c) => c
+  | none => 0
+
+/-- Check whether `(A'_h, B'_h)` matches a common-factor merge of `(F₁, C₁)` and `(F₂, C₂)`. -/
+def checkQuadFactorPair (scale_d : ZMod p) (A'_h B'_h F₁ F₂ : Coefficients p)
+    (u₁ u₂ : ZMod p) (C₁ C₂ : Coefficients p) : Bool :=
+  let _ : Mul (ZMod p) := inferInstance
+  if F₁.isEmpty || !coeffsEq F₁ F₂ then false
+  else
+    let G := Opt.canonical
+      (Opt.scaled (Opt.inv u₁) C₁ ++ Opt.scaled (scale_d * Opt.inv u₂) C₂)
+    if G.isEmpty then A'_h.isEmpty || B'_h.isEmpty
+    else (coeffsEq A'_h F₁ && coeffsEq B'_h G) || (coeffsEq B'_h F₁ && coeffsEq A'_h G)
+
+/-- Verified width-unlimited distributive inline merging row `d` into row `j` across wire `y`. -/
+def applyDistributiveInline (rows : Rows p) (y d j : ℕ) (q' : NormalQuadratic p) :
+    Option (Rows p × RowsOrigin) :=
+  let _ : Mul (ZMod p) := inferInstance
+  let _ : Neg (ZMod p) := inferInstance
+  let m := rows.rows.size
+  if !(d < m && j < m && d != j && rows.numInputs < y && y < rows.numWires) then none
+  else
+    match rows.rows[d]?, rows.rows[j]? with
+    | some qd, some qj =>
+      if !(Poly4.isCanonicalOver rows.numWires q'.A &&
+          Poly4.isCanonicalOver rows.numWires q'.B &&
+          Poly4.isCanonicalOver rows.numWires q'.C &&
+          !rowMentions y q') then none
+      else if qd.A.any (·.1 == y) || qd.B.any (·.1 == y) ||
+          qj.A.any (·.1 == y) || qj.B.any (·.1 == y) then none
+      else
+        let okUnused := foldRange 0 m true fun ok i ↦
+          if !ok || i == d || i == j then ok
+          else match rows.rows[i]? with
+            | some qi => !rowMentions y qi
+            | none => false
+        if !okUnused then none
+        else
+          let cAd := Opt.canonical qd.A
+          let cBd := Opt.canonical qd.B
+          let cCd := Opt.canonical qd.C
+          let cAj := Opt.canonical qj.A
+          let cBj := Opt.canonical qj.B
+          let cCj := Opt.canonical qj.C
+          let c_y := coeffOfWire cCd y
+          let d_y := coeffOfWire cCj y
+          if !(c_y.val != 0 && d_y.val != 0) then none
+          else
+            let scale_d := -(d_y * Opt.inv c_y)
+            let (a_d0, A_dh) := Opt.splitConst cAd
+            let (b_d0, B_dh) := Opt.splitConst cBd
+            let L_qd := Opt.quadRHS a_d0 A_dh b_d0 B_dh cCd
+            let (a_j0, A_jh) := Opt.splitConst cAj
+            let (b_j0, B_jh) := Opt.splitConst cBj
+            let L_qj := Opt.quadRHS a_j0 A_jh b_j0 B_jh cCj
+            let (a'_0, A'_h) := Opt.splitConst q'.A
+            let (b'_0, B'_h) := Opt.splitConst q'.B
+            let L_q' := Opt.quadRHS a'_0 A'_h b'_0 B'_h q'.C
+            if !(Opt.canonical (L_q' ++ Opt.negated (L_qj ++ Opt.scaled scale_d L_qd))).isEmpty then
+              none
+            else
+              let (Am_j, uA_j) := Opt.monic A_jh
+              let (Bm_j, uB_j) := Opt.monic B_jh
+              let (Am_d, uA_d) := Opt.monic A_dh
+              let (Bm_d, uB_d) := Opt.monic B_dh
+              if !(uA_j.val != 0 && uB_j.val != 0 && uA_d.val != 0 && uB_d.val != 0) then none
+              else
+                let okQuad :=
+                  checkQuadFactorPair scale_d A'_h B'_h Am_j Am_d uA_j uA_d B_jh B_dh ||
+                  checkQuadFactorPair scale_d A'_h B'_h Am_j Bm_d uA_j uB_d B_jh A_dh ||
+                  checkQuadFactorPair scale_d A'_h B'_h Bm_j Am_d uB_j uA_d A_jh B_dh ||
+                  checkQuadFactorPair scale_d A'_h B'_h Bm_j Bm_d uB_j uB_d A_jh A_dh
+                if !okQuad then none
+                else
+                  let updated := rows.rows.setIfInBounds j q'
+                  let kept := foldRange 0 m (.emptyWithCapacity (m - 1)) fun out i ↦
+                    if i == d then out else out.push i
+                  some (Rows.select { rows with rows := updated } kept)
+    | _, _ => none
+
 /-- Extract nonzero coefficient `k` on `target` and the opposite factor from `(cA, cB)`. -/
 def extractSingleWireFactor? (target : ℕ) (cA cB : Coefficients p) :
     Option (ZMod p × Coefficients p) :=
@@ -524,6 +607,15 @@ def stepWireInline (st : InlineState p) (y d : ℕ) (P_y : Poly4 p) (cert : Fact
   match applyWireInline cur y d P_y cert repls with
   | some (next, origStep) => (((next, orig.andThen origStep), log.push (.wirePoly y P_y)), true)
   | none => (((cur, orig), log), false)
+
+/-- Apply a verified distributive inline to `st`, logging `.freeRow y qd` on commit. -/
+def stepDistributiveInline (st : InlineState p) (y d j : ℕ) (q' : NormalQuadratic p) :
+    InlineState p × Bool :=
+  let ((cur, orig), log) := st
+  match cur.rows[d]?, applyDistributiveInline cur y d j q' with
+  | some qd, some (next, origStep) =>
+    (((next, orig.andThen origStep), log.push (.freeRow y qd)), true)
+  | _, _ => (((cur, orig), log), false)
 
 /-- Apply a verified dead zero-factor row drop to `st`, logging `.zeroWire v` on commit. -/
 def stepDeadZeroFactor (st : InlineState p) (d v : ℕ) : InlineState p × Bool :=
@@ -1473,11 +1565,120 @@ def inlineWiresRound (st : InlineState p) (idx : FactIndex p)
     sorted.foldl (inlineCandStep idx useRows) (st, origToCur, rowTouched, false)
   (st, changed)
 
-/-- Coefficient of wire `w` in linear form `a`, or zero when absent. -/
-private def coeffOfWire (a : Coefficients p) (w : ℕ) : ZMod p :=
-  match a.find? (·.1 == w) with
-  | some (_, c) => c
-  | none => 0
+/-- Construct a candidate merged row when `qd` and `qj` share a monic homogeneous factor across `y`. -/
+def planDistributiveInline? (y : ℕ) (qd qj : NormalQuadratic p) : Option (NormalQuadratic p) :=
+  let _ : Mul (ZMod p) := inferInstance
+  let _ : Neg (ZMod p) := inferInstance
+  if qd.A.any (·.1 == y) || qd.B.any (·.1 == y) ||
+      qj.A.any (·.1 == y) || qj.B.any (·.1 == y) then none
+  else
+    let cAd := Opt.canonical qd.A
+    let cBd := Opt.canonical qd.B
+    let cCd := Opt.canonical qd.C
+    let cAj := Opt.canonical qj.A
+    let cBj := Opt.canonical qj.B
+    let cCj := Opt.canonical qj.C
+    if (Opt.linearForm? cAd cBd cCd).isSome || (Opt.linearForm? cAj cBj cCj).isSome then none
+    else
+      let c_y := coeffOfWire cCd y
+      let d_y := coeffOfWire cCj y
+      if !(c_y.val != 0 && d_y.val != 0) then none
+      else
+        let scale_d := -(d_y * Opt.inv c_y)
+        let (a_d0, A_dh) := Opt.splitConst cAd
+        let (b_d0, B_dh) := Opt.splitConst cBd
+        let L_qd := Opt.quadRHS a_d0 A_dh b_d0 B_dh cCd
+        let (a_j0, A_jh) := Opt.splitConst cAj
+        let (b_j0, B_jh) := Opt.splitConst cBj
+        let L_qj := Opt.quadRHS a_j0 A_jh b_j0 B_jh cCj
+        if A_dh.isEmpty || B_dh.isEmpty || A_jh.isEmpty || B_jh.isEmpty then none
+        else
+          let (Am_j, uA_j) := Opt.monic A_jh
+          let (Bm_j, uB_j) := Opt.monic B_jh
+          let (Am_d, uA_d) := Opt.monic A_dh
+          let (Bm_d, uB_d) := Opt.monic B_dh
+          if !(uA_j.val != 0 && uB_j.val != 0 && uA_d.val != 0 && uB_d.val != 0) then none
+          else
+            let match? : Option (Coefficients p × Coefficients p × ZMod p) :=
+              if coeffsEq Am_j Am_d then
+                some (Am_j, Opt.canonical
+                  (Opt.scaled (Opt.inv uA_j) B_jh ++ Opt.scaled (scale_d * Opt.inv uA_d) B_dh),
+                  a_j0 * uA_j)
+              else if coeffsEq Am_j Bm_d then
+                some (Am_j, Opt.canonical
+                  (Opt.scaled (Opt.inv uA_j) B_jh ++ Opt.scaled (scale_d * Opt.inv uB_d) A_dh),
+                  a_j0 * uA_j)
+              else if coeffsEq Bm_j Am_d then
+                some (Bm_j, Opt.canonical
+                  (Opt.scaled (Opt.inv uB_j) A_jh ++ Opt.scaled (scale_d * Opt.inv uA_d) B_dh),
+                  b_j0 * uB_j)
+              else if coeffsEq Bm_j Bm_d then
+                some (Bm_j, Opt.canonical
+                  (Opt.scaled (Opt.inv uB_j) A_jh ++ Opt.scaled (scale_d * Opt.inv uB_d) A_dh),
+                  b_j0 * uB_j)
+              else none
+            match match? with
+            | none => none
+            | some (F, G, α) =>
+              let L_target := Opt.canonical (L_qj ++ Opt.scaled scale_d L_qd)
+              if L_target.any (·.1 == y) then none
+              else if G.isEmpty then some ⟨Opt.negated L_target, [(0, 1)], []⟩
+              else
+                let base : NormalQuadratic p := ⟨F, G, L_target⟩
+                if α.val == 0 then some base
+                else
+                  let shifted : NormalQuadratic p :=
+                    ⟨(0, α) :: F, G, Opt.canonical (Opt.scaled α G ++ L_target)⟩
+                  some (if Poly4.rowTerms shifted < Poly4.rowTerms base then shifted else base)
+
+/-- Attempt a distributive inline across one auxiliary wire during a sweep. -/
+def distributiveInlineStep (numInputs : ℕ) (useRows : Array (Array ℕ)) (mulUses : Array ℕ)
+    (acc : InlineState p × Array (Option ℕ) × Array Bool × Bool) (idx : ℕ) :
+    InlineState p × Array (Option ℕ) × Array Bool × Bool :=
+  let (st, origToCur, rowTouched, changed) := acc
+  let y := numInputs + 1 + idx
+  let rs := useRows[y]?.getD #[]
+  if rs.size != 2 || mulUses[y]?.getD 0 != 0 then (st, origToCur, rowTouched, changed)
+  else
+    match rs[0]?, rs[1]? with
+    | some r₀, some r₁ =>
+      if r₀ == r₁ || rowTouched[r₀]?.getD true || rowTouched[r₁]?.getD true then
+        (st, origToCur, rowTouched, changed)
+      else
+        match origToCur[r₀]?.join, origToCur[r₁]?.join with
+        | some dCur, some jCur =>
+          if dCur == jCur then (st, origToCur, rowTouched, changed)
+          else
+            match st.1.1.rows[dCur]?, st.1.1.rows[jCur]? with
+            | some qd, some qj =>
+              match planDistributiveInline? y qd qj with
+              | none => (st, origToCur, rowTouched, changed)
+              | some q' =>
+                let (st, committed) := stepDistributiveInline st y dCur jCur q'
+                if !committed then (st, origToCur, rowTouched, changed)
+                else
+                  let rowTouched := (rowTouched.setIfInBounds r₀ true).setIfInBounds r₁ true
+                  let origToCur := mapLoop origToCur fun opt ↦
+                    match opt with
+                    | none => none
+                    | some r => if r == dCur then none else if r < dCur then some r else some (r - 1)
+                  (st, origToCur, rowTouched, true)
+            | _, _ => (st, origToCur, rowTouched, changed)
+        | _, _ => (st, origToCur, rowTouched, changed)
+    | _, _ => (st, origToCur, rowTouched, changed)
+
+/-- Commit row-disjoint width-unlimited distributive merges across linear-only two-use wires. -/
+def distributiveInlineRound (st : InlineState p) (useRows : Array (Array ℕ)) (mulUses : Array ℕ) :
+    InlineState p × Bool :=
+  let startRows := st.1.1
+  let m := startRows.rows.size
+  let nAux := startRows.numWires - (startRows.numInputs + 1)
+  let origToCur : Array (Option ℕ) := Array.ofFn fun i : Fin m ↦ some i.val
+  let rowTouched : Array Bool := Array.replicate m false
+  let (st, _, _, changed) :=
+    foldRange 0 nAux (st, origToCur, rowTouched, false)
+      (distributiveInlineStep startRows.numInputs useRows mulUses)
+  (st, changed)
 
 /-- Last term of a linear form, which carries the largest wire index when canonical. -/
 private def lastTerm? : Coefficients p → Option (ℕ × ZMod p)
@@ -1873,8 +2074,10 @@ def runRound (st : InlineState p) : InlineState p × Bool :=
   let (useRows, mulUses) := if c1 || ci then buildWireStats st.1.1 else (useRows, mulUses)
   let idx := if c1 || ci then discoverFacts st.1.1 useRows else idx
   let (st, c2) := inlineWiresRound st idx useRows mulUses
+  let (useRows, mulUses) := if c2 then buildWireStats st.1.1 else (useRows, mulUses)
+  let (st, cd) := distributiveInlineRound st useRows mulUses
   let (st, c3) := dropDeadUnits st
-  (st, c0 || c1 || ci || c2 || c3)
+  (st, c0 || c1 || ci || c2 || cd || c3)
 
 /-- Run up to `rounds` post-lowering inline rounds, returning rows, origin and inline log. -/
 def runWithLog (rows : Rows p) : InlineState p :=
